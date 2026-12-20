@@ -1,6 +1,8 @@
 // Browser-side CSV download (UTF-8 with BOM so Excel opens Indian text correctly).
+// Text starting with = + - @ (not a plain number) is prefixed with ' so spreadsheets do not run it as a formula.
 export function csvCell(v: unknown): string {
-  const s = v === null || v === undefined ? "" : String(v);
+  let s = v === null || v === undefined ? "" : String(v);
+  if (/^[=+\-@\t\r]/.test(s) && !/^-?\d+(\.\d+)?$/.test(s)) s = "'" + s;
   return /[",\r\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
 }
 

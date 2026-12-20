@@ -123,6 +123,8 @@ const NAV_GROUPS: NavGroup[] = [
   {
     label: "Agri Compliance",
     items: [
+      { label: "Agri Dashboard",    href: "/agri/dashboard",        icon: BarChart3 },
+      { label: "Anomaly Reports",   href: "/agri/anomalies",        icon: AlertOctagon },
       { label: "Statutory Ledger",  href: "/agri/ledger",           icon: Sprout },
       { label: "iFMS Stock Import", href: "/agri/ifms-stock",       icon: Upload },
       { label: "Physical Counts",   href: "/agri/physical-counts",  icon: ClipboardList },
