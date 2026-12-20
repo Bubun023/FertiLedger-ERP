@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { cn } from "@/lib/utils";
-import { LayoutDashboard, Users, Package, Warehouse, FileCheck, ShoppingCart, Truck, ReceiptText, FileText, ArrowLeftRight, ClipboardList, BookOpen, CreditCard, Building2, PiggyBank, BarChart3, ScrollText, RefreshCcw, Settings, Shield, FileSearch, ChevronDown, ChevronRight, Sprout, Boxes, FilePlus2, Banknote, Calculator, AlertCircle, Upload, PackageCheck, CalendarCheck, AlertOctagon, Network, Undo2 } from "lucide-react";
+import { LayoutDashboard, Users, Package, Warehouse, FileCheck, ShoppingCart, Truck, ReceiptText, FileText, ArrowLeftRight, ClipboardList, BookOpen, CreditCard, Building2, PiggyBank, BarChart3, ScrollText, RefreshCcw, Settings, Shield, FileSearch, ChevronDown, ChevronRight, Sprout, Boxes, FilePlus2, Banknote, Calculator, AlertCircle, Upload, PackageCheck, CalendarCheck, AlertOctagon, Network, Undo2, Fingerprint } from "lucide-react";
 import { useState } from "react";
 
 // ─── Nav structure ─────────────────────────────────────────────────────────
@@ -153,6 +153,7 @@ const NAV_GROUPS: NavGroup[] = [
     items: [
       { label: "Users & Roles",     href: "/admin/users",           icon: Shield },
       { label: "Audit Log",         href: "/admin/audit",           icon: FileSearch },
+      { label: "Farmer KYC & Privacy", href: "/admin/kyc-privacy",   icon: Fingerprint },
       { label: "Period Locks",      href: "/admin/periods",         icon: FileCheck },
       { label: "Tax Profiles",      href: "/admin/tax-profiles",    icon: Calculator },
       { label: "Units of Measure",  href: "/admin/uom",             icon: Package },

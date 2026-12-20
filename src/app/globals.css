@@ -121,6 +121,11 @@
   .badge-navy   { @apply bg-navy-100    text-navy-700;    }
   .badge-gray   { @apply bg-surface-subtle text-ink-muted; }
   .badge-memo   { @apply bg-info-100 text-info-600 border border-info-500/20; }
+  /* status aliases used by many screens (they had no colour before) */
+  .badge-success { @apply bg-success-100 text-success-600; }
+  .badge-warning { @apply bg-warning-100 text-warning-600; }
+  .badge-danger  { @apply bg-danger-100  text-danger-600;  }
+  .badge-info    { @apply bg-info-100    text-info-600;    }
 
   /* Form label */
   .form-label {

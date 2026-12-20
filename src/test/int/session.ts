@@ -19,6 +19,8 @@ export const API_URL = env.NEXT_PUBLIC_SUPABASE_URL;
 export const ANON_KEY = env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
 export const SERVICE_KEY = env.SUPABASE_SECRET_KEY;
 export const PASSWORD = "Passw0rd#Local";
+// server actions that encrypt farmer KYC read the key from the environment, as on the real server
+if (env.KYC_ENCRYPTION_KEY && !process.env.KYC_ENCRYPTION_KEY) process.env.KYC_ENCRYPTION_KEY = env.KYC_ENCRYPTION_KEY;
 
 export const USERS = {
   admin: "admin@fertiledger.test",           // SUPER_ADMIN

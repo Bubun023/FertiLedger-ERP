@@ -36,7 +36,7 @@ const args = (name: string): unknown[] | "skip" => {
     case "getFertLedger": return dateRange;
     // need an id of a record that does not exist in a fresh database
     case "getFmsImportDetail": case "getIfmsStatementLines": case "getReconDetail": case "getCfMonthlyLines": case "getGstr2bItems": case "getPurchaseOrderById": case "getSubsidyClaimDetail":
-    case "getReturnRequestDetail": case "getReturnableLines": return "skip";
+    case "getReturnRequestDetail": case "getReturnableLines": case "getFarmerConsents": return "skip";
     default: return [];
   }
 };
