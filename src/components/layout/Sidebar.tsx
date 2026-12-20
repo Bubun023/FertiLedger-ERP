@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { cn } from "@/lib/utils";
-import { LayoutDashboard, Users, Package, Warehouse, FileCheck, ShoppingCart, Truck, ReceiptText, FileText, ArrowLeftRight, ClipboardList, BookOpen, CreditCard, Building2, PiggyBank, BarChart3, ScrollText, RefreshCcw, Settings, Shield, FileSearch, ChevronDown, ChevronRight, Sprout, Boxes, FilePlus2, Banknote, Calculator, AlertCircle, Upload } from "lucide-react";
+import { LayoutDashboard, Users, Package, Warehouse, FileCheck, ShoppingCart, Truck, ReceiptText, FileText, ArrowLeftRight, ClipboardList, BookOpen, CreditCard, Building2, PiggyBank, BarChart3, ScrollText, RefreshCcw, Settings, Shield, FileSearch, ChevronDown, ChevronRight, Sprout, Boxes, FilePlus2, Banknote, Calculator, AlertCircle, Upload, PackageCheck, CalendarCheck, AlertOctagon, Network } from "lucide-react";
 import { useState } from "react";
 
 // ─── Nav structure ─────────────────────────────────────────────────────────
@@ -49,8 +49,13 @@ const NAV_GROUPS: NavGroup[] = [
     label: "C&F Management",
     items: [
       { label: "C&F Stock",        href: "/cf-management/stock",         icon: Boxes },
+      { label: "C&F Receipts",     href: "/cf-management/receipts",      icon: PackageCheck },
+      { label: "Ownership & Custody", href: "/cf-management/custody",    icon: Network },
       { label: "Withdrawals",      href: "/cf-management/withdrawals",   icon: ArrowLeftRight },
+      { label: "Dispatch & Delivery", href: "/cf-management/dispatch",   icon: Truck },
       { label: "Gate Passes",      href: "/cf-management/gate-passes",   icon: FileText },
+      { label: "Monthly Statement", href: "/cf-management/monthly",      icon: CalendarCheck },
+      { label: "Claims",           href: "/cf-management/claims",        icon: AlertOctagon },
     ],
   },
   {

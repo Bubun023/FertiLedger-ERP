@@ -4,9 +4,17 @@ import { useState, useTransition, useMemo } from "react";
 import { ReceiptText, Plus, CheckCircle, AlertTriangle, Users, X, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 import { createSalesInvoice, postSalesInvoice, recordSaleComplianceOverride } from "@/actions/sales-invoices";
+import { getStockBalance } from "@/actions/stock-ledger";
 import { formatCurrency, formatDate, cn } from "@/lib/utils";
 
 /* ── types ── */
+export type InvoiceFormOptions = {
+  customers: { id: string; name: string; gstin: string | null; phone: string | null; address: string | null; fertAuthorization: string | null }[];
+  locations: { id: string; name: string; code: string | null; isCf: boolean }[];
+  products: { id: string; name: string; code: string | null; hsn: string; uom: string; gstRate: number; price: number; category: string }[];
+};
+type StockRow = { product_id: string; batch_id: string | null; balance_qty: number;
+                  batch_register: { batch_number: string; expiry_date: string | null } | null };
 type Invoice = {
   id: string; invoice_number: string; invoice_date: string;
   invoice_type: string; sale_type: string; status: string;
@@ -49,10 +57,11 @@ function blankLine(id: number): LineItem {
 }
 
 export default function SalesInvoicesClient({
-  initialInvoices, customerReceivables,
+  initialInvoices, customerReceivables, options,
 }: {
   initialInvoices: Invoice[];
   customerReceivables: Receivable[];
+  options: InvoiceFormOptions;
 }) {
   const [invoices, setInvoices] = useState(initialInvoices);
   const [tab, setTab] = useState<"invoices"|"receivables">("invoices");
@@ -63,6 +72,42 @@ export default function SalesInvoicesClient({
   const [isInterstate, setIsInterstate] = useState(false);
   const [lines, setLines] = useState<LineItem[]>([blankLine(1)]);
   const [isPending, startTransition] = useTransition();
+  // bill-to / ship-to / dispatch location (Phase C)
+  const [cust, setCust] = useState({ id: "", name: "", gstin: "", phone: "", address: "" });
+  const [fromLocation, setFromLocation] = useState("");
+  const [shipToId, setShipToId] = useState("");
+  const [stock, setStock] = useState<StockRow[]>([]);
+  const location = options.locations.find((l) => l.id === fromLocation);
+
+  function pickCustomer(id: string) {
+    const c = options.customers.find((x) => x.id === id);
+    setCust(c ? { id: c.id, name: c.name, gstin: c.gstin ?? "", phone: c.phone ?? "", address: c.address ?? "" }
+              : { id: "", name: "", gstin: "", phone: "", address: "" });
+  }
+  function pickLocation(id: string) {
+    setFromLocation(id);
+    setStock([]);
+    setLines((ls) => ls.map((l) => ({ ...l, batch_id: "", batch_number: "", expiry_date: "" })));
+    if (!id) return;
+    startTransition(async () => {
+      const rows = await getStockBalance(undefined, id);
+      setStock(rows as unknown as StockRow[]);
+    });
+  }
+  function pickProduct(lineId: number, productId: string) {
+    const p = options.products.find((x) => x.id === productId);
+    setLines((ls) => ls.map((l) => l.id !== lineId ? l : {
+      ...l, product_id: productId, batch_id: "", batch_number: "", expiry_date: "",
+      hsn_code: p?.hsn ?? l.hsn_code, unit_of_measure: p?.uom ?? l.unit_of_measure,
+      gst_rate: p ? String(p.gstRate) : l.gst_rate, unit_price: p && p.price ? String(p.price) : l.unit_price,
+    }));
+  }
+  function pickBatch(lineId: number, batchId: string) {
+    const s = stock.find((x) => x.batch_id === batchId);
+    setLines((ls) => ls.map((l) => l.id !== lineId ? l : {
+      ...l, batch_id: batchId, batch_number: s?.batch_register?.batch_number ?? "", expiry_date: s?.batch_register?.expiry_date ?? "",
+    }));
+  }
 
   /* ── stats ── */
   const postedInvoices = invoices.filter(i => i.status === "POSTED");
@@ -113,16 +158,24 @@ export default function SalesInvoicesClient({
     if (!confirm(`Post invoice ${num}? This will update stock ledger and cannot be undone.`)) return;
     startTransition(async () => {
       let res = await postSalesInvoice(id);
-      // A fertilizer sale on compliance hold needs a written override from a Super/Branch Admin.
-      if (!res.success && res.error?.includes("on hold for compliance approval")) {
+      // A fertilizer sale on compliance hold needs a written override from a Super/Branch Admin;
+      // a BLOCKED sale also needs the reference of the written approval from the competent authority.
+      const held = !res.success && !!res.error?.includes("on hold for compliance approval");
+      const blocked = !res.success && !!res.error?.startsWith("Sale blocked");
+      if (held || blocked) {
         const reason = window.prompt(
-          `${res.error}\n\nEnter the written reason for the override (at least 10 characters):`
+          `${res.error}\n\n${blocked ? "Admins only: to unblock this sale, enter" : "Enter"} the written reason for the override (at least 10 characters):`
         );
         if (!reason || reason.trim().length < 10) {
           toast.error("Posting cancelled: an override reason of at least 10 characters is required.");
           return;
         }
-        const ov = await recordSaleComplianceOverride(id, reason);
+        let approvalRef: string | undefined;
+        if (blocked) {
+          approvalRef = window.prompt("Reference of the written approval (letter / order number) from the competent authority:")?.trim();
+          if (!approvalRef) { toast.error("Posting cancelled: a blocked sale needs the approval reference."); return; }
+        }
+        const ov = await recordSaleComplianceOverride(id, reason, approvalRef);
         if (!ov.success) { toast.error(ov.error ?? "Could not record the override."); return; }
         res = await postSalesInvoice(id);
       }
@@ -138,6 +191,11 @@ export default function SalesInvoicesClient({
     e.preventDefault();
     const fd = new FormData(e.currentTarget);
     fd.set("is_interstate", isInterstate ? "true" : "false");
+    if (!fromLocation) { toast.error("Choose the dispatch location"); return; }
+    if (location?.isCf && (!String(fd.get("cf_delivery_order_ref") ?? "").trim() || !String(fd.get("cf_withdrawal_req_no") ?? "").trim())) {
+      toast.error("Dispatch from a C&F depot needs the company delivery order and the C&F withdrawal request number");
+      return;
+    }
     fd.set("lines", JSON.stringify(lines.map(l => ({
       product_id: l.product_id, description: l.description, hsn_code: l.hsn_code,
       batch_id: l.batch_id || undefined, batch_number: l.batch_number, expiry_date: l.expiry_date,
@@ -152,6 +210,8 @@ export default function SalesInvoicesClient({
         toast.success(`Invoice ${res.invoiceNumber} created.`);
         setShowPanel(false);
         setLines([blankLine(1)]);
+        setCust({ id: "", name: "", gstin: "", phone: "", address: "" });
+        setFromLocation(""); setShipToId(""); setStock([]);
       } else {
         toast.error(res.error ?? "Failed to create invoice.");
       }
@@ -373,18 +433,30 @@ export default function SalesInvoicesClient({
                     {SALE_TYPES.map(t => <option key={t}>{t}</option>)}
                   </select>
                 </div>
+                <div className="col-span-2">
+                  <label className="form-label">Bill to (customer)</label>
+                  <select name="customer_id" value={cust.id} onChange={e => pickCustomer(e.target.value)}
+                    className="w-full border border-surface-border rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-leaf-600">
+                    <option value="">Walk-in / cash customer (type the name below)</option>
+                    {options.customers.map(c => (
+                      <option key={c.id} value={c.id}>{c.name}{c.gstin ? ` · ${c.gstin}` : ""}{c.fertAuthorization ? ` · ${c.fertAuthorization}` : ""}</option>
+                    ))}
+                  </select>
+                </div>
                 <div>
                   <label className="form-label">Customer Name</label>
-                  <input name="customer_name" className="w-full border border-surface-border rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-leaf-600" />
+                  <input name="customer_name" value={cust.name} onChange={e => setCust({ ...cust, name: e.target.value })}
+                    className="w-full border border-surface-border rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-leaf-600" />
                 </div>
                 <div>
                   <label className="form-label">Customer GSTIN</label>
                   <input name="customer_gstin" maxLength={15} placeholder="15-char GSTIN or blank for B2C"
+                    value={cust.gstin} onChange={e => setCust({ ...cust, gstin: e.target.value.toUpperCase() })}
                     className="w-full border border-surface-border rounded-lg px-3 py-2 text-sm font-mono focus:outline-none focus:ring-2 focus:ring-leaf-600" />
                 </div>
                 <div>
                   <label className="form-label">Customer Phone</label>
-                  <input name="customer_phone" type="tel"
+                  <input name="customer_phone" type="tel" value={cust.phone} onChange={e => setCust({ ...cust, phone: e.target.value })}
                     className="w-full border border-surface-border rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-leaf-600" />
                 </div>
                 <div>
@@ -392,10 +464,51 @@ export default function SalesInvoicesClient({
                   <input name="place_of_supply" maxLength={2} placeholder="e.g. 07"
                     className="w-full border border-surface-border rounded-lg px-3 py-2 text-sm font-mono focus:outline-none focus:ring-2 focus:ring-leaf-600" />
                 </div>
+                <input type="hidden" name="customer_address" value={cust.address} />
+                <div className="col-span-2">
+                  <label className="form-label">Dispatch from *</label>
+                  <select name="from_location" required value={fromLocation} onChange={e => pickLocation(e.target.value)}
+                    className="w-full border border-surface-border rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-leaf-600">
+                    <option value="">Choose the godown / C&amp;F depot…</option>
+                    {options.locations.map(l => (
+                      <option key={l.id} value={l.id}>{l.name}{l.code ? ` (${l.code})` : ""}{l.isCf ? " · C&F depot (direct dispatch)" : ""}</option>
+                    ))}
+                  </select>
+                </div>
+                {location?.isCf && (
+                  <div className="col-span-2 grid grid-cols-2 gap-4 p-3 rounded-lg border border-leaf-200 bg-leaf-50">
+                    <p className="col-span-2 text-xs text-ink-muted">
+                      Direct dispatch from the C&amp;F depot: stock leaves the depot only, with no movement through our godown.
+                    </p>
+                    <div>
+                      <label className="form-label">Company delivery order / release ref *</label>
+                      <input name="cf_delivery_order_ref" maxLength={100}
+                        className="w-full border border-surface-border rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-leaf-600" />
+                    </div>
+                    <div>
+                      <label className="form-label">C&amp;F withdrawal request no *</label>
+                      <input name="cf_withdrawal_req_no" maxLength={100}
+                        className="w-full border border-surface-border rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-leaf-600" />
+                    </div>
+                  </div>
+                )}
                 <div>
-                  <label className="form-label">Dispatch Location (UUID) *</label>
-                  <input name="from_location" required placeholder="Location UUID"
+                  <label className="form-label">Ship to (if a different receiver)</label>
+                  <select name="ship_to_customer_id" value={shipToId} onChange={e => setShipToId(e.target.value)}
+                    className="w-full border border-surface-border rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-leaf-600">
+                    <option value="">Same as bill to</option>
+                    {options.customers.filter(c => c.id !== cust.id).map(c => <option key={c.id} value={c.id}>{c.name}</option>)}
+                  </select>
+                </div>
+                <div>
+                  <label className="form-label">E-way bill no</label>
+                  <input name="eway_bill_number" maxLength={20}
                     className="w-full border border-surface-border rounded-lg px-3 py-2 text-sm font-mono focus:outline-none focus:ring-2 focus:ring-leaf-600" />
+                </div>
+                <div className="col-span-2">
+                  <label className="form-label">Ship-to address</label>
+                  <input name="ship_to_address" maxLength={500} placeholder="Where the goods are actually delivered"
+                    className="w-full border border-surface-border rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-leaf-600" />
                 </div>
                 <div>
                   <label className="form-label">Payment Terms (days)</label>
@@ -433,15 +546,30 @@ export default function SalesInvoicesClient({
                     <div key={l.id} className="border border-surface-border rounded-lg p-3 bg-surface-subtle space-y-3">
                       <div className="grid grid-cols-3 gap-2">
                         <div className="col-span-2">
-                          <label className="form-label text-xs">Product UUID *</label>
-                          <input value={l.product_id} onChange={e => updateLine(l.id, "product_id", e.target.value)}
-                            placeholder="Product UUID" required
-                            className="w-full border border-surface-border rounded px-2 py-1.5 text-xs font-mono focus:outline-none focus:ring-1 focus:ring-leaf-600" />
+                          <label className="form-label text-xs">Product *</label>
+                          <select value={l.product_id} onChange={e => pickProduct(l.id, e.target.value)} required
+                            className="w-full border border-surface-border rounded px-2 py-1.5 text-xs focus:outline-none focus:ring-1 focus:ring-leaf-600">
+                            <option value="">Choose…</option>
+                            {options.products.map(p => <option key={p.id} value={p.id}>{p.name}{p.code ? ` (${p.code})` : ""}</option>)}
+                          </select>
                         </div>
                         <div>
                           <label className="form-label text-xs">HSN *</label>
                           <input value={l.hsn_code} onChange={e => updateLine(l.id, "hsn_code", e.target.value)} required
                             className="w-full border border-surface-border rounded px-2 py-1.5 text-xs font-mono focus:outline-none focus:ring-1 focus:ring-leaf-600" />
+                        </div>
+                        <div className="col-span-3">
+                          <label className="form-label text-xs">Batch (stock at the dispatch location)</label>
+                          <select value={l.batch_id} onChange={e => pickBatch(l.id, e.target.value)} disabled={!fromLocation || !l.product_id}
+                            className="w-full border border-surface-border rounded px-2 py-1.5 text-xs focus:outline-none focus:ring-1 focus:ring-leaf-600 disabled:opacity-60">
+                            <option value="">{!fromLocation ? "Choose the dispatch location first" : "No batch / choose…"}</option>
+                            {stock.filter(s => s.product_id === l.product_id && s.batch_id).map(s => (
+                              <option key={s.batch_id!} value={s.batch_id!}>
+                                {s.batch_register?.batch_number ?? "batch"} · {Number(s.balance_qty).toLocaleString("en-IN")} available
+                                {s.batch_register?.expiry_date ? ` · exp ${formatDate(s.batch_register.expiry_date)}` : ""}
+                              </option>
+                            ))}
+                          </select>
                         </div>
                       </div>
                       <div className="grid grid-cols-4 gap-2">

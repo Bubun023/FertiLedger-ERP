@@ -34,6 +34,11 @@ const InvHeaderSchema = z.object({
   customer_address:       z.string().max(500).optional().or(z.literal("")),
   customer_state_code:    z.string().length(2).optional().or(z.literal("")),
   from_location:          z.string().uuid("Select dispatch location"),
+  ship_to_customer_id:    z.string().uuid().optional().or(z.literal("")),
+  ship_to_address:        z.string().max(500).optional().or(z.literal("")),
+  cf_delivery_order_ref:  z.string().max(100).optional().or(z.literal("")),
+  cf_withdrawal_req_no:   z.string().max(100).optional().or(z.literal("")),
+  eway_bill_number:       z.string().max(20).optional().or(z.literal("")),
   place_of_supply:        z.string().length(2).optional().or(z.literal("")),
   is_interstate:          z.boolean().default(false),
   is_reverse_charge:      z.boolean().default(false),
@@ -66,6 +71,11 @@ export async function createSalesInvoice(_prev: SIFormState, formData: FormData)
       customer_address:    formData.get("customer_address") || "",
       customer_state_code: formData.get("customer_state_code") || "",
       from_location:       formData.get("from_location"),
+      ship_to_customer_id: formData.get("ship_to_customer_id") || "",
+      ship_to_address:     formData.get("ship_to_address") || "",
+      cf_delivery_order_ref: formData.get("cf_delivery_order_ref") || "",
+      cf_withdrawal_req_no:  formData.get("cf_withdrawal_req_no") || "",
+      eway_bill_number:    formData.get("eway_bill_number") || "",
       place_of_supply:     formData.get("place_of_supply") || "",
       is_interstate:       formData.get("is_interstate") === "true",
       is_reverse_charge:   formData.get("is_reverse_charge") === "true",
@@ -146,6 +156,12 @@ export async function createSalesInvoice(_prev: SIFormState, formData: FormData)
       customer_address: h.customer_address || null,
       customer_state_code: h.customer_state_code || null,
       from_location: h.from_location,
+      // Bill-to is customer_id; ship-to is whoever physically receives the goods (Phase C, migration 060).
+      ship_to_customer_id: h.ship_to_customer_id || null,
+      ship_to_address: h.ship_to_address || null,
+      cf_delivery_order_ref: h.cf_delivery_order_ref?.trim() || null,
+      cf_withdrawal_req_no: h.cf_withdrawal_req_no?.trim() || null,
+      eway_bill_number: h.eway_bill_number?.trim() || null,
       place_of_supply: h.place_of_supply || null,
       is_interstate: h.is_interstate, is_reverse_charge: h.is_reverse_charge,
       payment_terms_days: h.payment_terms_days, due_date: dueDate,
@@ -201,9 +217,10 @@ export async function postSalesInvoice(invoiceId: string): Promise<SIFormState> 
   }
 }
 
-// ─── Compliance override for a fertilizer sale on hold (Phase A, migration 057) ──
-// Super Admin / Branch Admin only; enforced in the database. The reason is kept in the audit log.
-export async function recordSaleComplianceOverride(invoiceId: string, reason: string): Promise<SIFormState> {
+// ─── Compliance override for a fertilizer sale on hold or blocked (migrations 057, 060) ──
+// Super Admin / Branch Admin only; enforced in the database. A BLOCKED sale also needs the
+// reference of the written approval from the competent authority. Kept in the audit log.
+export async function recordSaleComplianceOverride(invoiceId: string, reason: string, approvalRef?: string): Promise<SIFormState> {
   try {
     const supabase = createClient();
     const ctx = await getUserContext();
@@ -211,11 +228,12 @@ export async function recordSaleComplianceOverride(invoiceId: string, reason: st
     const { error } = await supabase.rpc("approve_sale_eligibility_override", {
       p_invoice_id: invoiceId,
       p_reason: reason,
+      p_approval_ref: approvalRef?.trim() || null,
     });
     if (error) throw new Error(error.message);
 
     await writeAuditLog({ ctx, action: "OVERRIDE", tableName: "sales_eligibility_overrides", recordId: invoiceId,
-      newValues: { reason }, reason });
+      newValues: { reason, approval_ref: approvalRef ?? null }, reason });
     revalidatePath("/sales/invoices");
     revalidatePath("/reports/licence-check");
     return { success: true, invoiceId };

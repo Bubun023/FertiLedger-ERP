@@ -212,7 +212,7 @@ Legend: **Present** = built and tested; **Partial** = some of it exists; **Missi
 
 Each phase is a separate migration set and a separate commit, and each one ends with tests.
 
-**Status:** Phase A done (migrations 057-058). Phase B done (migration 059): statutory ledger, iFMS stock statement import, physical counts, four-way reconciliation and exception register.
+**Status:** Phase A done (migrations 057-058). Phase B done (migration 059): statutory ledger, iFMS stock statement import, physical counts, four-way reconciliation and exception register. Phase C done (migration 060): C&F receipt acknowledgement, ownership and custody view, direct dispatch from C&F with delivery proof, monthly C&F statement against iFMS, shortage and damage claims.
 
 1. **Phase A: party and licence compliance (no legal ambiguity).** Fertilizer authorization category on parties; licence scope (approved products, districts, document, verification date, reminder); eligibility check in the sale posting functions with block and hold states; licence-based sales reports.
 2. **Phase B: statutory ledger and reconciliation.** Agriculture ledger view by grade, pack, batch and subsidised flag; four-way reconciliation; Agriculture Reconciliation Exception Register. Built from existing ledger, GST registers and FMS import, with no stock change.
@@ -221,7 +221,16 @@ Each phase is a separate migration set and a separate commit, and each one ends 
 5. **Phase E: farmer master and privacy.** Extended farmer fields; consent record; KYC access log; retention job; PAN and Aadhaar masking rules; bulk-export block. **Needs compliance advice first.**
 6. **Phase F: dashboards and anomaly reports.** Quantity-per-acre, above-MRP, high-quantity, frequent-buyer and duplicate-identity reports; subsidy claim-period lock.
 
-## Part 4: Decisions needed before build
+## Part 4: Decisions (answered by the product owner on 2026-12-20)
+
+| # | Question | Decision |
+|---|---|---|
+| 1 | Aadhaar | Store the Aadhaar number, encrypted, and show only the last four digits. Applied in Phase E. |
+| 2 | Override authority | Only an admin (Super Admin or Branch Admin) can release a held sale or unblock a blocked one. Unblocking also needs the reference of a written approval. Built in migration 060. |
+| 3 | iFMS data | By file upload (as built in migrations 042 and 059). |
+| 4 | Licence-controlled goods | Fertilizer: retailers who buy government-subsidised fertilizer to resell to farmers and individuals. Pesticide and seed are not checked at sale time. |
+
+### Original questions
 
 1. **Aadhaar:** should the system store any Aadhaar number at all, or only a verification reference? (Recommendation: verification reference only, plus the masked display.)
 2. **Override authority:** which roles can grant the senior compliance override in §3?
