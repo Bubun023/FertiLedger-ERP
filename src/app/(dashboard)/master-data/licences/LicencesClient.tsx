@@ -25,13 +25,18 @@ type Licence = {
   valid_to: string;
   issuing_authority: string | null;
   approved_categories: string[];
+  approved_districts: string[] | null;
+  verification_status: string;
   status: string;
   is_active: boolean;
   created_at: string;
 };
 
+type PartyOption = { id: string; name: string };
+
 interface Props {
   initialData: Licence[];
+  parties: PartyOption[];
 }
 
 // ─── Expiry Cell ───────────────────────────────────────────────
@@ -92,12 +97,19 @@ function LicenceSlideOver({
   isOpen,
   editItem,
   onClose,
+  parties,
 }: {
   isOpen: boolean;
   editItem: Licence | null;
   onClose: () => void;
+  parties: PartyOption[];
 }) {
   const router = useRouter();
+  // Which entity the licence belongs to; a PARTY licence needs the party picked.
+  const [entityType, setEntityType] = useState(editItem?.entity_type ?? "ORGANISATION");
+  useEffect(() => {
+    setEntityType(editItem?.entity_type ?? "ORGANISATION");
+  }, [editItem, isOpen]);
   const boundAction = editItem ? updateLicence.bind(null, editItem.id) : addLicence;
   const [state, formAction] = useFormState(boundAction, INIT);
 
@@ -176,7 +188,8 @@ function LicenceSlideOver({
                 <select
                   id="lic-entity"
                   name="entity_type"
-                  defaultValue={editItem?.entity_type ?? "ORGANISATION"}
+                  value={entityType}
+                  onChange={(e) => setEntityType(e.target.value)}
                   className="input w-full"
                 >
                   <option value="ORGANISATION">Organisation</option>
@@ -185,6 +198,28 @@ function LicenceSlideOver({
                   <option value="LOCATION">Location</option>
                 </select>
               </div>
+
+              {entityType === "PARTY" && (
+                <div>
+                  <label className="form-label" htmlFor="lic-party">
+                    Party <span className="text-danger-600">*</span>
+                  </label>
+                  <select
+                    id="lic-party"
+                    name="entity_id"
+                    defaultValue={editItem?.entity_type === "PARTY" ? editItem?.entity_id ?? "" : ""}
+                    className="input w-full"
+                    required
+                  >
+                    <option value="">Choose a party</option>
+                    {parties.map((p) => (
+                      <option key={p.id} value={p.id}>{p.name}</option>
+                    ))}
+                  </select>
+                  {fe.entity_id && <p className="form-error">{fe.entity_id[0]}</p>}
+                  <p className="form-hint">Fertilizer sales to this party are checked against this licence.</p>
+                </div>
+              )}
 
               <div>
                 <label className="form-label" htmlFor="lic-from">
@@ -239,6 +274,18 @@ function LicenceSlideOver({
               <p className="form-hint">Comma-separated product categories covered by this licence</p>
             </div>
 
+            <div>
+              <label className="form-label" htmlFor="lic-districts">Approved Districts</label>
+              <input
+                id="lic-districts"
+                name="approved_districts"
+                defaultValue={(editItem?.approved_districts ?? []).join(", ")}
+                className="input w-full"
+                placeholder="Pune, Satara (comma separated; leave blank for no district limit)"
+              />
+              <p className="form-hint">A sale to a party outside these districts is blocked. Blank = no district limit.</p>
+            </div>
+
             <div className="grid grid-cols-2 gap-3">
               <div>
                 <label className="form-label" htmlFor="lic-reminder">Renewal Reminder (days)</label>
@@ -261,6 +308,22 @@ function LicenceSlideOver({
               </div>
             </div>
 
+            <div>
+              <label className="form-label" htmlFor="lic-verification">Verification</label>
+              <select
+                id="lic-verification"
+                name="verification_status"
+                defaultValue={editItem?.verification_status ?? "UNVERIFIED"}
+                className="input w-full"
+              >
+                <option value="UNVERIFIED">Unverified</option>
+                <option value="PENDING_VERIFICATION">Pending verification</option>
+                <option value="VERIFIED">Verified (admin only)</option>
+                <option value="REJECTED">Rejected</option>
+              </select>
+              <p className="form-hint">Fertilizer sales are allowed only on a verified licence; otherwise they need a compliance override.</p>
+            </div>
+
             <div className="pt-2">
               <SubmitButton label={editItem ? "Update Licence" : "Add Licence"} />
             </div>
@@ -272,7 +335,7 @@ function LicenceSlideOver({
 }
 
 // ─── Main Client Component ─────────────────────────────────────
-export default function LicencesClient({ initialData }: Props) {
+export default function LicencesClient({ initialData, parties }: Props) {
   const [search, setSearch] = useState("");
   const [isOpen, setIsOpen] = useState(false);
   const [editItem, setEditItem] = useState<Licence | null>(null);
@@ -405,7 +468,7 @@ export default function LicencesClient({ initialData }: Props) {
         )}
       </div>
 
-      <LicenceSlideOver isOpen={isOpen} editItem={editItem} onClose={closePanel} />
+      <LicenceSlideOver isOpen={isOpen} editItem={editItem} onClose={closePanel} parties={parties} />
     </div>
   );
 }

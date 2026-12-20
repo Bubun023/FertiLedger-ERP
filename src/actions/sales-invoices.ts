@@ -201,6 +201,29 @@ export async function postSalesInvoice(invoiceId: string): Promise<SIFormState> 
   }
 }
 
+// ─── Compliance override for a fertilizer sale on hold (Phase A, migration 057) ──
+// Super Admin / Branch Admin only; enforced in the database. The reason is kept in the audit log.
+export async function recordSaleComplianceOverride(invoiceId: string, reason: string): Promise<SIFormState> {
+  try {
+    const supabase = createClient();
+    const ctx = await getUserContext();
+
+    const { error } = await supabase.rpc("approve_sale_eligibility_override", {
+      p_invoice_id: invoiceId,
+      p_reason: reason,
+    });
+    if (error) throw new Error(error.message);
+
+    await writeAuditLog({ ctx, action: "OVERRIDE", tableName: "sales_eligibility_overrides", recordId: invoiceId,
+      newValues: { reason }, reason });
+    revalidatePath("/sales/invoices");
+    revalidatePath("/reports/licence-check");
+    return { success: true, invoiceId };
+  } catch (err: unknown) {
+    return { error: err instanceof Error ? err.message : "Failed to record the override." };
+  }
+}
+
 // ─── Get Sales Invoices ───────────────────────────────────────
 export async function getSalesInvoices(filters?: {
   status?: string; invoiceType?: string; fromDate?: string; toDate?: string; overdueOnly?: boolean;

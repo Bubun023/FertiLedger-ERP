@@ -3,7 +3,7 @@
 import { useState, useTransition, useMemo } from "react";
 import { ReceiptText, Plus, CheckCircle, AlertTriangle, Users, X, Trash2 } from "lucide-react";
 import { toast } from "sonner";
-import { createSalesInvoice, postSalesInvoice } from "@/actions/sales-invoices";
+import { createSalesInvoice, postSalesInvoice, recordSaleComplianceOverride } from "@/actions/sales-invoices";
 import { formatCurrency, formatDate, cn } from "@/lib/utils";
 
 /* ── types ── */
@@ -112,7 +112,20 @@ export default function SalesInvoicesClient({
   function handlePost(id: string, num: string) {
     if (!confirm(`Post invoice ${num}? This will update stock ledger and cannot be undone.`)) return;
     startTransition(async () => {
-      const res = await postSalesInvoice(id);
+      let res = await postSalesInvoice(id);
+      // A fertilizer sale on compliance hold needs a written override from a Super/Branch Admin.
+      if (!res.success && res.error?.includes("on hold for compliance approval")) {
+        const reason = window.prompt(
+          `${res.error}\n\nEnter the written reason for the override (at least 10 characters):`
+        );
+        if (!reason || reason.trim().length < 10) {
+          toast.error("Posting cancelled: an override reason of at least 10 characters is required.");
+          return;
+        }
+        const ov = await recordSaleComplianceOverride(id, reason);
+        if (!ov.success) { toast.error(ov.error ?? "Could not record the override."); return; }
+        res = await postSalesInvoice(id);
+      }
       if (res.success) {
         toast.success(`Invoice ${num} posted. Stock updated.`);
         setInvoices(prev => prev.map(i => i.id === id ? { ...i, status: "POSTED" } : i));

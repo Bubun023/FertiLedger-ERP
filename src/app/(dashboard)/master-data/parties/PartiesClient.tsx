@@ -30,10 +30,14 @@ type Party = {
   is_retailer_licensed: boolean;
   gstin: string | null;
   gst_status: string;
+  fert_authorization: string | null;
   phone: string | null;
   alt_phone: string | null;
   email: string | null;
+  address: string | null;
   state: string | null;
+  district: string | null;
+  pincode: string | null;
   credit_limit: number;
   credit_days: number;
   fms_dealer_id: string | null;
@@ -298,6 +302,25 @@ function PartySlideOver({
                 </select>
               </div>
               <div>
+                <label className="form-label" htmlFor="p-fert_authorization">Fertilizer authorization</label>
+                <select
+                  id="p-fert_authorization"
+                  name="fert_authorization"
+                  defaultValue={editItem?.fert_authorization ?? ""}
+                  className="input w-full"
+                >
+                  <option value="">Not classified</option>
+                  <option value="WHOLESALER">Licensed wholesaler</option>
+                  <option value="RETAILER">Licensed retailer</option>
+                  <option value="WHOLESALE_RETAIL">Wholesale and retail</option>
+                  <option value="COOPERATIVE">Cooperative society</option>
+                  <option value="FPO">FPO</option>
+                  <option value="INSTITUTIONAL">Institutional consumer</option>
+                  <option value="FARMER">Farmer / end user</option>
+                </select>
+                <p className="text-xs text-ink-muted mt-1">Separate from GST status. Sales of fertilizer are checked against this and the party&apos;s licences.</p>
+              </div>
+              <div>
                 <label className="form-label" htmlFor="p-pan">PAN</label>
                 <input
                   id="p-pan"
@@ -323,7 +346,7 @@ function PartySlideOver({
               </div>
               <div className="col-span-2">
                 <label className="form-label" htmlFor="p-email">Email</label>
-                <input id="p-email" name="email" type="email" className="input w-full" placeholder="party@email.com" />
+                <input id="p-email" name="email" type="email" defaultValue={editItem?.email ?? ""} className="input w-full" placeholder="party@email.com" />
                 {fe.email && <p className="form-error">{fe.email[0]}</p>}
               </div>
             </div>
@@ -331,7 +354,7 @@ function PartySlideOver({
             {/* Address */}
             <div>
               <label className="form-label" htmlFor="p-address">Address</label>
-              <textarea id="p-address" name="address" defaultValue={""} rows={2} className="input w-full" />
+              <textarea id="p-address" name="address" defaultValue={editItem?.address ?? ""} rows={2} className="input w-full" />
             </div>
             <div className="grid grid-cols-2 gap-3">
               <div>
@@ -339,8 +362,13 @@ function PartySlideOver({
                 <input id="p-state" name="state" defaultValue={editItem?.state ?? ""} className="input w-full" placeholder="Maharashtra" />
               </div>
               <div>
+                <label className="form-label" htmlFor="p-district">District</label>
+                <input id="p-district" name="district" defaultValue={editItem?.district ?? ""} className="input w-full" placeholder="Pune" />
+                <p className="text-xs text-ink-muted mt-1">Checked against a licence&apos;s approved districts.</p>
+              </div>
+              <div>
                 <label className="form-label" htmlFor="p-pincode">Pincode</label>
-                <input id="p-pincode" name="pincode" className="input w-full" placeholder="400001" maxLength={6} />
+                <input id="p-pincode" name="pincode" defaultValue={editItem?.pincode ?? ""} className="input w-full" placeholder="400001" maxLength={6} />
               </div>
             </div>
 

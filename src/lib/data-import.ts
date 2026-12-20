@@ -55,8 +55,10 @@ export const IMPORT_ENTITIES: ImportEntityDef[] = [
       { name: "address" }, { name: "state" }, { name: "pincode" },
       { name: "credit_limit", kind: "number" }, { name: "credit_days", kind: "number" },
       { name: "fms_dealer_id" }, { name: "fms_retailer_id" },
+      { name: "district", note: "checked against licence districts" },
+      { name: "fert_authorization", kind: "enum", values: ["WHOLESALER", "RETAILER", "WHOLESALE_RETAIL", "FARMER", "COOPERATIVE", "FPO", "INSTITUTIONAL"], note: "blank = not classified" },
     ],
-    example: ["Green Valley Retail", "GVR", "", "CUSTOMER", "yes", "no", "no", "27AAACG2222B1Z2", "REGULAR", "AAACG2222B", "27", "9876543210", "", "Main Road, Pune", "Maharashtra", "411001", "200000", "30", "", ""],
+    example: ["Green Valley Retail", "GVR", "", "CUSTOMER", "yes", "no", "no", "27AAACG2222B1Z2", "REGULAR", "AAACG2222B", "27", "9876543210", "", "Main Road, Pune", "Maharashtra", "411001", "200000", "30", "", "", "Pune", "RETAILER"],
   },
   {
     key: "products", label: "Products", atomic: false,

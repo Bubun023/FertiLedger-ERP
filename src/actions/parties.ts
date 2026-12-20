@@ -27,6 +27,12 @@ const PartySchema = z.object({
   is_retailer_licensed:   z.boolean().default(false),
   is_institutional:       z.boolean().default(false),
 
+  // Fertilizer authorization (Phase A). Blank = not yet classified.
+  fert_authorization:     z.preprocess(
+    (v) => (v === "" || v === undefined || v === null ? null : v),
+    z.enum(["WHOLESALER", "RETAILER", "WHOLESALE_RETAIL", "FARMER", "COOPERATIVE", "FPO", "INSTITUTIONAL"]).nullable(),
+  ),
+
   // GST profile
   gstin:                  z.string().regex(GSTIN_REGEX, "Invalid GSTIN").optional().or(z.literal("")),
   gst_status:             z.enum(["REGULAR","COMPOSITION","UNREGISTERED","EXEMPT","SUSPENDED","CANCELLED"]).default("UNREGISTERED"),
@@ -43,6 +49,7 @@ const PartySchema = z.object({
   // Address
   address:                z.string().max(500).optional().or(z.literal("")),
   state:                  z.string().max(50).optional().or(z.literal("")),
+  district:               z.string().max(60).optional().or(z.literal("")),
   pincode:                z.string().max(10).optional().or(z.literal("")),
 
   // Credit terms
@@ -82,6 +89,7 @@ export async function addParty(
       is_wholesaler_licensed: formData.get("is_wholesaler_licensed") === "true",
       is_retailer_licensed:   formData.get("is_retailer_licensed") === "true",
       is_institutional:       formData.get("is_institutional") === "true",
+      fert_authorization:     (formData.get("fert_authorization") as string) || "",
       gstin:                  (formData.get("gstin") as string) || "",
       gst_status:             (formData.get("gst_status") as string) || "UNREGISTERED",
       pan:                    (formData.get("pan") as string) || "",
@@ -93,6 +101,7 @@ export async function addParty(
       website:                (formData.get("website") as string) || "",
       address:                (formData.get("address") as string) || "",
       state:                  (formData.get("state") as string) || "",
+      district:               ((formData.get("district") as string) || "").trim(),
       pincode:                (formData.get("pincode") as string) || "",
       credit_limit:           Number(formData.get("credit_limit") || 0),
       credit_days:            Number(formData.get("credit_days") || 0),
@@ -121,6 +130,7 @@ export async function addParty(
       is_wholesaler_licensed: d.is_wholesaler_licensed,
       is_retailer_licensed:   d.is_retailer_licensed,
       is_institutional:       d.is_institutional,
+      fert_authorization:     d.fert_authorization,
       gstin:                  d.gstin || null,
       gst_status:             d.gst_status,
       pan:                    d.pan || null,
@@ -132,6 +142,7 @@ export async function addParty(
       website:                d.website || null,
       address:                d.address || null,
       state:                  d.state || null,
+      district:               d.district || null,
       pincode:                d.pincode || null,
       credit_limit:           d.credit_limit,
       credit_days:            d.credit_days,
@@ -179,6 +190,7 @@ export async function updateParty(
       is_wholesaler_licensed: formData.get("is_wholesaler_licensed") === "true",
       is_retailer_licensed:   formData.get("is_retailer_licensed") === "true",
       is_institutional:       formData.get("is_institutional") === "true",
+      fert_authorization:     (formData.get("fert_authorization") as string) || "",
       gstin:                  (formData.get("gstin") as string) || "",
       gst_status:             (formData.get("gst_status") as string) || "UNREGISTERED",
       pan:                    (formData.get("pan") as string) || "",
@@ -190,6 +202,7 @@ export async function updateParty(
       website:                (formData.get("website") as string) || "",
       address:                (formData.get("address") as string) || "",
       state:                  (formData.get("state") as string) || "",
+      district:               ((formData.get("district") as string) || "").trim(),
       pincode:                (formData.get("pincode") as string) || "",
       credit_limit:           Number(formData.get("credit_limit") || 0),
       credit_days:            Number(formData.get("credit_days") || 0),
@@ -212,12 +225,13 @@ export async function updateParty(
       is_wholesaler_licensed: d.is_wholesaler_licensed,
       is_retailer_licensed: d.is_retailer_licensed,
       is_institutional: d.is_institutional,
+      fert_authorization: d.fert_authorization,
       gstin: d.gstin || null, gst_status: d.gst_status,
       pan: d.pan || null, state_code: d.state_code || null,
       place_of_supply: d.place_of_supply || null,
       phone: d.phone || null, alt_phone: d.alt_phone || null,
       email: d.email || null, website: d.website || null,
-      address: d.address || null, state: d.state || null, pincode: d.pincode || null,
+      address: d.address || null, state: d.state || null, district: d.district || null, pincode: d.pincode || null,
       credit_limit: d.credit_limit, credit_days: d.credit_days,
       payment_terms_text: d.payment_terms_text || null,
       fms_dealer_id: d.fms_dealer_id || null, fms_retailer_id: d.fms_retailer_id || null,
@@ -288,7 +302,7 @@ export async function getParties(includeArchived = false) {
 
     let query = supabase
       .from("parties")
-      .select("id,name,code,alias,party_type,is_customer,is_supplier,is_cf_agent,is_transporter,is_wholesaler_licensed,is_retailer_licensed,gstin,gst_status,phone,alt_phone,email,state,credit_limit,credit_days,fms_dealer_id,is_active,created_at")
+      .select("id,name,code,alias,party_type,is_customer,is_supplier,is_cf_agent,is_transporter,is_wholesaler_licensed,is_retailer_licensed,fert_authorization,gstin,gst_status,phone,alt_phone,email,address,state,district,pincode,credit_limit,credit_days,fms_dealer_id,is_active,created_at")
       .eq("tenant_id", ctx.tenantId)
       .order("name", { ascending: true });
 

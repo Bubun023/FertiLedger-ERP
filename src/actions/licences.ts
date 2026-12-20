@@ -6,6 +6,19 @@ import { z } from "zod";
 import { getUserContext, writeAuditLog } from "./context";
 
 // ─── Zod Schema ───────────────────────────────────────────────
+// Roles that may mark a licence VERIFIED (the sale eligibility check trusts only verified licences).
+const VERIFIER_ROLES = ["SUPER_ADMIN", "BRANCH_ADMIN"];
+
+// Accepts a JSON array or a comma-separated string from the form; returns a clean list.
+function parseList(v: string | null): string[] {
+  if (!v) return [];
+  try {
+    const j = JSON.parse(v);
+    if (Array.isArray(j)) return j.map(String).map((s) => s.trim()).filter(Boolean);
+  } catch { /* not JSON: fall through */ }
+  return v.split(",").map((s) => s.trim()).filter(Boolean);
+}
+
 const LicenceSchema = z.object({
   licence_number:       z.string().min(1, "Licence number is required").max(100),
   licence_type:         z.enum(["FERTILIZER","PESTICIDE","SEED","RETAIL","FERTILIZER_WHOLESALE","FERTILIZER_RETAIL","INSECTICIDE","STORAGE"]),
@@ -16,14 +29,21 @@ const LicenceSchema = z.object({
   issuing_authority:    z.string().max(200).optional().or(z.literal("")),
   approved_premises:    z.string().max(500).optional().or(z.literal("")),
   approved_categories:  z.array(z.string()).default([]),
+  approved_districts:   z.array(z.string()).default([]),
   renewal_reminder_days: z.number().int().min(1).max(180).default(30),
   status:               z.enum(["ACTIVE","EXPIRED","SUSPENDED","CANCELLED","PENDING_RENEWAL"]).default("ACTIVE"),
+  // Only a VERIFIED licence allows a fertilizer sale without a compliance override (migration 057).
+  verification_status:  z.enum(["UNVERIFIED","PENDING_VERIFICATION","VERIFIED","REJECTED"]).default("UNVERIFIED"),
   // Legacy fields (kept for backward compat)
   location_id:          z.string().uuid().optional().or(z.literal("")),
   party_id:             z.string().uuid().optional().or(z.literal("")),
 }).refine(
   (d) => new Date(d.valid_to) >= new Date(d.valid_from),
   { message: "Expiry must be on or after valid-from date", path: ["valid_to"] }
+).refine(
+  // A party licence must say which party it belongs to: the sale eligibility check looks it up by party.
+  (d) => d.entity_type !== "PARTY" || !!d.entity_id,
+  { message: "Choose the party this licence belongs to", path: ["entity_id"] }
 );
 
 export type LicenceFormState = {
@@ -59,8 +79,10 @@ export async function addLicence(
       issuing_authority:    (formData.get("issuing_authority") as string) || "",
       approved_premises:    (formData.get("approved_premises") as string) || "",
       approved_categories,
+      approved_districts: parseList(formData.get("approved_districts") as string | null),
       renewal_reminder_days: Number(formData.get("renewal_reminder_days") || 30),
       status:               (formData.get("status") as string) || "ACTIVE",
+      verification_status:  (formData.get("verification_status") as string) || "UNVERIFIED",
       location_id:          (formData.get("location_id") as string) || "",
       party_id:             (formData.get("party_id") as string) || "",
     };
@@ -71,9 +93,16 @@ export async function addLicence(
     }
 
     const d = parsed.data;
+    if (d.verification_status === "VERIFIED" && !VERIFIER_ROLES.includes(ctx.roleName ?? "")) {
+      return { error: "Only a Super Admin or Branch Admin can mark a licence as verified." };
+    }
+    const verified = d.verification_status === "VERIFIED";
     const data = {
       tenant_id:            ctx.tenantId,
       organisation_id:      ctx.organisationId,
+      verification_status:  d.verification_status,
+      verified_by:          verified ? ctx.userId : null,
+      verified_at:          verified ? new Date().toISOString() : null,
       licence_number:       d.licence_number,
       licence_type:         d.licence_type,
       entity_type:          d.entity_type,
@@ -83,10 +112,11 @@ export async function addLicence(
       issuing_authority:    d.issuing_authority || null,
       approved_premises:    d.approved_premises || null,
       approved_categories:  d.approved_categories,
+      approved_districts:   d.approved_districts,
       renewal_reminder_days: d.renewal_reminder_days,
       status:               d.status,
       location_id:          d.location_id || null,
-      party_id:             d.party_id || null,
+      party_id:             d.party_id || (d.entity_type === "PARTY" ? d.entity_id || null : null),
       created_by:           ctx.userId,
     };
 
@@ -130,8 +160,10 @@ export async function updateLicence(
       issuing_authority:    (formData.get("issuing_authority") as string) || "",
       approved_premises:    (formData.get("approved_premises") as string) || "",
       approved_categories,
+      approved_districts: parseList(formData.get("approved_districts") as string | null),
       renewal_reminder_days: Number(formData.get("renewal_reminder_days") || 30),
       status:               (formData.get("status") as string) || "ACTIVE",
+      verification_status:  (formData.get("verification_status") as string) || "UNVERIFIED",
       location_id:          (formData.get("location_id") as string) || "",
       party_id:             (formData.get("party_id") as string) || "",
     };
@@ -142,16 +174,29 @@ export async function updateLicence(
     }
 
     const d = parsed.data;
+
+    // Marking a licence VERIFIED is an admin decision; keep who verified it and when.
+    const { data: current, error: curErr } = await supabase
+      .from("licences").select("verification_status").eq("id", id).eq("tenant_id", ctx.tenantId).single();
+    if (curErr) throw new Error(curErr.message);
+    const newlyVerified = d.verification_status === "VERIFIED" && current?.verification_status !== "VERIFIED";
+    if (newlyVerified && !VERIFIER_ROLES.includes(ctx.roleName ?? "")) {
+      return { error: "Only a Super Admin or Branch Admin can mark a licence as verified." };
+    }
+
     const data = {
+      verification_status: d.verification_status,
+      ...(newlyVerified ? { verified_by: ctx.userId, verified_at: new Date().toISOString() } : {}),
       licence_number: d.licence_number, licence_type: d.licence_type,
       entity_type: d.entity_type, entity_id: d.entity_id || null,
       valid_from: d.valid_from, valid_to: d.valid_to,
       issuing_authority: d.issuing_authority || null,
       approved_premises: d.approved_premises || null,
       approved_categories: d.approved_categories,
+      approved_districts: d.approved_districts,
       renewal_reminder_days: d.renewal_reminder_days,
       status: d.status,
-      location_id: d.location_id || null, party_id: d.party_id || null,
+      location_id: d.location_id || null, party_id: d.party_id || (d.entity_type === "PARTY" ? d.entity_id || null : null),
       updated_by: ctx.userId, updated_at: new Date().toISOString(),
     };
 
@@ -176,7 +221,7 @@ export async function getLicences(includeArchived = false) {
 
     let query = supabase
       .from("licences")
-      .select("id,licence_number,licence_type,entity_type,entity_id,valid_from,valid_to,issuing_authority,approved_categories,status,is_active,created_at")
+      .select("id,licence_number,licence_type,entity_type,entity_id,valid_from,valid_to,issuing_authority,approved_categories,approved_districts,status,verification_status,is_active,created_at")
       .eq("tenant_id", ctx.tenantId)
       .order("valid_to", { ascending: true });
 
@@ -216,4 +261,24 @@ export async function getExpiringLicences(days = 60) {
     console.error("[licences] getExpiringLicences error:", err);
     return [];
   }
+}
+
+// ─── Licence check on fertilizer sales (Phase A, migration 057) ───────────
+// Posted fertilizer sales with the party's authorization, licence numbers and any compliance override.
+export async function getLicenceCheckReport(fromDate?: string, toDate?: string) {
+  const supabase = createClient();
+  const ctx = await getUserContext();
+
+  let q = supabase
+    .from("vw_sales_licence_check")
+    .select("invoice_id,invoice_number,invoice_date,party_name,party_gstin,gst_status,fert_authorization,licence_numbers,product_name,batch_number,qty,admin_override")
+    .eq("tenant_id", ctx.tenantId)
+    .order("invoice_date", { ascending: false })
+    .limit(500);
+  if (fromDate) q = q.gte("invoice_date", fromDate);
+  if (toDate) q = q.lte("invoice_date", toDate);
+
+  const { data, error } = await q;
+  if (error) throw new Error(error.message);
+  return data ?? [];
 }
