@@ -1,7 +1,7 @@
 /** Manual receipt allocation: choose which invoices a receipt settles (instead of oldest-first). */
 import { beforeAll, describe, expect, it } from "vitest";
 import { signInAs, actAs } from "@/test/int/session";
-import { admin, tag, today, form, mustSucceed, idByName, seedStock } from "@/test/int/helpers";
+import { admin, tag, today, form, mustSucceed, idByName, seedStock, licenceCustomer } from "@/test/int/helpers";
 import { addParty } from "@/actions/parties";
 import { createSalesInvoice, postSalesInvoice } from "@/actions/sales-invoices";
 import { createPaymentReceipt, postPaymentReceipt } from "@/actions/accounting";
@@ -29,6 +29,7 @@ beforeAll(async () => {
   actAs("admin");
   mustSucceed(await addParty({}, form({ name: `Alloc Cust ${tag}`, party_type: "CUSTOMER", is_customer: true, gst_status: "UNREGISTERED" })), "addParty");
   ids.customer = await idByName("parties", `Alloc Cust ${tag}`);
+  await licenceCustomer(ids.customer);
   stock = await seedStock("AL", 100, 10);
   ids.older = await invoice(10);     // 3,150
   ids.newer = await invoice(10);     // 3,150

@@ -21,6 +21,7 @@ type Product = {
   name: string;
   product_code: string | null;
   brand: string | null;
+  manufacturer?: string | null;
   category: string;
   hsn_code: string;
   unit_of_measure: string;
@@ -28,6 +29,13 @@ type Product = {
   tax_status: string;
   mrp: number | null;
   selling_price: number | null;
+  purchase_price?: number | null;
+  cess_rate?: number | null;
+  pack_size?: number | null;
+  pack_uom?: string | null;
+  reorder_level?: number | null;
+  fms_product_code?: string | null;
+  fertilizer_ext?: { fertilizer_grade?: string; is_subsidised?: boolean } | null;
   batch_required: boolean;
   expiry_required: boolean;
   licence_controlled: boolean;
@@ -128,16 +136,22 @@ function ProductSlideOver({
   const [batch, setBatch] = useState(false);
   const [expiry, setExpiry] = useState(false);
   const [licenceCtrl, setLicenceCtrl] = useState(false);
+  const [category, setCategory] = useState("FERTILIZER");
+  const [subsidised, setSubsidised] = useState(false);
 
   useEffect(() => {
     if (editItem) {
       setBatch(editItem.batch_required);
       setExpiry(editItem.expiry_required);
       setLicenceCtrl(editItem.licence_controlled);
+      setCategory(editItem.category);
+      setSubsidised(!!editItem.fertilizer_ext?.is_subsidised);
     } else {
       setBatch(false);
       setExpiry(false);
       setLicenceCtrl(false);
+      setCategory("FERTILIZER");
+      setSubsidised(false);
     }
   }, [editItem, isOpen]);
 
@@ -176,7 +190,7 @@ function ProductSlideOver({
         </div>
 
         <div className="flex-1 overflow-y-auto px-6 py-5">
-          <form action={formAction} className="space-y-4">
+          <form key={`${editItem?.id ?? "new"}-${isOpen}`} action={formAction} className="space-y-4">
             {/* Identity */}
             <div>
               <label className="form-label" htmlFor="pr-name">
@@ -204,7 +218,7 @@ function ProductSlideOver({
               </div>
               <div className="col-span-2">
                 <label className="form-label" htmlFor="pr-mfr">Manufacturer</label>
-                <input id="pr-mfr" name="manufacturer" className="input w-full" />
+                <input id="pr-mfr" name="manufacturer" defaultValue={editItem?.manufacturer ?? ""} className="input w-full" />
               </div>
             </div>
 
@@ -216,7 +230,8 @@ function ProductSlideOver({
               <select
                 id="pr-category"
                 name="category"
-                defaultValue={editItem?.category ?? "FERTILIZER"}
+                value={category}
+                onChange={(e) => setCategory(e.target.value)}
                 className="input w-full"
                 required
               >
@@ -225,6 +240,19 @@ function ProductSlideOver({
                 ))}
               </select>
             </div>
+
+            {category === "FERTILIZER" && (
+              <div className="grid grid-cols-2 gap-3 items-end">
+                <div>
+                  <label className="form-label" htmlFor="pr-grade">Fertilizer grade</label>
+                  <input id="pr-grade" name="fert_grade" defaultValue={editItem?.fertilizer_ext?.fertilizer_grade ?? ""}
+                    className="input w-full" placeholder="e.g. Urea 46-0-0, DAP 18-46-0" />
+                </div>
+                <div className="pb-2">
+                  <Toggle name="fert_subsidised" label="Subsidised fertilizer" checked={subsidised} onChange={setSubsidised} />
+                </div>
+              </div>
+            )}
 
             {/* HSN / UoM / GST */}
             <div className="grid grid-cols-2 gap-3">
@@ -291,7 +319,7 @@ function ProductSlideOver({
               </div>
               <div>
                 <label className="form-label" htmlFor="pr-cess">Cess Rate %</label>
-                <input id="pr-cess" name="cess_rate" type="number" min={0} defaultValue={0} className="input w-full" />
+                <input id="pr-cess" name="cess_rate" type="number" min={0} defaultValue={editItem?.cess_rate ?? 0} className="input w-full" />
               </div>
             </div>
 
@@ -307,7 +335,7 @@ function ProductSlideOver({
               </div>
               <div>
                 <label className="form-label" htmlFor="pr-pur">Purchase Price</label>
-                <input id="pr-pur" name="purchase_price" type="number" min={0} step={0.01} className="input w-full" />
+                <input id="pr-pur" name="purchase_price" type="number" min={0} step={0.01} defaultValue={editItem?.purchase_price ?? ""} className="input w-full" />
               </div>
             </div>
 
@@ -315,11 +343,11 @@ function ProductSlideOver({
             <div className="grid grid-cols-2 gap-3">
               <div>
                 <label className="form-label" htmlFor="pr-pack_size">Pack Size</label>
-                <input id="pr-pack_size" name="pack_size" type="number" min={0} step={0.001} className="input w-full" placeholder="50" />
+                <input id="pr-pack_size" name="pack_size" type="number" min={0} step={0.001} defaultValue={editItem?.pack_size ?? ""} className="input w-full" placeholder="50" />
               </div>
               <div>
                 <label className="form-label" htmlFor="pr-pack_uom">Pack UoM</label>
-                <input id="pr-pack_uom" name="pack_uom" className="input w-full" placeholder="KG" />
+                <input id="pr-pack_uom" name="pack_uom" defaultValue={editItem?.pack_uom ?? ""} className="input w-full" placeholder="KG" />
               </div>
             </div>
 
@@ -331,14 +359,14 @@ function ProductSlideOver({
               <Toggle name="licence_controlled" label="Licence Controlled" checked={licenceCtrl} onChange={setLicenceCtrl} />
               <div>
                 <label className="form-label" htmlFor="pr-reorder">Reorder Level</label>
-                <input id="pr-reorder" name="reorder_level" type="number" min={0} defaultValue={0} className="input w-full" />
+                <input id="pr-reorder" name="reorder_level" type="number" min={0} defaultValue={editItem?.reorder_level ?? 0} className="input w-full" />
               </div>
             </div>
 
             {/* FMS */}
             <div>
               <label className="form-label" htmlFor="pr-fms">FMS Product Code</label>
-              <input id="pr-fms" name="fms_product_code" className="input w-full font-mono" />
+              <input id="pr-fms" name="fms_product_code" defaultValue={editItem?.fms_product_code ?? ""} className="input w-full font-mono" />
             </div>
 
             <div className="pt-2">

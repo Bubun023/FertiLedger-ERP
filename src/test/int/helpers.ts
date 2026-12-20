@@ -26,6 +26,20 @@ export async function idByName(table: string, name: string) {
   if (error || !data) throw new Error(`${table} "${name}" not found: ${error?.message}`);
   return data.id as string;
 }
+/** Fertilizer sales need a classified buyer with a valid, verified licence (migrations 057/058): give a test customer both. */
+export async function licenceCustomer(partyId: string) {
+  const { data: p, error: pe } = await admin.from("parties").update({ fert_authorization: "RETAILER" })
+    .eq("id", partyId).select("tenant_id, organisation_id").single();
+  if (pe || !p) throw new Error(`could not classify customer: ${pe?.message}`);
+  const from = new Date(Date.now() - 30 * 864e5).toISOString().slice(0, 10);
+  const to = new Date(Date.now() + 365 * 864e5).toISOString().slice(0, 10);
+  const { error } = await admin.from("licences").insert({
+    tenant_id: p.tenant_id, organisation_id: p.organisation_id, licence_number: `TEST-LIC-${partyId.slice(0, 8)}`,
+    licence_type: "FERTILIZER_RETAIL", valid_from: from, valid_to: to,
+    entity_type: "PARTY", entity_id: partyId, party_id: partyId, verification_status: "VERIFIED", status: "ACTIVE",
+  });
+  if (error) throw new Error(`could not add a licence for the customer: ${error.message}`);
+}
 export async function stockOf(opts: { batchId?: string; productId?: string; locationId?: string }) {
   let q = admin.from("stock_balance").select("balance_qty");
   if (opts.batchId) q = q.eq("batch_id", opts.batchId);

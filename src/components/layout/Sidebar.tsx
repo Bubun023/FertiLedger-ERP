@@ -115,6 +115,15 @@ const NAV_GROUPS: NavGroup[] = [
     ],
   },
   {
+    label: "Agri Compliance",
+    items: [
+      { label: "Statutory Ledger",  href: "/agri/ledger",           icon: Sprout },
+      { label: "iFMS Stock Import", href: "/agri/ifms-stock",       icon: Upload },
+      { label: "Physical Counts",   href: "/agri/physical-counts",  icon: ClipboardList },
+      { label: "4-Way Reconciliation", href: "/agri/reconciliation", icon: RefreshCcw },
+    ],
+  },
+  {
     label: "Bank",
     items: [
       { label: "Bank Accounts",     href: "/bank/accounts",         icon: Building2 },

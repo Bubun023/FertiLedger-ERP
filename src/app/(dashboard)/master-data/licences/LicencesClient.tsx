@@ -145,7 +145,7 @@ function LicenceSlideOver({
         </div>
 
         <div className="flex-1 overflow-y-auto px-6 py-5">
-          <form action={formAction} className="space-y-4">
+          <form key={`${editItem?.id ?? "new"}-${isOpen}`} action={formAction} className="space-y-4">
             <div>
               <label className="form-label" htmlFor="lic-no">
                 Licence Number <span className="text-danger-600">*</span>

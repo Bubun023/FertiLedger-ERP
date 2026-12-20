@@ -98,6 +98,12 @@ INSERT INTO parties(id, tenant_id, organisation_id, name, party_type) VALUES
   ('00000000-0000-0000-0000-00000000b0e1', :T, :O, 'Co-distributor X', 'SUPPLIER'),
   ('00000000-0000-0000-0000-00000000b0e3', :T, :O, 'Other Supplier Z', 'SUPPLIER'),
   ('00000000-0000-0000-0000-00000000b0e2', :T, :O, 'Customer Y', 'CUSTOMER');
+-- fertilizer sales need a classified customer with a valid, verified licence (migrations 057/058)
+UPDATE parties SET fert_authorization = 'RETAILER' WHERE id = '00000000-0000-0000-0000-00000000b0e2';
+INSERT INTO licences(tenant_id, organisation_id, licence_number, licence_type, valid_from, valid_to,
+                     entity_type, entity_id, party_id, verification_status, status)
+  VALUES (:T, :O, 'T-LIC-M', 'FERTILIZER_RETAIL', CURRENT_DATE - 365, CURRENT_DATE + 365,
+          'PARTY', '00000000-0000-0000-0000-00000000b0e2', '00000000-0000-0000-0000-00000000b0e2', 'VERIFIED', 'ACTIVE');
 INSERT INTO chart_of_accounts(tenant_id, organisation_id, account_code, account_name, account_type, account_group)
 SELECT :T, :O, c, n, t::account_type_enum, 'g' FROM (VALUES
  ('1001','Cash','ASSET'),('1010','Debtors','ASSET'),('1020','Stock','ASSET'),

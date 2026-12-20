@@ -107,6 +107,19 @@ SELECT t_fails('users cannot delete import batches', $$DELETE FROM fms_import_ba
 SELECT t_eq('import lines cannot be edited by users', (SELECT COUNT(*) FROM fms_import_lines WHERE match_status = 'MATCHED'), 1);
 SELECT t_eq('import batches cannot be deleted by users', (SELECT COUNT(*) FROM fms_import_batches), 1);
 
+-- Phase B (059): the agriculture reconciliation turns the PoS file outcomes into register exceptions
+SELECT run_agri_reconciliation('00000000-0000-0000-0000-00000000e003', date_trunc('month', CURRENT_DATE)::date, CURRENT_DATE);
+SELECT t_eq('recon used the PoS import', (SELECT (fms_import_batch_id IS NOT NULL)::int FROM agri_recon_runs), 1);
+SELECT t_eq('recon: P7 sold on PoS but not in the ERP', (SELECT COUNT(*) FROM agri_recon_exceptions WHERE exception_type = 'POS_SALE_MISSING_IN_ERP' AND reference = 'P7'), 1);
+SELECT t_eq('recon: P2 quantity differs', (SELECT COUNT(*) FROM agri_recon_exceptions WHERE exception_type = 'POS_QTY_MISMATCH' AND reference = 'P2' AND difference = 1), 1);
+SELECT t_eq('recon: P3 subsidy differs', (SELECT COUNT(*) FROM agri_recon_exceptions WHERE exception_type = 'POS_SUBSIDY_MISMATCH' AND reference = 'P3'), 1);
+SELECT t_eq('recon: P4 live on PoS but cancelled here', (SELECT COUNT(*) FROM agri_recon_exceptions WHERE exception_type = 'POS_LIVE_BUT_CANCELLED' AND reference = 'P4'), 1);
+SELECT t_eq('recon: P5 not posted', (SELECT COUNT(*) FROM agri_recon_exceptions WHERE exception_type = 'POS_SALE_NOT_POSTED' AND reference = 'P5'), 1);
+SELECT t_eq('recon: S6 posted here but not on PoS', (SELECT COUNT(*) FROM agri_recon_exceptions WHERE exception_type = 'ERP_SALE_MISSING_IN_POS' AND reference = 'S6'), 1);
+SELECT t_eq('recon: duplicate and id-less lines listed', (SELECT COUNT(*) FROM agri_recon_exceptions WHERE exception_type IN ('POS_DUPLICATE_IN_FILE', 'POS_INVALID')), 2);
+SELECT t_eq('recon: matched P1 raises nothing', (SELECT COUNT(*) FROM agri_recon_exceptions WHERE reference = 'P1'), 0);
+SELECT t_eq('recon: subsidised quantity compared per product', (SELECT COUNT(*) FROM agri_recon_exceptions WHERE exception_type = 'SUBSIDY_QTY_MISMATCH'), 1);
+
 -- tenant isolation
 SELECT set_config('request.jwt.claim.sub', :U2, false);
 SELECT t_eq('other tenant sees no import batches', (SELECT COUNT(*) FROM fms_import_batches), 0);

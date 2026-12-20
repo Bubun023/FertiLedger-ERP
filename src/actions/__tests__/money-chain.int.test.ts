@@ -10,6 +10,7 @@ import { createSalesInvoice, postSalesInvoice } from "@/actions/sales-invoices";
 import { createPaymentReceipt, postPaymentReceipt } from "@/actions/accounting";
 import { createCreditNote, postCreditNote } from "@/actions/credit-notes";
 import { addParty } from "@/actions/parties";
+import { licenceCustomer } from "@/test/int/helpers";
 
 const admin = adminClient();
 const tag = Date.now().toString(36).toUpperCase();
@@ -49,6 +50,7 @@ beforeAll(async () => {
   const added = await addParty({}, fd);
   mustSucceed(added, "addParty");
   ids.customer = await q("parties", "name", `Test Customer ${tag}`);
+  await licenceCustomer(ids.customer);
   ids.main = await q("locations", "name", "Main Godown");
   ids.urea = await q("products", "name", "Urea 45kg");
 });

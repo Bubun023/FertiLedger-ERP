@@ -1,7 +1,7 @@
 /** Statement reports against the real database: balance sheet, account ledger, party statement, stock valuation and ageing. */
 import { beforeAll, describe, expect, it } from "vitest";
 import { signInAs, actAs } from "@/test/int/session";
-import { admin, tag, today, form, mustSucceed, tenantId, idByName, glBalance, seedStock } from "@/test/int/helpers";
+import { admin, tag, today, form, mustSucceed, tenantId, idByName, glBalance, seedStock, licenceCustomer } from "@/test/int/helpers";
 import { addParty } from "@/actions/parties";
 import { createSalesInvoice, postSalesInvoice } from "@/actions/sales-invoices";
 import { createPaymentReceipt, postPaymentReceipt } from "@/actions/accounting";
@@ -23,6 +23,7 @@ beforeAll(async () => {
   actAs("admin");
   mustSucceed(await addParty({}, form({ name: `Stmt Cust ${tag}`, code: `SC${tag}`, party_type: "CUSTOMER", is_customer: true, gst_status: "UNREGISTERED" })), "addParty");
   ids.customer = await idByName("parties", `Stmt Cust ${tag}`);
+  await licenceCustomer(ids.customer);
   stock = await seedStock("ST", 100, 10);
 
   // 5,000 brought forward on 1 Jan 2020, then a 10-bag credit sale (3,150 with GST) and a 1,000 receipt today

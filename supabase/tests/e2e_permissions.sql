@@ -74,6 +74,12 @@ INSERT INTO products(id, tenant_id, organisation_id, name, category, hsn_code, u
 INSERT INTO parties(id, tenant_id, organisation_id, name, party_type) VALUES
   ('00000000-0000-0000-0000-00000000f9e1', :T, :O, 'Supplier', 'SUPPLIER'),
   ('00000000-0000-0000-0000-00000000f9e2', :T, :O, 'Customer', 'CUSTOMER');
+-- fertilizer sales need a classified customer with a valid, verified licence (migrations 057/058)
+UPDATE parties SET fert_authorization = 'RETAILER' WHERE id = '00000000-0000-0000-0000-00000000f9e2';
+INSERT INTO licences(tenant_id, organisation_id, licence_number, licence_type, valid_from, valid_to,
+                     entity_type, entity_id, party_id, verification_status, status)
+  VALUES (:T, :O, 'T-LIC-R', 'FERTILIZER_RETAIL', CURRENT_DATE - 365, CURRENT_DATE + 365,
+          'PARTY', '00000000-0000-0000-0000-00000000f9e2', '00000000-0000-0000-0000-00000000f9e2', 'VERIFIED', 'ACTIVE');
 INSERT INTO chart_of_accounts(tenant_id, organisation_id, account_code, account_name, account_type, account_group)
 SELECT :T, :O, c, n, t::account_type_enum, 'g' FROM (VALUES
  ('1001','Cash','ASSET'),('1002','Bank','ASSET'),('1010','Debtors','ASSET'),('1020','Stock','ASSET'),('2001','Creditors','LIABILITY'),
@@ -89,8 +95,8 @@ SELECT t_eq('every tenant table has the read-only guard (missing = 0)', (
      AND NOT EXISTS (SELECT 1 FROM pg_trigger g WHERE g.tgrelid = ('public.' || quote_ident(c.table_name))::regclass AND g.tgname = 'a_readonly_guard')), 0);
 
 -- 2. EVERY POSTING / APPROVAL FUNCTION CHECKS A PERMISSION --------------------------------------
-SELECT t_eq('all 23 posting/approval functions carry require_permission', (
-  SELECT COUNT(*) FROM pg_proc WHERE pronamespace = 'public'::regnamespace AND prosrc LIKE '%require_permission(%' AND proname <> 'require_permission'), 23);
+SELECT t_eq('all 27 posting/approval functions carry require_permission', (
+  SELECT COUNT(*) FROM pg_proc WHERE pronamespace = 'public'::regnamespace AND prosrc LIKE '%require_permission(%' AND proname <> 'require_permission'), 27);
 
 -- 3. THE MATRIX (has_permission as each role) ----------------------------------------------------
 SET ROLE authenticated;

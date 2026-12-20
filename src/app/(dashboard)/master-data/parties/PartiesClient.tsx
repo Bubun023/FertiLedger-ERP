@@ -194,7 +194,7 @@ function PartySlideOver({
 
         {/* Form */}
         <div className="flex-1 overflow-y-auto px-6 py-5">
-          <form action={formAction} className="space-y-4">
+          <form key={`${editItem?.id ?? "new"}-${isOpen}`} action={formAction} className="space-y-4">
             {/* Name + Code */}
             <div className="grid grid-cols-2 gap-3">
               <div className="col-span-2">

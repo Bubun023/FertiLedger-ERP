@@ -212,6 +212,8 @@ Legend: **Present** = built and tested; **Partial** = some of it exists; **Missi
 
 Each phase is a separate migration set and a separate commit, and each one ends with tests.
 
+**Status:** Phase A done (migrations 057-058). Phase B done (migration 059): statutory ledger, iFMS stock statement import, physical counts, four-way reconciliation and exception register.
+
 1. **Phase A: party and licence compliance (no legal ambiguity).** Fertilizer authorization category on parties; licence scope (approved products, districts, document, verification date, reminder); eligibility check in the sale posting functions with block and hold states; licence-based sales reports.
 2. **Phase B: statutory ledger and reconciliation.** Agriculture ledger view by grade, pack, batch and subsidised flag; four-way reconciliation; Agriculture Reconciliation Exception Register. Built from existing ledger, GST registers and FMS import, with no stock change.
 3. **Phase C: C&F ownership and direct dispatch.** Ownership field on C&F stock; direct-dispatch workflow that bypasses the own warehouse; monthly C&F confirmation vs iFMS.

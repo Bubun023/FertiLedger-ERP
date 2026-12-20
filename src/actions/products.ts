@@ -63,6 +63,16 @@ export type ProductFormState = {
   fieldErrors?: Record<string, string[]>;
 };
 
+/** Fertilizer grade / subsidised flag live in products.fertilizer_ext; merge them into what is stored. */
+function mergeFertilizerExt(formData: FormData, existing: Record<string, unknown> | null): Record<string, unknown> | null {
+  if (!formData.has("fert_grade") && !formData.has("fert_subsidised")) return existing;
+  const grade = ((formData.get("fert_grade") as string) || "").trim();
+  const next: Record<string, unknown> = { ...(existing ?? {}) };
+  if (grade) next.fertilizer_grade = grade; else delete next.fertilizer_grade;
+  next.is_subsidised = formData.get("fert_subsidised") === "true";
+  return next;
+}
+
 // ─── Add Product ──────────────────────────────────────────────
 export async function addProduct(
   _prev: ProductFormState,
@@ -84,6 +94,7 @@ export async function addProduct(
       if (se) seed_ext = JSON.parse(se);
       if (pe) pesticide_ext = JSON.parse(pe);
     } catch { /* invalid JSON — ignore */ }
+    fertilizer_ext = mergeFertilizerExt(formData, fertilizer_ext);
 
     const raw = {
       name:               formData.get("name") as string,
@@ -192,6 +203,12 @@ export async function updateProduct(
       if (se) seed_ext = JSON.parse(se);
       if (pe) pesticide_ext = JSON.parse(pe);
     } catch { /* ignore */ }
+    // keep what is stored unless the form sends it (the form only edits grade / subsidised)
+    const { data: current } = await supabase.from("products")
+      .select("fertilizer_ext, seed_ext, pesticide_ext").eq("id", id).eq("tenant_id", ctx.tenantId).maybeSingle();
+    fertilizer_ext = mergeFertilizerExt(formData, formData.has("fertilizer_ext") ? fertilizer_ext : (current?.fertilizer_ext ?? null));
+    if (!formData.has("seed_ext")) seed_ext = current?.seed_ext ?? null;
+    if (!formData.has("pesticide_ext")) pesticide_ext = current?.pesticide_ext ?? null;
 
     const raw = {
       name:               formData.get("name") as string,
@@ -303,7 +320,7 @@ export async function getProducts(includeArchived = false) {
 
     let query = supabase
       .from("products")
-      .select("id,name,product_code,brand,category,hsn_code,unit_of_measure,gst_rate,tax_status,mrp,selling_price,batch_required,expiry_required,licence_controlled,is_active,created_at")
+      .select("id,name,product_code,brand,manufacturer,category,hsn_code,unit_of_measure,gst_rate,tax_status,cess_rate,mrp,selling_price,purchase_price,pack_size,pack_uom,reorder_level,fms_product_code,fertilizer_ext,batch_required,expiry_required,licence_controlled,is_active,created_at")
       .eq("tenant_id", ctx.tenantId)
       .order("name", { ascending: true });
 
