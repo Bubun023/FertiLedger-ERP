@@ -10,6 +10,8 @@ import { createSalesInvoice, postSalesInvoice } from "@/actions/sales-invoices";
 import { createPaymentReceipt, postPaymentReceipt } from "@/actions/accounting";
 import { createCreditNote, postCreditNote } from "@/actions/credit-notes";
 import { addParty } from "@/actions/parties";
+import { approveReturnRequest, createCreditNoteFromReturn, createReturnRequest, getReturnRequestDetail,
+         verifyReturnCompliance, verifyReturnCustody } from "@/actions/sales-returns";
 import { licenceCustomer } from "@/test/int/helpers";
 
 const admin = adminClient();
@@ -114,14 +116,36 @@ describe("purchase -> sale -> receipt -> credit note", () => {
     expect(inv.data).toMatchObject({ amount_received: 5000, outstanding_amount: 7600 });
   });
 
-  it("issues and posts a credit note for 10 returned bags: stock returns, balance falls", async () => {
+  it("refuses a return credit note without an approved return request", async () => {
     const line = await admin.from("sales_invoice_lines").select("id").eq("invoice_id", s.si).single();
+    s.siLine = line.data!.id;
     const r = await createCreditNote({}, form({
       original_invoice_id: s.si, credit_note_date: today, reason: "RETURN_OF_GOODS", goods_returned: true, return_to_location: ids.main,
-    }, [{ product_id: ids.urea, original_line_id: line.data!.id, hsn_code: "3102", batch_id: s.batch, return_qty: 10,
+    }, [{ product_id: ids.urea, original_line_id: s.siLine, hsn_code: "3102", batch_id: s.batch, return_qty: 10,
           unit_of_measure: "BAG", unit_price: 300, gst_rate: 5 }]));
     mustSucceed(r, "createCreditNote");
-    mustSucceed(await postCreditNote(r.cnId!), "postCreditNote");
+    const posted = await postCreditNote(r.cnId!);
+    expect(posted.error).toMatch(/approved return request/);
+  });
+
+  it("returns 10 bags through request -> checks -> approval -> credit note: stock returns, balance falls", async () => {
+    const rq = await createReturnRequest({
+      invoiceId: s.si, requestDate: today, reasonCode: "NOT_SOLD", reasonDetail: "Could not sell before the season ended",
+      partyLetterRef: `LTR-${tag}`, goodsDelivered: true, goodsMarketable: true, buyerItcClaimed: false,
+      lines: [{ originalLineId: s.siLine, requestedQty: 10, soldByBuyerQty: 0 }],
+    });
+    mustSucceed(rq, "createReturnRequest");
+    const requestId = (rq as { requestId: string }).requestId;
+    mustSucceed(await verifyReturnCompliance({ requestId, passed: true, ifmsStatus: "NOT_APPLICABLE" }), "verifyReturnCompliance");
+    const detail = await getReturnRequestDetail(requestId);
+    mustSucceed(await verifyReturnCustody({ requestId, actualStatus: "RETURNED_PHYSICALLY", returnLocationId: ids.main,
+      lines: detail!.lines.map((l) => ({ lineId: l.id, verifiedQty: 10 })) }), "verifyReturnCustody");
+    mustSucceed(await approveReturnRequest(requestId, "Branch Manager", "Bags inspected at the godown"), "approveReturnRequest");
+    const cn = await createCreditNoteFromReturn(requestId, today);
+    mustSucceed(cn, "createCreditNoteFromReturn");
+    mustSucceed(await postCreditNote((cn as { cnId: string }).cnId), "postCreditNote");
+    const reg = await admin.from("sales_return_requests").select("status").eq("id", requestId).single();
+    expect(reg.data!.status).toBe("CREDITED");
     expect(await stockOf(s.batch)).toBe(70);
     const inv = await admin.from("sales_invoices").select("outstanding_amount").eq("id", s.si).single();
     expect(Number(inv.data!.outstanding_amount)).toBe(4450);   // 12600 - 5000 receipt - 3150 credit note

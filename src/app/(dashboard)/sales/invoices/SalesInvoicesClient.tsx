@@ -5,6 +5,7 @@ import { ReceiptText, Plus, CheckCircle, AlertTriangle, Users, X, Trash2 } from 
 import { toast } from "sonner";
 import { createSalesInvoice, postSalesInvoice, recordSaleComplianceOverride } from "@/actions/sales-invoices";
 import { getStockBalance } from "@/actions/stock-ledger";
+import { approveReinvoiceOverride } from "@/actions/sales-returns";
 import { formatCurrency, formatDate, cn } from "@/lib/utils";
 
 /* ── types ── */
@@ -177,6 +178,16 @@ export default function SalesInvoicesClient({
         }
         const ov = await recordSaleComplianceOverride(id, reason, approvalRef);
         if (!ov.success) { toast.error(ov.error ?? "Could not record the override."); return; }
+        res = await postSalesInvoice(id);
+      }
+      // Fresh invoice of returned goods to the SAME buyer (migration 061): admin override with the written approval reference.
+      if (!res.success && res.error?.includes("same buyer needs a senior compliance override")) {
+        const reason = window.prompt(`${res.error}\n\nAdmins only: written reason for re-invoicing the same buyer (at least 10 characters):`);
+        if (!reason || reason.trim().length < 10) { toast.error("Posting cancelled: a reason of at least 10 characters is required."); return; }
+        const approvalRef = window.prompt("Reference of the written approval (accountant / company / agriculture authority):")?.trim();
+        if (!approvalRef) { toast.error("Posting cancelled: the approval reference is required."); return; }
+        const ov = await approveReinvoiceOverride(id, reason, approvalRef);
+        if (!ov.success) { toast.error(ov.error); return; }
         res = await postSalesInvoice(id);
       }
       if (res.success) {

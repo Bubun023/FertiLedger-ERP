@@ -495,6 +495,12 @@ export default function CreditNotesClient({
                   />
                 </div>
 
+                <div className="col-span-2 rounded-lg bg-warning-50 border border-warning-100 p-3 text-xs text-ink-muted">
+                  Goods coming back (return of goods / defective goods) need an approved return request: raise it in{" "}
+                  <a href="/sales/returns" className="underline font-medium text-navy-950">Sales Returns</a>, which creates the
+                  credit note for you. This form is for value adjustments only (price, discount, excess billed) with no goods returned.
+                </div>
+
                 {/* Goods Returned checkbox */}
                 <div className="col-span-2 flex items-center gap-3">
                   <input

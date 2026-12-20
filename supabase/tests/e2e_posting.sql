@@ -133,11 +133,24 @@ SELECT t_eq('stock unchanged after rejected oversell', (SELECT SUM(balance_qty) 
 SELECT t_eq('oversell invoice still DRAFT', (SELECT (status='DRAFT')::int FROM sales_invoices WHERE invoice_number='SI-E2E-2'), 1);
 
 -- 4. CREDIT NOTE: 10 bags back @ 15 = 150 + 7.5 GST = 157.5 ---------------------------------
+-- a return goes through an approved return request (migration 061)
+DO $$
+DECLARE rq uuid;
+BEGIN
+  rq := (create_return_request('00000000-0000-0000-0000-0000000002a1',
+          '{"reason_code":"NOT_SOLD","reason_detail":"Party could not sell before season end","party_letter_ref":"LTR-E2E-1","goods_delivered":true}',
+          '[{"original_line_id":"00000000-0000-0000-0000-0000000003a1","requested_qty":10}]')).id;
+  PERFORM verify_return_compliance(rq, true, null, 'NOT_APPLICABLE');
+  PERFORM verify_return_custody(rq, 'RETURNED_PHYSICALLY', '00000000-0000-0000-0000-0000000000c1',
+          (SELECT jsonb_agg(jsonb_build_object('line_id', id, 'verified_qty', requested_qty)) FROM sales_return_request_lines WHERE request_id = rq));
+  PERFORM approve_return_request(rq, 'Branch Manager', 'Checked the goods at the godown');
+END $$;
 INSERT INTO credit_notes(id, tenant_id, organisation_id, credit_note_number, credit_note_date, reason, original_invoice_id, customer_id,
-   goods_returned, return_to_location, taxable_amount, cgst_amount, sgst_amount, total_amount, status)
+   goods_returned, return_to_location, taxable_amount, cgst_amount, sgst_amount, total_amount, status, return_request_id)
 VALUES ('00000000-0000-0000-0000-0000000004a1', :T, :O, 'CN-E2E-1', CURRENT_DATE, 'RETURN_OF_GOODS',
    '00000000-0000-0000-0000-0000000002a1', '00000000-0000-0000-0000-0000000000e2', true,
-   '00000000-0000-0000-0000-0000000000c1', 150, 3.75, 3.75, 157.5, 'DRAFT');
+   '00000000-0000-0000-0000-0000000000c1', 150, 3.75, 3.75, 157.5, 'DRAFT',
+   (SELECT id FROM sales_return_requests WHERE party_letter_ref = 'LTR-E2E-1'));
 INSERT INTO credit_note_lines(credit_note_id, tenant_id, original_line_id, product_id, hsn_code, batch_id, return_qty, unit_of_measure,
    unit_price, taxable_amount, gst_rate, cgst_amount, sgst_amount, line_total)
 VALUES ('00000000-0000-0000-0000-0000000004a1', :T, '00000000-0000-0000-0000-0000000003a1', '00000000-0000-0000-0000-0000000000d1', '3102',
@@ -161,7 +174,11 @@ INSERT INTO credit_note_lines(credit_note_id, tenant_id, original_line_id, produ
    unit_price, taxable_amount, gst_rate, cgst_amount, sgst_amount, line_total)
 VALUES ('00000000-0000-0000-0000-0000000004a2', :T, '00000000-0000-0000-0000-0000000003a1', '00000000-0000-0000-0000-0000000000d1', '3102',
    (SELECT id FROM batch_register WHERE batch_number='B-001'), 31, 'BAG', 15, 450, 5, 11.25, 11.25, 472.5);
-SELECT t_fails('over-return blocked', $$SELECT post_credit_note('00000000-0000-0000-0000-0000000004a2')$$, 'exceeds sold quantity');
+SELECT t_fails('return without an approved request blocked', $$SELECT post_credit_note('00000000-0000-0000-0000-0000000004a2')$$, 'approved return request');
+SELECT t_fails('over-return request blocked',
+  $$SELECT create_return_request('00000000-0000-0000-0000-0000000002a1',
+     '{"reason_code":"NOT_SOLD","reason_detail":"Party could not sell before season end","party_letter_ref":"LTR-E2E-2","goods_delivered":true}',
+     '[{"original_line_id":"00000000-0000-0000-0000-0000000003a1","requested_qty":31}]')$$, 'still open');
 
 -- 5. RECEIPT with allocation settles the invoice --------------------------------------------
 INSERT INTO payment_receipts(id, tenant_id, organisation_id, receipt_no, receipt_date, receipt_type, party_id, payment_mode, amount, status)

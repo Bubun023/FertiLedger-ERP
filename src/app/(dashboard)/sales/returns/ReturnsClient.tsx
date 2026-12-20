@@ -1,0 +1,475 @@
+"use client";
+
+import { useEffect, useState, useTransition } from "react";
+import { useRouter } from "next/navigation";
+import { toast } from "sonner";
+import { Download, Plus, Undo2, X } from "lucide-react";
+import { cn, formatCurrency, formatDate } from "@/lib/utils";
+import { downloadCsv } from "@/lib/csv-export";
+import {
+  approveReinvoiceOverride, approveReturnRequest, createCreditNoteFromReturn, createReinvoiceDraft, createReturnRequest,
+  getReturnRequestDetail, getReturnableLines, rejectReturnRequest, verifyReturnCompliance, verifyReturnCustody,
+  type ReinvoiceDraft, type ReturnRegisterRow, type ReturnRequestDetail, type ReturnableInvoice, type ReturnableLine,
+} from "@/actions/sales-returns";
+import { postCreditNote } from "@/actions/credit-notes";
+import { postSalesInvoice } from "@/actions/sales-invoices";
+import { ACTUAL_LABEL, ACTUAL_STATUSES, GOODS_BACK_STATUSES, IFMS_STATUSES, REASON_LABEL, RETURN_REASONS } from "@/lib/sales-returns";
+
+const STATUS_CLASS: Record<string, string> = { SUBMITTED: "badge-warning", APPROVED: "badge-info", CREDITED: "badge-success", REJECTED: "badge-danger" };
+const label = (s: string | null | undefined) => (s ?? "").replace(/_/g, " ").toLowerCase();
+const todayIso = () => new Date().toISOString().slice(0, 10);
+const qty = (n: number | null | undefined) => (n == null ? "—" : Number(n).toLocaleString("en-IN"));
+
+type Panel = { id: string; kind: "compliance" | "custody" | "reinvoice" } | null;
+
+export default function ReturnsClient({
+  rows, invoices, drafts, customers, locations,
+}: {
+  rows: ReturnRegisterRow[];
+  invoices: ReturnableInvoice[];
+  drafts: ReinvoiceDraft[];
+  customers: { id: string; name: string }[];
+  locations: { id: string; name: string; type: string }[];
+}) {
+  const router = useRouter();
+  const [busy, start] = useTransition();
+  const [filter, setFilter] = useState<"OPEN" | "ALL">("OPEN");
+  const [showForm, setShowForm] = useState(false);
+  const [panel, setPanel] = useState<Panel>(null);
+
+  const isOpen = (r: ReturnRegisterRow) =>
+    r.status === "SUBMITTED" || r.status === "APPROVED" ||
+    (r.status === "CREDITED" && GOODS_BACK_STATUSES.includes(r.actual_status ?? "") && !r.fresh_invoices?.includes("POSTED"));
+  const shown = rows.filter((r) => filter === "ALL" || isOpen(r));
+  const awaitingChecks = rows.filter((r) => r.status === "SUBMITTED").length;
+  const awaitingCredit = rows.filter((r) => r.status === "APPROVED").length;
+  const repeatParties = new Set(rows.filter((r) => r.party_returns_12m >= 3).map((r) => r.customer_id)).size;
+  const sameBuyer = rows.filter((r) => r.same_buyer_reinvoices > 0).length;
+
+  function run(fn: () => Promise<{ success: boolean; error?: string }>, ok: string, after?: () => void) {
+    start(async () => {
+      const res = await fn();
+      if (!res.success) { toast.error(res.error ?? "Failed"); return; }
+      toast.success(ok);
+      after?.();
+      router.refresh();
+    });
+  }
+
+  function approve(r: ReturnRegisterRow) {
+    const authority = window.prompt(`Approve ${r.request_no}: approving authority (name / designation)`);
+    if (!authority?.trim()) return;
+    const note = window.prompt("Approval note (at least 10 characters)");
+    if (!note) return;
+    run(() => approveReturnRequest(r.request_id, authority, note), `${r.request_no} approved.`);
+  }
+  function reject(r: ReturnRegisterRow) {
+    const note = window.prompt(`Reject ${r.request_no}: reason (at least 10 characters)`);
+    if (!note) return;
+    run(() => rejectReturnRequest(r.request_id, note), `${r.request_no} rejected.`);
+  }
+  function makeCreditNote(r: ReturnRegisterRow) {
+    const date = window.prompt(`Credit note date for ${r.request_no} (YYYY-MM-DD)`, todayIso());
+    if (!date) return;
+    start(async () => {
+      const res = await createCreditNoteFromReturn(r.request_id, date);
+      if (!res.success) { toast.error(res.error); return; }
+      toast.success(`Draft credit note ${res.cnNumber} created. Post it to bring the goods back.`);
+      router.refresh();
+    });
+  }
+  function postCn(r: ReturnRegisterRow) {
+    if (!r.credit_note_id || !confirm(`Post credit note ${r.credit_note_number}? It reverses the sale${GOODS_BACK_STATUSES.includes(r.actual_status ?? "") ? " and takes the goods back into stock" : ""}.`)) return;
+    run(async () => { const x = await postCreditNote(r.credit_note_id!); return { success: !!x.success, error: x.error }; },
+        `Credit note ${r.credit_note_number} posted.`);
+  }
+  function postDraft(d: ReinvoiceDraft, r: ReturnRegisterRow) {
+    if (!confirm(`Post fresh invoice ${d.invoice_number}?`)) return;
+    start(async () => {
+      let res = await postSalesInvoice(d.id);
+      if (!res.success && res.error?.includes("same buyer needs a senior compliance override")) {
+        const reason = window.prompt(`${res.error}\n\nAdmins only: written reason for re-invoicing ${r.customer_name ?? "the same buyer"} (at least 10 characters):`);
+        if (!reason || reason.trim().length < 10) { toast.error("Posting cancelled: a reason of at least 10 characters is required."); return; }
+        const ref = window.prompt("Reference of the written approval (accountant / company / agriculture authority):")?.trim();
+        if (!ref) { toast.error("Posting cancelled: the approval reference is required."); return; }
+        const ov = await approveReinvoiceOverride(d.id, reason, ref);
+        if (!ov.success) { toast.error(ov.error); return; }
+        res = await postSalesInvoice(d.id);
+      }
+      if (!res.success) { toast.error(res.error ?? "Could not post."); return; }
+      toast.success(`Fresh invoice ${d.invoice_number} posted.`);
+      router.refresh();
+    });
+  }
+
+  function exportCsv() {
+    downloadCsv(`sales-returns-${todayIso()}.csv`,
+      ["Request", "Date", "Status", "Original invoice", "Invoice date", "Days after invoice", "Customer", "Reason", "Detail", "Party letter",
+       "Actual status", "Compliance", "iFMS status", "iFMS correction ref", "Buyer ITC claimed", "ITC declaration", "Requested", "Verified",
+       "Sold by buyer", "Approved by", "Credit note", "CN date", "Credit amount", "Fresh invoices", "Same-buyer re-invoices", "Party returns (12m)"],
+      shown.map((r) => [r.request_no, r.request_date, r.status, r.original_invoice_no, r.original_invoice_date, r.days_after_invoice, r.customer_name,
+        r.reason_code, r.reason_detail, r.party_letter_ref, r.actual_status, r.compliance_status, r.ifms_status, r.ifms_correction_ref,
+        r.buyer_itc_claimed ? "yes" : "no", r.itc_declaration_ref, r.requested_qty, r.verified_qty, r.sold_by_buyer_qty, r.approval_authority,
+        r.credit_note_number, r.credit_note_date, r.credit_amount, r.fresh_invoices, r.same_buyer_reinvoices, r.party_returns_12m]));
+  }
+
+  return (
+    <div className="space-y-6">
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+        <div className={cn("card p-4", awaitingChecks > 0 && "border-warning-500")}><p className="text-xs text-ink-muted uppercase">Awaiting checks / approval</p>
+          <p className="text-2xl font-bold mt-1">{awaitingChecks}</p></div>
+        <div className="card p-4"><p className="text-xs text-ink-muted uppercase">Approved, not credited</p>
+          <p className="text-2xl font-bold mt-1">{awaitingCredit}</p></div>
+        <div className={cn("card p-4", repeatParties > 0 && "border-warning-500")}><p className="text-xs text-ink-muted uppercase">Parties with 3+ returns (12 m)</p>
+          <p className="text-2xl font-bold mt-1">{repeatParties}</p></div>
+        <div className={cn("card p-4", sameBuyer > 0 && "border-warning-500")}><p className="text-xs text-ink-muted uppercase">Re-invoiced to same buyer</p>
+          <p className="text-2xl font-bold mt-1">{sameBuyer}</p></div>
+      </div>
+
+      <div className="flex flex-wrap gap-2 items-center justify-between">
+        <div className="flex gap-1">
+          {(["OPEN", "ALL"] as const).map((s) => (
+            <button key={s} onClick={() => setFilter(s)} className={cn("px-3 py-1.5 text-xs font-medium rounded-lg border",
+              filter === s ? "bg-navy-950 text-white border-navy-950" : "border-surface-border text-ink-muted")}>
+              {s === "OPEN" ? "Needs action" : "All"}
+            </button>
+          ))}
+        </div>
+        <div className="flex gap-2">
+          <button onClick={exportCsv} className="btn border border-surface-border flex items-center gap-1 text-sm"><Download className="w-4 h-4" />CSV</button>
+          <button onClick={() => setShowForm((v) => !v)} className="btn-primary flex items-center gap-1"><Plus className="w-4 h-4" />New return request</button>
+        </div>
+      </div>
+
+      {showForm && <RequestForm invoices={invoices} busy={busy} start={start}
+                                onDone={() => { setShowForm(false); router.refresh(); }} />}
+
+      <div className="card overflow-x-auto">
+        {shown.length === 0 ? <p className="p-10 text-center text-sm text-ink-muted">No return requests{filter === "OPEN" ? " need action" : ""}.</p> : (
+          <table className="data-table">
+            <thead><tr>
+              <th>Request</th><th>Original invoice</th><th>Customer</th><th>Reason</th>
+              <th className="text-right">Req. / verified</th><th>Checks</th><th>Status</th><th>Credit note</th><th>Fresh invoice</th><th></th>
+            </tr></thead>
+            <tbody>
+              {shown.map((r) => {
+                const rowDrafts = drafts.filter((d) => d.reinvoice_of_request_id === r.request_id);
+                const goodsBack = GOODS_BACK_STATUSES.includes(r.actual_status ?? "");
+                return [
+                  <tr key={r.request_id}>
+                    <td className="font-mono text-xs">{r.request_no}<div className="text-ink-faint">{formatDate(r.request_date)}</div></td>
+                    <td className="font-mono text-xs">{r.original_invoice_no}<div className="text-ink-faint">{formatDate(r.original_invoice_date)} · {r.days_after_invoice} d</div></td>
+                    <td>{r.customer_name ?? "—"}
+                      {r.party_returns_12m >= 3 && <div className="text-xs text-warning-600">{r.party_returns_12m} returns in 12 months</div>}</td>
+                    <td className="text-xs max-w-[220px]" title={r.reason_detail}>{REASON_LABEL[r.reason_code] ?? label(r.reason_code)}
+                      <div className="text-ink-faint">Letter {r.party_letter_ref}</div></td>
+                    <td className="text-right">{qty(r.requested_qty)} / {qty(r.verified_qty)}
+                      {Number(r.sold_by_buyer_qty) > 0 && <div className="text-xs text-ink-faint">buyer sold {qty(r.sold_by_buyer_qty)}</div>}</td>
+                    <td className="text-xs whitespace-nowrap">
+                      <div>Compliance: <b className={r.compliance_status === "FAILED" ? "text-danger-600" : ""}>{label(r.compliance_status)}</b>
+                        {r.ifms_status && <span className="text-ink-faint"> ({label(r.ifms_status)})</span>}</div>
+                      <div>Goods: <b>{label(r.custody_status)}</b>{r.actual_status && <span className="text-ink-faint"> ({ACTUAL_LABEL[r.actual_status]})</span>}</div>
+                    </td>
+                    <td><span className={cn("badge text-xs", STATUS_CLASS[r.status])}>{label(r.status)}</span>
+                      {r.approval_authority && <div className="text-xs text-ink-faint">by {r.approval_authority}</div>}</td>
+                    <td className="text-xs font-mono">{r.credit_note_number ?? "—"}
+                      {r.credit_note_number && <div className="text-ink-faint">{label(r.credit_note_status)} · {formatCurrency(r.credit_amount ?? 0)}</div>}</td>
+                    <td className="text-xs font-mono max-w-[180px]">{r.fresh_invoices ?? "—"}
+                      {r.same_buyer_reinvoices > 0 && <div className="text-warning-600 font-sans">same buyer (override)</div>}</td>
+                    <td className="whitespace-nowrap">
+                      <div className="flex flex-wrap gap-1">
+                        {r.status === "SUBMITTED" && r.compliance_status === "PENDING" &&
+                          <button disabled={busy} onClick={() => setPanel({ id: r.request_id, kind: "compliance" })} className="text-xs px-2 py-1 border rounded">Compliance check</button>}
+                        {r.status === "SUBMITTED" && r.custody_status === "PENDING" &&
+                          <button disabled={busy} onClick={() => setPanel({ id: r.request_id, kind: "custody" })} className="text-xs px-2 py-1 border rounded">Goods check</button>}
+                        {r.status === "SUBMITTED" && r.compliance_status === "VERIFIED" && r.custody_status === "VERIFIED" &&
+                          <button disabled={busy} onClick={() => approve(r)} className="text-xs px-2 py-1 bg-leaf-700 text-white rounded">Approve</button>}
+                        {r.status === "APPROVED" && r.credit_note_status !== "DRAFT" &&
+                          <button disabled={busy} onClick={() => makeCreditNote(r)} className="text-xs px-2 py-1 bg-navy-950 text-white rounded">Create credit note</button>}
+                        {r.status === "APPROVED" && r.credit_note_status === "DRAFT" &&
+                          <button disabled={busy} onClick={() => postCn(r)} className="text-xs px-2 py-1 bg-leaf-700 text-white rounded">Post {r.credit_note_number}</button>}
+                        {r.status === "CREDITED" && goodsBack &&
+                          <button disabled={busy} onClick={() => setPanel({ id: r.request_id, kind: "reinvoice" })} className="text-xs px-2 py-1 border rounded">Fresh invoice</button>}
+                        {rowDrafts.map((d) => (
+                          <button key={d.id} disabled={busy} onClick={() => postDraft(d, r)} className="text-xs px-2 py-1 bg-leaf-700 text-white rounded">Post {d.invoice_number}</button>
+                        ))}
+                        {(r.status === "SUBMITTED" || (r.status === "APPROVED" && r.credit_note_status !== "DRAFT")) &&
+                          <button disabled={busy} onClick={() => reject(r)} className="text-xs px-2 py-1 border rounded text-danger-600">Reject</button>}
+                      </div>
+                    </td>
+                  </tr>,
+                  panel?.id === r.request_id && (
+                    <tr key={`${r.request_id}-panel`}><td colSpan={10} className="bg-surface-subtle">
+                      {panel.kind === "compliance" && <CompliancePanel row={r} busy={busy} run={run} onClose={() => setPanel(null)} />}
+                      {panel.kind === "custody" && <CustodyPanel row={r} locations={locations} busy={busy} run={run} onClose={() => setPanel(null)} />}
+                      {panel.kind === "reinvoice" && <ReinvoicePanel row={r} customers={customers} busy={busy} start={start}
+                                                                     onClose={() => { setPanel(null); router.refresh(); }} />}
+                    </td></tr>
+                  ),
+                ];
+              })}
+            </tbody>
+          </table>
+        )}
+      </div>
+    </div>
+  );
+}
+
+type RunFn = (fn: () => Promise<{ success: boolean; error?: string }>, ok: string, after?: () => void) => void;
+type StartFn = (cb: () => Promise<void>) => void;
+
+function PanelHead({ title, onClose }: { title: string; onClose: () => void }) {
+  return (
+    <div className="flex items-center justify-between mb-3">
+      <h3 className="text-sm font-semibold">{title}</h3>
+      <button onClick={onClose} className="text-ink-muted"><X className="w-4 h-4" /></button>
+    </div>
+  );
+}
+
+/* ── new request ── */
+function RequestForm({ invoices, busy, start, onDone }: { invoices: ReturnableInvoice[]; busy: boolean; start: StartFn; onDone: () => void }) {
+  const [invoiceId, setInvoiceId] = useState("");
+  const [lines, setLines] = useState<ReturnableLine[]>([]);
+  const [q, setQ] = useState<Record<string, { req: string; sold: string }>>({});
+  const [h, setH] = useState({ requestDate: todayIso(), reasonCode: "NOT_SOLD", reasonDetail: "", partyLetterRef: "",
+                               goodsDelivered: true, goodsMarketable: true, buyerItcClaimed: false, currentLocationNote: "", subsidyPosStatus: "" });
+
+  function pickInvoice(id: string) {
+    setInvoiceId(id); setLines([]); setQ({});
+    if (!id) return;
+    start(async () => {
+      try { setLines(await getReturnableLines(id)); } catch (e) { toast.error(e instanceof Error ? e.message : "Could not load the invoice lines"); }
+    });
+  }
+  function save() {
+    const picked = lines.filter((l) => Number(q[l.id]?.req || 0) > 0)
+      .map((l) => ({ originalLineId: l.id, requestedQty: Number(q[l.id].req), soldByBuyerQty: Number(q[l.id]?.sold || 0) }));
+    start(async () => {
+      const res = await createReturnRequest({ invoiceId, ...h, reasonCode: h.reasonCode as (typeof RETURN_REASONS)[number], lines: picked });
+      if (!res.success) { toast.error(res.error); return; }
+      toast.success(`Return request ${res.requestNo} recorded. Next: compliance and goods checks.`);
+      onDone();
+    });
+  }
+
+  return (
+    <div className="card p-5 space-y-4">
+      <h2 className="text-sm font-semibold flex items-center gap-2"><Undo2 className="w-4 h-4" />New return request</h2>
+      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+        <label className="text-xs text-ink-muted sm:col-span-2">Original (posted) invoice *
+          <select className="form-input w-full" value={invoiceId} onChange={(e) => pickInvoice(e.target.value)}>
+            <option value="">Choose…</option>
+            {invoices.map((i) => <option key={i.id} value={i.id}>{i.invoice_number} · {formatDate(i.invoice_date)} · {i.customer_name ?? "—"}</option>)}
+          </select>
+        </label>
+        <label className="text-xs text-ink-muted">Request date *
+          <input type="date" className="form-input w-full" value={h.requestDate} onChange={(e) => setH({ ...h, requestDate: e.target.value })} />
+        </label>
+        <label className="text-xs text-ink-muted">Reason *
+          <select className="form-input w-full" value={h.reasonCode} onChange={(e) => setH({ ...h, reasonCode: e.target.value })}>
+            {RETURN_REASONS.map((r) => <option key={r} value={r}>{REASON_LABEL[r]}</option>)}
+          </select>
+        </label>
+        <label className="text-xs text-ink-muted">Party&apos;s request letter ref *
+          <input className="form-input w-full" maxLength={100} value={h.partyLetterRef} onChange={(e) => setH({ ...h, partyLetterRef: e.target.value })} />
+        </label>
+        <label className="text-xs text-ink-muted">PoS / subsidy status
+          <input className="form-input w-full" maxLength={200} placeholder="e.g. not sold on PoS" value={h.subsidyPosStatus}
+                 onChange={(e) => setH({ ...h, subsidyPosStatus: e.target.value })} />
+        </label>
+      </div>
+      <label className="text-xs text-ink-muted block">Reason in detail * (at least 10 characters)
+        <input className="form-input w-full" maxLength={1000} value={h.reasonDetail} onChange={(e) => setH({ ...h, reasonDetail: e.target.value })} />
+      </label>
+      <label className="text-xs text-ink-muted block">Where are the goods now?
+        <input className="form-input w-full" maxLength={500} value={h.currentLocationNote} onChange={(e) => setH({ ...h, currentLocationNote: e.target.value })} />
+      </label>
+      <div className="flex flex-wrap gap-5 text-sm">
+        <label className="flex items-center gap-2"><input type="checkbox" checked={h.goodsDelivered} onChange={(e) => setH({ ...h, goodsDelivered: e.target.checked })} />Goods were delivered to the buyer</label>
+        <label className="flex items-center gap-2"><input type="checkbox" checked={h.goodsMarketable} onChange={(e) => setH({ ...h, goodsMarketable: e.target.checked })} />Goods are marketable</label>
+        <label className="flex items-center gap-2"><input type="checkbox" checked={h.buyerItcClaimed} onChange={(e) => setH({ ...h, buyerItcClaimed: e.target.checked })} />Buyer has claimed GST input credit</label>
+      </div>
+
+      {lines.length > 0 && (
+        <table className="data-table">
+          <thead><tr><th>#</th><th>Product / batch</th><th className="text-right">Sold</th><th className="text-right">Credited</th>
+            <th className="text-right">On open requests</th><th className="text-right">Open</th><th>Return qty</th><th>Of which buyer sold</th></tr></thead>
+          <tbody>
+            {lines.map((l) => (
+              <tr key={l.id}>
+                <td>{l.line_no}</td>
+                <td>{l.product_name}{l.batch_number && <div className="font-mono text-xs text-ink-faint">{l.batch_number}</div>}</td>
+                <td className="text-right">{qty(l.qty)} {l.unit_of_measure}</td>
+                <td className="text-right">{qty(l.credited)}</td>
+                <td className="text-right">{qty(l.on_open_requests)}</td>
+                <td className="text-right font-medium">{qty(l.open)}</td>
+                <td><input type="number" min={0} max={l.open} step="0.001" className="form-input w-24" disabled={l.open <= 0}
+                           value={q[l.id]?.req ?? ""} onChange={(e) => setQ({ ...q, [l.id]: { req: e.target.value, sold: q[l.id]?.sold ?? "" } })} /></td>
+                <td><input type="number" min={0} step="0.001" className="form-input w-24" disabled={l.open <= 0}
+                           value={q[l.id]?.sold ?? ""} onChange={(e) => setQ({ ...q, [l.id]: { req: q[l.id]?.req ?? "", sold: e.target.value } })} /></td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+      <button onClick={save} disabled={busy || !invoiceId} className="btn-primary disabled:opacity-50">{busy ? "Saving…" : "Record request"}</button>
+    </div>
+  );
+}
+
+/* ── compliance check ── */
+function CompliancePanel({ row, busy, run, onClose }: { row: ReturnRegisterRow; busy: boolean; run: RunFn; onClose: () => void }) {
+  const [f, setF] = useState({ ifmsStatus: "NOT_APPLICABLE" as (typeof IFMS_STATUSES)[number], ifmsRef: "", itcDeclarationRef: "", note: "" });
+  return (
+    <div className="p-3 space-y-3">
+      <PanelHead title={`Compliance check · ${row.request_no}`} onClose={onClose} />
+      <p className="text-xs text-ink-muted">
+        Check the original sale on iFMS / PoS. If the buyer already acknowledged it, only the official correction process may change it:
+        record the correction reference. {row.buyer_itc_claimed && <b>The buyer claimed GST input credit: record their ITC reversal declaration.</b>}
+      </p>
+      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+        <label className="text-xs text-ink-muted">iFMS / PoS status of the sale *
+          <select className="form-input w-full" value={f.ifmsStatus} onChange={(e) => setF({ ...f, ifmsStatus: e.target.value as (typeof IFMS_STATUSES)[number] })}>
+            {IFMS_STATUSES.map((s) => <option key={s} value={s}>{label(s)}</option>)}
+          </select>
+        </label>
+        <label className="text-xs text-ink-muted">iFMS correction reference
+          <input className="form-input w-full" value={f.ifmsRef} onChange={(e) => setF({ ...f, ifmsRef: e.target.value })} />
+        </label>
+        <label className="text-xs text-ink-muted">Buyer ITC reversal declaration ref
+          <input className="form-input w-full" value={f.itcDeclarationRef} onChange={(e) => setF({ ...f, itcDeclarationRef: e.target.value })} />
+        </label>
+      </div>
+      <label className="text-xs text-ink-muted block">Note (required, 10+ characters, if the check fails)
+        <input className="form-input w-full" value={f.note} onChange={(e) => setF({ ...f, note: e.target.value })} />
+      </label>
+      <div className="flex gap-2">
+        <button disabled={busy} className="btn-primary disabled:opacity-50"
+          onClick={() => run(() => verifyReturnCompliance({ requestId: row.request_id, passed: true, ...f }), `Compliance verified on ${row.request_no}.`, onClose)}>
+          Compliance OK</button>
+        <button disabled={busy} className="btn border border-surface-border text-danger-600"
+          onClick={() => { if (confirm(`Fail compliance? This rejects ${row.request_no}.`))
+            run(() => verifyReturnCompliance({ requestId: row.request_id, passed: false, note: f.note }), `${row.request_no} failed compliance and was rejected.`, onClose); }}>
+          Fails compliance</button>
+      </div>
+    </div>
+  );
+}
+
+/* ── goods / custody check ── */
+function CustodyPanel({ row, locations, busy, run, onClose }: {
+  row: ReturnRegisterRow; locations: { id: string; name: string; type: string }[]; busy: boolean; run: RunFn; onClose: () => void;
+}) {
+  const [detail, setDetail] = useState<ReturnRequestDetail | null>(null);
+  const [f, setF] = useState({ actualStatus: "RETURNED_PHYSICALLY" as (typeof ACTUAL_STATUSES)[number], returnLocationId: "", note: "" });
+  const [v, setV] = useState<Record<string, string>>({});
+  useEffect(() => {
+    let live = true;
+    getReturnRequestDetail(row.request_id).then((d) => {
+      if (!live || !d) return;
+      setDetail(d);
+      setV(Object.fromEntries(d.lines.map((l) => [l.id, String(l.requested_qty)])));
+      if (!d.goods_delivered) setF((x) => ({ ...x, actualStatus: "NEVER_DISPATCHED" }));
+    }).catch((e) => toast.error(e instanceof Error ? e.message : "Could not load the request"));
+    return () => { live = false; };
+  }, [row.request_id]);
+  const goodsBack = GOODS_BACK_STATUSES.includes(f.actualStatus);
+  const locs = detail && !detail.goods_marketable ? locations.filter((l) => ["DAMAGED", "QUARANTINE", "EXPIRED"].includes(l.type)) : locations;
+
+  return (
+    <div className="p-3 space-y-3">
+      <PanelHead title={`Goods check · ${row.request_no}`} onClose={onClose} />
+      {!detail ? <p className="text-xs text-ink-muted">Loading…</p> : (
+        <>
+          <p className="text-xs text-ink-muted">
+            Record what actually happened, not what the paperwork says. Goods: {detail.goods_delivered ? "delivered" : "not delivered"},{" "}
+            {detail.goods_marketable ? "marketable" : <b>not marketable (must go to a damaged / quarantine location)</b>}.
+            {detail.current_location_note && <> Party says: {detail.current_location_note}.</>}
+          </p>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <label className="text-xs text-ink-muted">Actual status *
+              <select className="form-input w-full" value={f.actualStatus} onChange={(e) => setF({ ...f, actualStatus: e.target.value as (typeof ACTUAL_STATUSES)[number] })}>
+                {ACTUAL_STATUSES.map((s) => <option key={s} value={s}>{ACTUAL_LABEL[s]}</option>)}
+              </select>
+            </label>
+            {goodsBack && (
+              <label className="text-xs text-ink-muted">Goods are back at *
+                <select className="form-input w-full" value={f.returnLocationId} onChange={(e) => setF({ ...f, returnLocationId: e.target.value })}>
+                  <option value="">Choose…</option>
+                  {locs.map((l) => <option key={l.id} value={l.id}>{l.name} ({label(l.type)})</option>)}
+                </select>
+              </label>
+            )}
+          </div>
+          <table className="data-table">
+            <thead><tr><th>Product / batch</th><th className="text-right">Requested</th><th className="text-right">Buyer sold</th><th>Verified qty</th></tr></thead>
+            <tbody>
+              {detail.lines.map((l) => (
+                <tr key={l.id}>
+                  <td>{l.products?.name}{l.batch_register && <div className="font-mono text-xs text-ink-faint">{l.batch_register.batch_number}</div>}</td>
+                  <td className="text-right">{qty(l.requested_qty)}</td>
+                  <td className="text-right">{qty(l.sold_by_buyer_qty)}</td>
+                  <td><input type="number" min={0} max={l.requested_qty} step="0.001" className="form-input w-24" value={v[l.id] ?? ""}
+                             onChange={(e) => setV({ ...v, [l.id]: e.target.value })} /></td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+          <label className="text-xs text-ink-muted block">Note (required if no goods come back or the count differs)
+            <input className="form-input w-full" value={f.note} onChange={(e) => setF({ ...f, note: e.target.value })} />
+          </label>
+          <button disabled={busy} className="btn-primary disabled:opacity-50"
+            onClick={() => run(() => verifyReturnCustody({ requestId: row.request_id, ...f,
+                                 lines: detail.lines.map((l) => ({ lineId: l.id, verifiedQty: Number(v[l.id] || 0) })) }),
+                               `Goods verified on ${row.request_no}.`, onClose)}>
+            Record goods check</button>
+        </>
+      )}
+    </div>
+  );
+}
+
+/* ── fresh invoice ── */
+function ReinvoicePanel({ row, customers, busy, start, onClose }: {
+  row: ReturnRegisterRow; customers: { id: string; name: string }[]; busy: boolean; start: StartFn; onClose: () => void;
+}) {
+  const [f, setF] = useState({ customerId: "", invoiceDate: todayIso(), saleType: "CREDIT" as "CASH" | "CREDIT" });
+  function create() {
+    start(async () => {
+      const res = await createReinvoiceDraft({ requestId: row.request_id, ...f });
+      if (!res.success) { toast.error(res.error); return; }
+      toast.success(`Draft fresh invoice ${res.invoiceNumber} created${res.sameBuyer ? " (same buyer: posting needs an admin override)" : ""}. Post it from this register.`);
+      onClose();
+    });
+  }
+  return (
+    <div className="p-3 space-y-3">
+      <PanelHead title={`Fresh invoice · ${row.request_no}`} onClose={onClose} />
+      <p className="text-xs text-ink-muted">
+        Creates a draft invoice for the goods that came back and are not yet re-invoiced: same product and batch, from the return
+        location, at the current GST rate and the original price. It cannot be dated before the credit note ({row.credit_note_date ? formatDate(row.credit_note_date) : "—"}).
+        Posting re-checks the buyer&apos;s licence and the stock. Re-invoicing {row.customer_name ?? "the original buyer"} needs an admin override.
+      </p>
+      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+        <label className="text-xs text-ink-muted">Buyer *
+          <select className="form-input w-full" value={f.customerId} onChange={(e) => setF({ ...f, customerId: e.target.value })}>
+            <option value="">Choose…</option>
+            {customers.map((c) => <option key={c.id} value={c.id}>{c.name}{c.id === row.customer_id ? " (original buyer)" : ""}</option>)}
+          </select>
+        </label>
+        <label className="text-xs text-ink-muted">Invoice date *
+          <input type="date" className="form-input w-full" value={f.invoiceDate} min={row.credit_note_date ?? undefined}
+                 onChange={(e) => setF({ ...f, invoiceDate: e.target.value })} />
+        </label>
+        <label className="text-xs text-ink-muted">Sale type
+          <select className="form-input w-full" value={f.saleType} onChange={(e) => setF({ ...f, saleType: e.target.value as "CASH" | "CREDIT" })}>
+            <option value="CREDIT">Credit</option><option value="CASH">Cash</option>
+          </select>
+        </label>
+      </div>
+      <button disabled={busy || !f.customerId} onClick={create} className="btn-primary disabled:opacity-50">Create draft invoice</button>
+    </div>
+  );
+}

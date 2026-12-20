@@ -100,10 +100,22 @@ INSERT INTO sales_invoice_lines(id, invoice_id, tenant_id, line_no, product_id, 
 SELECT post_sales_invoice('00000000-0000-0000-0000-00000000aa01');
 SELECT post_sales_invoice('00000000-0000-0000-0000-00000000aa02');
 
+-- returns go through an approved return request (migration 061)
+DO $$
+DECLARE rq uuid;
+BEGIN
+  rq := (create_return_request('00000000-0000-0000-0000-00000000aa02',
+          '{"reason_code":"DAMAGED","reason_detail":"Retailer returned bags before resale","party_letter_ref":"LTR-AG-1","goods_delivered":true}',
+          '[{"original_line_id":"00000000-0000-0000-0000-00000000aa12","requested_qty":5}]')).id;
+  PERFORM verify_return_compliance(rq, true, null, 'NOT_APPLICABLE');
+  PERFORM verify_return_custody(rq, 'RETURNED_PHYSICALLY', '00000000-0000-0000-0000-00000000a9c1',
+          (SELECT jsonb_agg(jsonb_build_object('line_id', id, 'verified_qty', requested_qty)) FROM sales_return_request_lines WHERE request_id = rq));
+  PERFORM approve_return_request(rq, 'Branch Manager', 'Bags inspected at the warehouse');
+END $$;
 INSERT INTO credit_notes(id, tenant_id, organisation_id, credit_note_number, credit_note_date, reason, original_invoice_id, customer_id,
-   goods_returned, return_to_location, taxable_amount, cgst_amount, sgst_amount, total_amount, status)
+   goods_returned, return_to_location, taxable_amount, cgst_amount, sgst_amount, total_amount, status, return_request_id)
 VALUES ('00000000-0000-0000-0000-00000000aa21', :T, :O, 'CN-AG-1', CURRENT_DATE, 'RETURN_OF_GOODS', '00000000-0000-0000-0000-00000000aa02', :RT,
-   true, :WH, 75, 1.88, 1.87, 78.75, 'DRAFT');
+   true, :WH, 75, 1.88, 1.87, 78.75, 'DRAFT', (SELECT id FROM sales_return_requests WHERE party_letter_ref = 'LTR-AG-1'));
 INSERT INTO credit_note_lines(credit_note_id, tenant_id, original_line_id, product_id, hsn_code, batch_id, return_qty, unit_of_measure,
    unit_price, taxable_amount, gst_rate, cgst_amount, sgst_amount, line_total)
 VALUES ('00000000-0000-0000-0000-00000000aa21', :T, '00000000-0000-0000-0000-00000000aa12', :UREA, '3102',
