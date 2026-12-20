@@ -10,12 +10,13 @@ import { runKycRetention, setKycSettings, type KycLogRow, type KycRights, type R
 
 const ACTION_LABEL: Record<string, string> = {
   SET_AADHAAR: "Aadhaar stored", SET_PAN: "PAN stored", VIEW_AADHAAR: "Full Aadhaar viewed", VIEW_PAN: "Full PAN viewed",
-  PURGE: "Numbers deleted", EXPORT: "Farmer export", CONSENT_RECORDED: "Consent recorded", CONSENT_WITHDRAWN: "Consent withdrawn",
-  SETTINGS: "Settings changed",
+  PURGE: "KYC data purged", EXPORT: "Farmer export", CONSENT_RECORDED: "Consent recorded", CONSENT_WITHDRAWN: "Consent withdrawn",
+  SETTINGS: "Settings changed", UPLOAD_DOC: "Document uploaded", DOWNLOAD_DOC: "Document copy downloaded", DELETE_DOC: "Document deleted",
 };
 const ACTION_CLASS: Record<string, string> = {
   VIEW_AADHAAR: "badge-warning", VIEW_PAN: "badge-warning", EXPORT: "badge-warning", PURGE: "badge-danger", CONSENT_WITHDRAWN: "badge-danger",
   SET_AADHAAR: "badge-info", SET_PAN: "badge-info", CONSENT_RECORDED: "badge-success",
+  UPLOAD_DOC: "badge-info", DOWNLOAD_DOC: "badge-warning", DELETE_DOC: "badge-danger",
 };
 
 export default function KycPrivacyClient({ rights, log }: { rights: KycRights; log: KycLogRow[] }) {
@@ -26,8 +27,8 @@ export default function KycPrivacyClient({ rights, log }: { rights: KycRights; l
   const [candidates, setCandidates] = useState<RetentionCandidate[] | null>(null);
   const [filter, setFilter] = useState<"ALL" | "VIEWS">("ALL");
 
-  const shown = log.filter((r) => filter === "ALL" || ["VIEW_AADHAAR", "VIEW_PAN", "EXPORT"].includes(r.action));
-  const views30 = log.filter((r) => r.action.startsWith("VIEW_") && Date.now() - new Date(r.created_at).getTime() < 30 * 86400000).length;
+  const shown = log.filter((r) => filter === "ALL" || ["VIEW_AADHAAR", "VIEW_PAN", "EXPORT", "DOWNLOAD_DOC"].includes(r.action));
+  const views30 = log.filter((r) => (r.action.startsWith("VIEW_") || r.action === "DOWNLOAD_DOC") && Date.now() - new Date(r.created_at).getTime() < 30 * 86400000).length;
 
   function save() {
     start(async () => {

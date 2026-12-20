@@ -79,6 +79,26 @@ export function decryptKyc(stored: string, key: Buffer): string {
   return Buffer.concat([decipher.update(buf.subarray(28)), decipher.final()]).toString("utf8");
 }
 
+// ─── Files (KYC documents, migration 064) ─────────────────────
+// Format: "FLD1" | iv (12) | tag (16) | ciphertext, under a sub-key derived for documents.
+const DOC_MAGIC = Buffer.from("FLD1");
+const docKey = (key: Buffer) => Buffer.from(hkdfSync("sha256", key, Buffer.from("fertiledger-kyc"), Buffer.from("documents-v1"), 32));
+
+export function encryptKycBytes(plain: Uint8Array, key: Buffer): Buffer {
+  const iv = randomBytes(12);
+  const cipher = createCipheriv("aes-256-gcm", docKey(key), iv);
+  const ct = Buffer.concat([cipher.update(plain), cipher.final()]);
+  return Buffer.concat([DOC_MAGIC, iv, cipher.getAuthTag(), ct]);
+}
+
+export function decryptKycBytes(stored: Uint8Array, key: Buffer): Buffer {
+  const buf = Buffer.from(stored);
+  if (buf.length < 32 || !buf.subarray(0, 4).equals(DOC_MAGIC)) throw new Error("The stored document is in an unknown format");
+  const decipher = createDecipheriv("aes-256-gcm", docKey(key), buf.subarray(4, 16));
+  decipher.setAuthTag(buf.subarray(16, 32));
+  return Buffer.concat([decipher.update(buf.subarray(32)), decipher.final()]);
+}
+
 /** Tenant-scoped fingerprint (hex) for duplicate detection. */
 export function kycFingerprint(kind: "AADHAAR" | "PAN", tenantId: string, value: string, key: Buffer): string {
   const sub = Buffer.from(hkdfSync("sha256", key, Buffer.from("fertiledger-kyc"), Buffer.from("fingerprint-v1"), 32));

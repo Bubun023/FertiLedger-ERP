@@ -9,6 +9,7 @@ import { createClient } from "@/lib/supabase/server";
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import { getUserContext, writeAuditLog } from "./context";
+import { flushKycDocumentRemovals } from "./farmer-documents";
 import {
   aadhaarError, decryptKyc, encryptKyc, kycFingerprint, kycKey, KycKeyError, maskPan, normaliseAadhaar, normalisePan, panError,
 } from "@/lib/kyc-crypto";
@@ -358,6 +359,7 @@ export async function withdrawFarmerConsent(consentId: string, reason: string): 
     const { error } = await supabase.rpc("withdraw_farmer_consent", { p_consent: consentId, p_reason: reason });
     if (error) throw new Error(error.message);
     await writeAuditLog({ ctx, action: "UPDATE", tableName: "farmer_consents", recordId: consentId, newValues: { status: "WITHDRAWN" }, reason });
+    await flushKycDocumentRemovals();   // withdrawing the KYC consent purges identity document copies
     revalidatePath("/master-data/farmers");
     return { success: true };
   } catch (e) { return fail(e, "Could not withdraw the consent."); }
@@ -386,6 +388,7 @@ export async function runKycRetention(apply: boolean): Promise<Result<{ rows: Re
     const rows = (data ?? []) as RetentionCandidate[];
     if (apply) {
       await writeAuditLog({ ctx, action: "PURGE", tableName: "farmers", newValues: { kyc_retention_purged: rows.filter((r) => r.purged).length } });
+      await flushKycDocumentRemovals();
       revalidatePath("/admin/kyc-privacy");
     }
     return { success: true, rows };

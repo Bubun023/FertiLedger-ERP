@@ -9,7 +9,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { adminClient, signInAs, actAs, type TestUser } from "@/test/int/session";
 
 const MODULES = [
-  "accounting", "admin", "agri", "agri-insights", "bank", "batches", "cf", "cf-dispatch", "credit-notes", "dashboard", "farmer-sales", "farmers", "fms", "gate-passes",
+  "accounting", "admin", "agri", "agri-insights", "bank", "batches", "cf", "cf-dispatch", "credit-notes", "dashboard", "farmer-documents", "farmer-sales", "farmers", "fms", "gate-passes",
   "gst", "inventory", "licences", "locations", "logistics", "memo", "parties", "products", "purchase-invoices", "purchase-orders",
   "reports", "sales-invoices", "sales-orders", "sales-returns", "stock-journals", "stock-ledger", "subsidy", "tax-profiles",
 ] as const;
@@ -36,7 +36,7 @@ const args = (name: string): unknown[] | "skip" => {
     case "getFertLedger": return dateRange;
     // need an id of a record that does not exist in a fresh database
     case "getFmsImportDetail": case "getIfmsStatementLines": case "getReconDetail": case "getCfMonthlyLines": case "getGstr2bItems": case "getPurchaseOrderById": case "getSubsidyClaimDetail":
-    case "getReturnRequestDetail": case "getReturnableLines": case "getFarmerConsents": return "skip";
+    case "getReturnRequestDetail": case "getReturnableLines": case "getFarmerConsents": case "getFarmerDocuments": return "skip";
     default: return [];
   }
 };

@@ -7,13 +7,14 @@ import { useState, useEffect, useCallback, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { useFormState, useFormStatus } from "react-dom";
 import { toast } from "sonner";
-import { Plus, Search, X, Sprout, Pencil, Archive, Eye, ShieldCheck, Lock, Download } from "lucide-react";
+import { Plus, Search, X, Sprout, Pencil, Archive, Eye, ShieldCheck, Lock, Download, FileText } from "lucide-react";
 import {
   addFarmer, updateFarmer, archiveFarmer, revealFarmerKyc, getFarmerConsents, recordFarmerConsent, withdrawFarmerConsent,
   authoriseFarmerExport, type FarmerConsent, type FarmerFormState, type KycRights,
 } from "@/actions/farmers";
 import { maskAadhaar, formatDate } from "@/lib/utils";
 import { downloadCsv } from "@/lib/csv-export";
+import FarmerDocumentsPanel from "./FarmerDocumentsPanel";
 
 // ─── Types ─────────────────────────────────────────────────────
 export type Farmer = {
@@ -319,6 +320,7 @@ export default function FarmersClient({ initialData, rights, retailers }: Props)
   const [isOpen, setIsOpen] = useState(false);
   const [editItem, setEditItem] = useState<Farmer | null>(null);
   const [consentsFor, setConsentsFor] = useState<Farmer | null>(null);
+  const [docsFor, setDocsFor] = useState<Farmer | null>(null);
   const [revealed, setRevealed] = useState<{ id: string; text: string } | null>(null);
   const [busy, start] = useTransition();
 
@@ -398,6 +400,7 @@ export default function FarmersClient({ initialData, rights, retailers }: Props)
       </div>
 
       {consentsFor && <ConsentsPanel farmer={consentsFor} canEdit={rights.can_update || rights.can_create} onClose={() => setConsentsFor(null)} />}
+      {docsFor && <FarmerDocumentsPanel key={docsFor.id} farmer={docsFor} rights={rights} onClose={() => setDocsFor(null)} />}
 
       <div className="card overflow-hidden">
         <div className="overflow-x-auto">
@@ -450,6 +453,10 @@ export default function FarmersClient({ initialData, rights, retailers }: Props)
                         {rights.can_read && (
                           <button onClick={() => setConsentsFor(f)} className="p-1.5 rounded hover:bg-surface-subtle text-ink-muted hover:text-ink" title="Consents"
                             aria-label={`Consents of ${f.first_name}`}><ShieldCheck className="w-4 h-4" /></button>
+                        )}
+                        {rights.can_read && (
+                          <button onClick={() => setDocsFor(f)} className="p-1.5 rounded hover:bg-surface-subtle text-ink-muted hover:text-ink" title="KYC documents"
+                            aria-label={`Documents of ${f.first_name}`}><FileText className="w-4 h-4" /></button>
                         )}
                         {(rights.can_update || rights.can_create) && (
                           <>
