@@ -7,6 +7,8 @@ import { formatDate, formatCurrency } from '@/lib/utils';
 import { CreditCard, Plus, X, AlertCircle, ArrowDownCircle, ArrowUpCircle } from 'lucide-react';
 import { createPaymentReceipt, postPaymentReceipt } from '@/actions/accounting';
 import AllocateDialog from './AllocateDialog';
+import type { FormLookups } from '@/actions/lookups';
+import LookupSelect, { partyOptions, accountOptions } from '@/components/forms/LookupSelect';
 
 type Allocation = { id: string; invoice_type: string; invoice_id: string; allocated_amount: number };
 
@@ -30,7 +32,7 @@ type Receipt = {
 const PAYMENT_MODES = ['CASH', 'CHEQUE', 'NEFT', 'RTGS', 'IMPS', 'UPI', 'DD', 'OTHER'];
 const STATUS_FILTERS = ['ALL', 'DRAFT', 'POSTED', 'CANCELLED'] as const;
 
-export default function ReceiptsClient({ initialData }: { initialData: Receipt[] }) {
+export default function ReceiptsClient({ initialData, lookups }: { initialData: Receipt[]; lookups: FormLookups }) {
   const [receipts, setReceipts] = useState<Receipt[]>(initialData);
   const [statusFilter, setStatusFilter] = useState<typeof STATUS_FILTERS[number]>('ALL');
   const [typeFilter, setTypeFilter] = useState<'ALL' | 'RECEIPT' | 'PAYMENT'>('ALL');
@@ -170,6 +172,7 @@ export default function ReceiptsClient({ initialData }: { initialData: Receipt[]
 
       {showSlide && (
         <NewReceiptSlideOver
+          lookups={lookups}
           onClose={() => setShowSlide(false)}
           onCreated={(r) => { setReceipts((p) => [r as Receipt, ...p]); setShowSlide(false); toast.success(`${r.receipt_type === 'RECEIPT' ? 'Receipt' : 'Payment'} ${r.receipt_no} created.`); }}
         />
@@ -178,7 +181,8 @@ export default function ReceiptsClient({ initialData }: { initialData: Receipt[]
   );
 }
 
-function NewReceiptSlideOver({ onClose, onCreated }: { onClose: () => void; onCreated: (r: { receipt_no: string; receipt_type: string; [k: string]: unknown }) => void }) {
+function NewReceiptSlideOver({ lookups, onClose, onCreated }: { lookups: FormLookups; onClose: () => void; onCreated: (r: { receipt_no: string; receipt_type: string; [k: string]: unknown }) => void }) {
+  const bankAccounts = lookups.accounts.filter((a) => a.type === 'ASSET' && (a.controlType === 'BANK' || a.controlType === 'CASH'));
   const [isPending, startTransition] = useTransition();
   const [error, setError] = useState('');
   const [mode, setMode] = useState('CASH');
@@ -235,12 +239,13 @@ function NewReceiptSlideOver({ onClose, onCreated }: { onClose: () => void; onCr
                 </select>
               </div>
               <div className="col-span-2">
-                <label className="form-label">Party ID (Customer / Supplier) *</label>
-                <input name="party_id" className="form-input font-mono text-sm" placeholder="UUID of party" required />
+                <label className="form-label">Party (Customer / Supplier) *</label>
+                <LookupSelect name="party_id" required options={partyOptions(lookups.parties)} placeholder="Choose party…" />
               </div>
               <div className="col-span-2">
-                <label className="form-label">Bank / Cash Account ID</label>
-                <input name="bank_account_id" className="form-input font-mono text-sm" placeholder="UUID of Chart of Account" />
+                <label className="form-label">Bank / Cash Account</label>
+                <LookupSelect name="bank_account_id" options={accountOptions(bankAccounts)}
+                  placeholder={bankAccounts.length ? 'Default bank account' : 'Default bank account (no bank/cash accounts set up)'} />
               </div>
               <div>
                 <label className="form-label">Payment Mode *</label>

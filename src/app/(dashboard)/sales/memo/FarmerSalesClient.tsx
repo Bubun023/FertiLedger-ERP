@@ -5,6 +5,8 @@ import { Sprout, Plus, X, ShieldAlert, CheckCircle } from "lucide-react";
 import { toast } from "sonner";
 import { createFarmerSale, postFarmerSale } from "@/actions/farmer-sales";
 import { formatCurrency, formatDate, cn } from "@/lib/utils";
+import type { FormLookups } from "@/actions/lookups";
+import LookupSelect, { locationOptions, productOptions } from "@/components/forms/LookupSelect";
 
 type FarmerSale = {
   id: string; sale_number: string; sale_date: string; status: string;
@@ -31,7 +33,7 @@ const SUBSIDY_TYPES = ["NONE","NEEM_COATED_UREA","NBS_FERTILIZER","STATE_SUBSIDY
 const GST_RATES = ["0","5","12","18","28"];
 const UOM_LIST = ["BAG","KG","LTR","ML","NOS","BOX","TON","MT","QTL","PKT"];
 
-export default function FarmerSalesClient({ initialSales }: { initialSales: FarmerSale[] }) {
+export default function FarmerSalesClient({ initialSales, lookups }: { initialSales: FarmerSale[]; lookups: FormLookups }) {
   const [sales, setSales] = useState(initialSales);
   const [statusFilter, setStatusFilter] = useState("ALL");
   const [search, setSearch] = useState("");
@@ -43,6 +45,15 @@ export default function FarmerSalesClient({ initialSales }: { initialSales: Farm
   const [sellingPrice, setSellingPrice] = useState("");
   const [subsidyPerUnit, setSubsidyPerUnit] = useState("0");
   const [gstRate, setGstRate] = useState("0");
+  const [hsn, setHsn] = useState("");
+  const farmerOpts = useMemo(() => lookups.farmers.map((f) => ({ value: f.id, label: f.name,
+    hint: [f.code, f.village, f.phone ? `…${f.phone.slice(-4)}` : null].filter(Boolean).join(" · ") })), [lookups.farmers]);
+  const pickProduct = (id: string) => {
+    const p = lookups.products.find((x) => x.id === id);
+    if (!p) return;
+    setHsn(p.hsn); setGstRate(String(p.gstRate));
+    if (!sellingPrice && p.price) setSellingPrice(String(p.price));
+  };
   const [cashReceived, setCashReceived] = useState("0");
 
   /* live calc */
@@ -99,7 +110,7 @@ export default function FarmerSalesClient({ initialSales }: { initialSales: Farm
       if (res.success) {
         toast.success(`Farmer sale ${res.saleNumber} recorded.`);
         setShowPanel(false);
-        setQty(""); setSellingPrice(""); setSubsidyPerUnit("0"); setGstRate("0"); setCashReceived("0");
+        setQty(""); setSellingPrice(""); setSubsidyPerUnit("0"); setGstRate("0"); setHsn(""); setCashReceived("0");
       } else toast.error(res.error ?? "Failed to record sale.");
     });
   }
@@ -238,23 +249,20 @@ export default function FarmerSalesClient({ initialSales }: { initialSales: Farm
 
               <div className="grid grid-cols-2 gap-4">
                 <div>
-                  <label className="form-label">Farmer UUID *</label>
-                  <input name="farmer_id" required placeholder="Farmer UUID"
-                    className="w-full border border-surface-border rounded-lg px-3 py-2 text-sm font-mono focus:outline-none focus:ring-2 focus:ring-leaf-600" />
+                  <label className="form-label">Farmer *</label>
+                  <LookupSelect name="farmer_id" required options={farmerOpts} placeholder="Choose farmer…" />
                 </div>
                 <div>
-                  <label className="form-label">Product UUID *</label>
-                  <input name="product_id" required placeholder="Product UUID"
-                    className="w-full border border-surface-border rounded-lg px-3 py-2 text-sm font-mono focus:outline-none focus:ring-2 focus:ring-leaf-600" />
+                  <label className="form-label">Product *</label>
+                  <LookupSelect name="product_id" required onChange={pickProduct} options={productOptions(lookups.products)} placeholder="Choose product…" />
                 </div>
                 <div>
                   <label className="form-label">HSN Code *</label>
-                  <input name="hsn_code" required className="w-full border border-surface-border rounded-lg px-3 py-2 text-sm font-mono focus:outline-none focus:ring-2 focus:ring-leaf-600" />
+                  <input name="hsn_code" required value={hsn} onChange={(e) => setHsn(e.target.value)} className="w-full border border-surface-border rounded-lg px-3 py-2 text-sm font-mono focus:outline-none focus:ring-2 focus:ring-leaf-600" />
                 </div>
                 <div>
-                  <label className="form-label">Sale Location UUID *</label>
-                  <input name="sale_at_location" required placeholder="Location UUID"
-                    className="w-full border border-surface-border rounded-lg px-3 py-2 text-sm font-mono focus:outline-none focus:ring-2 focus:ring-leaf-600" />
+                  <label className="form-label">Sale Location *</label>
+                  <LookupSelect name="sale_at_location" required options={locationOptions(lookups.locations)} placeholder="Choose shop / godown…" />
                 </div>
                 <div>
                   <label className="form-label">Sale Date *</label>

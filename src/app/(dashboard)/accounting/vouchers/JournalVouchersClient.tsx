@@ -6,6 +6,8 @@ import { cn } from '@/lib/utils';
 import { formatDate, formatCurrency } from '@/lib/utils';
 import { ScrollText, Plus, X, AlertCircle, ChevronDown, CheckCircle } from 'lucide-react';
 import { createJournalVoucher, postJournalVoucher } from '@/actions/accounting';
+import type { FormLookups } from '@/actions/lookups';
+import LookupSelect, { accountOptions } from '@/components/forms/LookupSelect';
 
 type JVLine = {
   id: string;
@@ -35,7 +37,7 @@ type FormLine = { account_id: string; debit_amount: number; credit_amount: numbe
 const VOUCHER_TYPES = ['JOURNAL', 'PAYMENT', 'RECEIPT', 'CONTRA', 'PURCHASE', 'SALES', 'CREDIT_NOTE', 'DEBIT_NOTE'];
 const STATUS_FILTERS = ['ALL', 'DRAFT', 'POSTED', 'CANCELLED'] as const;
 
-export default function JournalVouchersClient({ initialData }: { initialData: JV[] }) {
+export default function JournalVouchersClient({ initialData, lookups }: { initialData: JV[]; lookups: FormLookups }) {
   const [vouchers, setVouchers] = useState<JV[]>(initialData);
   const [statusFilter, setStatusFilter] = useState<typeof STATUS_FILTERS[number]>('ALL');
   const [search, setSearch] = useState('');
@@ -173,6 +175,7 @@ export default function JournalVouchersClient({ initialData }: { initialData: JV
 
       {showSlide && (
         <NewJVSlideOver
+          lookups={lookups}
           onClose={() => setShowSlide(false)}
           onCreated={(jv) => { setVouchers((p) => [jv as JV, ...p]); setShowSlide(false); toast.success(`Voucher ${jv.voucher_no} created.`); }}
         />
@@ -181,7 +184,8 @@ export default function JournalVouchersClient({ initialData }: { initialData: JV
   );
 }
 
-function NewJVSlideOver({ onClose, onCreated }: { onClose: () => void; onCreated: (jv: { voucher_no: string; [k: string]: unknown }) => void }) {
+function NewJVSlideOver({ lookups, onClose, onCreated }: { lookups: FormLookups; onClose: () => void; onCreated: (jv: { voucher_no: string; [k: string]: unknown }) => void }) {
+  const accountOpts = accountOptions(lookups.accounts);
   const [isPending, startTransition] = useTransition();
   const [error, setError] = useState('');
   const [lines, setLines] = useState<FormLine[]>([
@@ -267,7 +271,7 @@ function NewJVSlideOver({ onClose, onCreated }: { onClose: () => void; onCreated
                   <thead className="bg-surface-subtle">
                     <tr>
                       <th className="text-left px-3 py-2 text-xs text-ink-faint font-medium w-8">#</th>
-                      <th className="text-left px-3 py-2 text-xs text-ink-faint font-medium">Account ID (UUID)</th>
+                      <th className="text-left px-3 py-2 text-xs text-ink-faint font-medium">Account</th>
                       <th className="text-left px-3 py-2 text-xs text-ink-faint font-medium w-32">Debit (₹)</th>
                       <th className="text-left px-3 py-2 text-xs text-ink-faint font-medium w-32">Credit (₹)</th>
                       <th className="text-left px-3 py-2 text-xs text-ink-faint font-medium">Narration</th>
@@ -279,7 +283,8 @@ function NewJVSlideOver({ onClose, onCreated }: { onClose: () => void; onCreated
                       <tr key={i} className="border-t border-surface-border">
                         <td className="px-3 py-2 text-ink-faint">{i + 1}</td>
                         <td className="px-3 py-2">
-                          <input value={line.account_id} onChange={(e) => updateLine(i, 'account_id', e.target.value)} className="form-input font-mono text-xs w-full" placeholder="UUID" required />
+                          <LookupSelect required value={line.account_id} onChange={(v) => updateLine(i, 'account_id', v)} options={accountOpts}
+                            placeholder="Choose account…" className="form-input text-xs w-full" searchFrom={40} />
                         </td>
                         <td className="px-3 py-2">
                           <input type="number" min={0} step={0.01} value={line.debit_amount || ''} onChange={(e) => updateLine(i, 'debit_amount', Number(e.target.value))} className="form-input text-right w-full" placeholder="0.00" />

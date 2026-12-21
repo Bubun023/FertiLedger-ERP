@@ -11,6 +11,8 @@ import {
   ShoppingCart,
 } from "lucide-react";
 import { formatDate, formatCurrency } from "@/lib/utils";
+import type { FormLookups } from "@/actions/lookups";
+import LookupSelect, { partyOptions, locationOptions, productOptions } from "@/components/forms/LookupSelect";
 import { toast } from "sonner";
 import {
   createSalesOrder,
@@ -146,8 +148,10 @@ function calcTotals(lines: LineItem[]) {
 
 export default function SalesOrdersClient({
   initialOrders,
+  lookups,
 }: {
   initialOrders: SO[];
+  lookups: FormLookups;
 }) {
   const [orders, setOrders] = useState<SO[]>(initialOrders);
   const [activeFilter, setActiveFilter] = useState<SOStatus | "ALL">("ALL");
@@ -186,6 +190,18 @@ export default function SalesOrdersClient({
   // ── Line item helpers ──
   const updateLine = (idx: number, patch: Partial<LineItem>) => {
     setLines((prev) => prev.map((l, i) => (i === idx ? { ...l, ...patch } : l)));
+  };
+  const pickProduct = (idx: number, productId: string) => {
+    const p = lookups.products.find((x) => x.id === productId);
+    setLines((prev) => prev.map((l, i) => i !== idx ? l : !p ? { ...l, product_id: productId } : {
+      ...l, product_id: productId, description: l.description || p.name, unit_of_measure: p.uom || l.unit_of_measure,
+      gst_rate: p.gstRate, unit_price: l.unit_price === "" || l.unit_price === 0 ? p.price : l.unit_price,
+    }));
+  };
+  const pickCustomer = (id: string) => {
+    setCustomerId(id);
+    const c = lookups.parties.find((x) => x.id === id);
+    if (c) { setCustomerName(c.name); setCustomerGstin(c.gstin ?? ""); }
   };
   const addLine = () => setLines((prev) => [...prev, { ...EMPTY_LINE }]);
   const removeLine = (idx: number) =>
@@ -448,15 +464,9 @@ export default function SalesOrdersClient({
               </h3>
               <div className="grid grid-cols-2 gap-4">
                 <div>
-                  <label className="form-label">Customer ID (UUID)</label>
-                  <input
-                    type="text"
-                    required
-                    placeholder="xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx"
-                    value={customerId}
-                    onChange={(e) => setCustomerId(e.target.value)}
-                    className="mt-1 w-full rounded-lg border border-surface-border px-3 py-2 text-sm font-mono focus:outline-none focus:ring-2 focus:ring-navy-950/20"
-                  />
+                  <label className="form-label">Customer *</label>
+                  <LookupSelect required value={customerId} onChange={pickCustomer}
+                    options={partyOptions(lookups.parties.filter((p) => p.isCustomer))} placeholder="Choose customer…" />
                 </div>
                 <div>
                   <label className="form-label">Customer Name</label>
@@ -518,14 +528,9 @@ export default function SalesOrdersClient({
                   />
                 </div>
                 <div className="col-span-2">
-                  <label className="form-label">From Location (UUID)</label>
-                  <input
-                    type="text"
-                    placeholder="Warehouse / location UUID"
-                    value={fromLocation}
-                    onChange={(e) => setFromLocation(e.target.value)}
-                    className="mt-1 w-full rounded-lg border border-surface-border px-3 py-2 text-sm font-mono focus:outline-none focus:ring-2 focus:ring-navy-950/20"
-                  />
+                  <label className="form-label">From Location</label>
+                  <LookupSelect value={fromLocation} onChange={setFromLocation} options={locationOptions(lookups.locations)}
+                    placeholder="Choose godown / depot…" />
                 </div>
                 <div>
                   <label className="form-label">Reference No.</label>
@@ -628,15 +633,10 @@ export default function SalesOrdersClient({
                     >
                       <div className="mb-2 grid grid-cols-2 gap-2">
                         <div>
-                          <label className="form-label text-[10px]">Product ID (UUID)</label>
-                          <input
-                            type="text"
-                            required
-                            placeholder="Product UUID"
-                            value={line.product_id}
-                            onChange={(e) => updateLine(idx, { product_id: e.target.value })}
-                            className="mt-0.5 w-full rounded border border-surface-border bg-white px-2 py-1.5 text-xs font-mono focus:outline-none focus:ring-1 focus:ring-navy-950/20"
-                          />
+                          <label className="form-label text-[10px]">Product *</label>
+                          <LookupSelect required value={line.product_id} onChange={(v) => pickProduct(idx, v)}
+                            options={productOptions(lookups.products)} placeholder="Choose product…"
+                            className="mt-0.5 w-full rounded border border-surface-border bg-white px-2 py-1.5 text-xs" />
                         </div>
                         <div>
                           <label className="form-label text-[10px]">Description</label>

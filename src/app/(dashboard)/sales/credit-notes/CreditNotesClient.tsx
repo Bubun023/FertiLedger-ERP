@@ -5,6 +5,10 @@ import { Plus, X, FileText, AlertTriangle, ChevronRight, Trash2 } from "lucide-r
 import { toast } from "sonner";
 import { formatDate, formatCurrency } from "@/lib/utils";
 import { createCreditNote, postCreditNote } from "@/actions/credit-notes";
+import { getReturnableLines } from "@/actions/sales-returns";
+import type { ReturnableInvoice, ReturnableLine } from "@/actions/sales-returns";
+import type { FormLookups } from "@/actions/lookups";
+import LookupSelect, { locationOptions, productOptions } from "@/components/forms/LookupSelect";
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -110,8 +114,12 @@ function calcLineTotals(lines: LineItem[]) {
 
 export default function CreditNotesClient({
   initialNotes,
+  invoices,
+  lookups,
 }: {
   initialNotes: CreditNote[];
+  invoices: ReturnableInvoice[];
+  lookups: FormLookups;
 }) {
   const [notes, setNotes] = useState<CreditNote[]>(initialNotes);
   const [filter, setFilter] = useState<FilterStatus>("ALL");
@@ -122,6 +130,24 @@ export default function CreditNotesClient({
   // Form state
   const [lines, setLines] = useState<LineItem[]>([emptyLine()]);
   const [goodsReturned, setGoodsReturned] = useState(false);
+  const [invoiceId, setInvoiceId] = useState("");
+  const [invLines, setInvLines] = useState<ReturnableLine[]>([]);
+  const invoiceOpts = invoices.map((i) => ({ value: i.id, label: i.invoice_number,
+    hint: [i.customer_name, formatDate(i.invoice_date)].filter(Boolean).join(" · ") }));
+  async function pickInvoice(id: string) {
+    setInvoiceId(id); setInvLines([]); setLines([emptyLine()]);
+    if (!id) return;
+    try { setInvLines(await getReturnableLines(id)); }
+    catch (err) { toast.error(err instanceof Error ? err.message : "Could not load the invoice lines"); }
+  }
+  // choosing the invoice line copies product, HSN, batch, unit, price and GST rate from the invoice
+  function pickOriginalLine(id: string, lineId: string) {
+    const o = invLines.find((x) => x.id === lineId);
+    setLines((prev) => prev.map((l) => l.id !== id ? l : !o ? { ...l, original_line_id: lineId } : {
+      ...l, original_line_id: lineId, product_id: o.product_id, hsn_code: o.hsn_code, batch_id: o.batch_id ?? "",
+      unit_of_measure: o.unit_of_measure, unit_price: String(o.unit_price), gst_rate: String(o.gst_rate),
+    }));
+  }
 
   // ── Filter ──────────────────────────────────────────────────────────────────
 
@@ -178,6 +204,7 @@ export default function CreditNotesClient({
         form.reset();
         setLines([emptyLine()]);
         setGoodsReturned(false);
+        setInvoiceId(""); setInvLines([]);
       }
     });
   }
@@ -432,16 +459,11 @@ export default function CreditNotesClient({
                 {/* Original Invoice ID */}
                 <div className="col-span-2">
                   <label className="form-label">
-                    Original Invoice ID{" "}
+                    Original Invoice{" "}
                     <span className="text-red-500">*</span>
                   </label>
-                  <input
-                    name="original_invoice_id"
-                    required
-                    type="text"
-                    placeholder="Paste posted invoice UUID"
-                    className="w-full border border-surface-border rounded-lg px-3 py-2 text-sm font-mono focus:outline-none focus:ring-2 focus:ring-navy-950/30"
-                  />
+                  <LookupSelect name="original_invoice_id" required value={invoiceId} onChange={pickInvoice}
+                    options={invoiceOpts} placeholder="Choose posted invoice…" emptyText="No posted invoices yet" />
                   <p className="text-xs text-ink-faint mt-1">
                     Only posted invoices are valid references.
                   </p>
@@ -523,16 +545,10 @@ export default function CreditNotesClient({
                 {goodsReturned && (
                   <div className="col-span-2">
                     <label className="form-label">
-                      Return to Location ID{" "}
+                      Return to Location{" "}
                       <span className="text-red-500">*</span>
                     </label>
-                    <input
-                      name="return_to_location"
-                      required
-                      type="text"
-                      placeholder="Warehouse / location UUID"
-                      className="w-full border border-surface-border rounded-lg px-3 py-2 text-sm font-mono focus:outline-none focus:ring-2 focus:ring-navy-950/30"
-                    />
+                    <LookupSelect name="return_to_location" required options={locationOptions(lookups.locations)} placeholder="Choose godown…" />
                   </div>
                 )}
               </div>
@@ -579,38 +595,24 @@ export default function CreditNotesClient({
                       {/* Product ID */}
                       <div>
                         <label className="form-label">
-                          Product ID <span className="text-red-500">*</span>
+                          Product <span className="text-red-500">*</span>
                         </label>
-                        <input
-                          required
-                          type="text"
-                          value={line.product_id}
-                          onChange={(e) =>
-                            updateLine(line.id, "product_id", e.target.value)
-                          }
-                          placeholder="Product UUID"
-                          className="w-full border border-surface-border rounded-md px-3 py-1.5 text-xs font-mono focus:outline-none focus:ring-2 focus:ring-navy-950/30"
-                        />
+                        <LookupSelect required value={line.product_id} onChange={(v) => updateLine(line.id, "product_id", v)}
+                          options={productOptions(lookups.products)} placeholder="Choose product…"
+                          className="w-full border border-surface-border rounded-md px-3 py-1.5 text-xs bg-white" />
                       </div>
                       {/* Original Line ID */}
                       <div>
                         <label className="form-label">
-                          Original Line ID{" "}
-                          <span className="text-ink-faint">(optional)</span>
+                          Invoice line{" "}
+                          <span className="text-ink-faint">(fills the rest)</span>
                         </label>
-                        <input
-                          type="text"
-                          value={line.original_line_id}
-                          onChange={(e) =>
-                            updateLine(
-                              line.id,
-                              "original_line_id",
-                              e.target.value
-                            )
-                          }
-                          placeholder="Invoice line UUID"
-                          className="w-full border border-surface-border rounded-md px-3 py-1.5 text-xs font-mono focus:outline-none focus:ring-2 focus:ring-navy-950/30"
-                        />
+                        <LookupSelect value={line.original_line_id} onChange={(v) => pickOriginalLine(line.id, v)} disabled={!invoiceId}
+                          options={invLines.map((o) => ({ value: o.id, label: `#${o.line_no} ${o.product_name}`,
+                            hint: `${o.qty} ${o.unit_of_measure} @ ${o.unit_price}${o.batch_number ? ` · ${o.batch_number}` : ""}` }))}
+                          placeholder={invoiceId ? "Choose line…" : "Choose the invoice first"}
+                          emptyText={invoiceId ? "Loading lines…" : "Choose the invoice first"}
+                          className="w-full border border-surface-border rounded-md px-3 py-1.5 text-xs bg-white" />
                       </div>
                       {/* HSN Code */}
                       <div>
@@ -630,16 +632,12 @@ export default function CreditNotesClient({
                       </div>
                       {/* Batch ID */}
                       <div>
-                        <label className="form-label">Batch ID</label>
-                        <input
-                          type="text"
-                          value={line.batch_id}
-                          onChange={(e) =>
-                            updateLine(line.id, "batch_id", e.target.value)
-                          }
-                          placeholder="Batch UUID"
-                          className="w-full border border-surface-border rounded-md px-3 py-1.5 text-xs font-mono focus:outline-none focus:ring-2 focus:ring-navy-950/30"
-                        />
+                        <label className="form-label">Batch</label>
+                        <LookupSelect value={line.batch_id} onChange={(v) => updateLine(line.id, "batch_id", v)}
+                          options={Array.from(new Map(invLines.filter((o) => o.batch_id && o.product_id === line.product_id)
+                            .map((o) => [o.batch_id as string, { value: o.batch_id as string, label: o.batch_number ?? "batch" }])).values())}
+                          placeholder="As invoiced / none" emptyText="No batch on the invoice for this product"
+                          className="w-full border border-surface-border rounded-md px-3 py-1.5 text-xs bg-white" />
                       </div>
                       {/* Return Qty */}
                       <div>

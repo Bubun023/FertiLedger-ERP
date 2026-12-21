@@ -13,6 +13,8 @@ import {
   dispatchStockTransfer,
 } from '@/actions/logistics';
 import { ApproveTransferDialog, ReceiveTransferDialog } from '@/components/logistics/TransferDialogs';
+import type { FormLookups } from '@/actions/lookups';
+import LookupSelect, { partyOptions, locationOptions, productOptions, batchOptions } from '@/components/forms/LookupSelect';
 
 // ─── Types ──────────────────────────────────────────────────────────────────
 type TransferItem = {
@@ -98,8 +100,10 @@ function TypeBadge({ type }: { type: string }) {
 // ─── Main Component ──────────────────────────────────────────────────────────
 export default function StockTransfersClient({
   initialData,
+  lookups,
 }: {
   initialData: Transfer[];
+  lookups: FormLookups;
 }) {
   const [transfers, setTransfers] = useState<Transfer[]>(initialData);
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('ALL');
@@ -381,6 +385,7 @@ export default function StockTransfersClient({
 
       {showSlide && (
         <NewTransferSlideOver
+          lookups={lookups}
           onClose={() => setShowSlide(false)}
           onCreated={(t) => {
             setTransfers((prev) => [t as Transfer, ...prev]);
@@ -395,9 +400,11 @@ export default function StockTransfersClient({
 
 // ─── New Transfer Slide-Over ─────────────────────────────────────────────────
 function NewTransferSlideOver({
+  lookups,
   onClose,
   onCreated,
 }: {
+  lookups: FormLookups;
   onClose: () => void;
   onCreated: (t: { id: string; transfer_no: string; [k: string]: unknown }) => void;
 }) {
@@ -421,6 +428,18 @@ function NewTransferSlideOver({
   function updateLine(i: number, field: keyof FormLine, value: string | number) {
     setLines((l) => l.map((row, idx) => (idx === i ? { ...row, [field]: value } : row)));
   }
+  const [sourceId, setSourceId] = useState('');
+  const locOpts = locationOptions(lookups.locations);
+  function pickProduct(i: number, productId: string) {
+    const p = lookups.products.find((x) => x.id === productId);
+    setLines((l) => l.map((row, idx) => idx !== i ? row : { ...row, product_id: productId, source_batch_id: '', unit_of_measure: p?.uom ?? row.unit_of_measure }));
+  }
+  function pickBatch(i: number, batchId: string) {
+    const b = lookups.batches.find((x) => x.id === batchId);
+    setLines((l) => l.map((row, idx) => idx !== i ? row : { ...row, source_batch_id: batchId, unit_cost: b ? b.cost : row.unit_cost }));
+  }
+  const batchesFor = (productId: string) =>
+    batchOptions(lookups.batches.filter((b) => b.productId === productId && (!sourceId || b.locationId === sourceId)));
 
   function handleSubmit(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
@@ -520,16 +539,17 @@ function NewTransferSlideOver({
                   </select>
                 </div>
                 <div>
-                  <label className="form-label">Source Location ID *</label>
-                  <input name="source_location_id" className="form-input font-mono text-sm" placeholder="UUID of source location" required />
+                  <label className="form-label">Source Location *</label>
+                  <LookupSelect name="source_location_id" required value={sourceId} options={locOpts} placeholder="From…"
+                    onChange={(v) => { setSourceId(v); setLines((l) => l.map((row) => ({ ...row, source_batch_id: '' }))); }} />
                 </div>
                 <div>
-                  <label className="form-label">Destination Location ID *</label>
-                  <input name="destination_location_id" className="form-input font-mono text-sm" placeholder="UUID of destination location" required />
+                  <label className="form-label">Destination Location *</label>
+                  <LookupSelect name="destination_location_id" required options={locOpts.filter((o) => o.value !== sourceId)} placeholder="To…" />
                 </div>
                 <div>
-                  <label className="form-label">C&amp;F Agent ID</label>
-                  <input name="cf_agent_id" className="form-input font-mono text-sm" placeholder="UUID (if applicable)" />
+                  <label className="form-label">C&amp;F Agent</label>
+                  <LookupSelect name="cf_agent_id" options={partyOptions(lookups.parties.filter((p) => p.isCfAgent))} placeholder="If applicable" />
                 </div>
                 <div>
                   <label className="form-label">C&amp;F Withdrawal Req No</label>
@@ -553,8 +573,8 @@ function NewTransferSlideOver({
               </h3>
               <div className="grid grid-cols-2 gap-4">
                 <div>
-                  <label className="form-label">Transporter ID</label>
-                  <input name="transporter_id" className="form-input font-mono text-sm" placeholder="UUID (optional)" />
+                  <label className="form-label">Transporter</label>
+                  <LookupSelect name="transporter_id" options={lookups.transporters.map((t) => ({ value: t.id, label: t.name, hint: t.code }))} placeholder="Optional" />
                 </div>
                 <div>
                   <label className="form-label">Vehicle No</label>
@@ -610,24 +630,14 @@ function NewTransferSlideOver({
                     </div>
                     <div className="grid grid-cols-2 gap-3">
                       <div>
-                        <label className="form-label text-xs">Product ID *</label>
-                        <input
-                          value={line.product_id}
-                          onChange={(e) => updateLine(i, 'product_id', e.target.value)}
-                          className="form-input font-mono text-xs"
-                          placeholder="UUID"
-                          required
-                        />
+                        <label className="form-label text-xs">Product *</label>
+                        <LookupSelect required value={line.product_id} onChange={(v) => pickProduct(i, v)}
+                          options={productOptions(lookups.products)} placeholder="Choose product…" className="form-input text-xs" />
                       </div>
                       <div>
-                        <label className="form-label text-xs">Batch ID *</label>
-                        <input
-                          value={line.source_batch_id}
-                          onChange={(e) => updateLine(i, 'source_batch_id', e.target.value)}
-                          className="form-input font-mono text-xs"
-                          placeholder="UUID"
-                          required
-                        />
+                        <label className="form-label text-xs">Batch *</label>
+                        <LookupSelect required value={line.source_batch_id} onChange={(v) => pickBatch(i, v)} disabled={!line.product_id}
+                          options={batchesFor(line.product_id)} placeholder={line.product_id ? 'Choose batch…' : 'Pick product first'} emptyText={line.product_id ? 'No stock of this product at the chosen location' : 'Pick product first'} className="form-input text-xs" />
                       </div>
                       <div>
                         <label className="form-label text-xs">UoM *</label>

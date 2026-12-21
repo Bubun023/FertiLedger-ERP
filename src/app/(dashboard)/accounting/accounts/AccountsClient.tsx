@@ -5,6 +5,7 @@ import { toast } from 'sonner';
 import { cn } from '@/lib/utils';
 import { BookOpen, Plus, X, AlertCircle, Layers, RefreshCw } from 'lucide-react';
 import { createAccount, seedSystemAccounts } from '@/actions/accounting';
+import LookupSelect from '@/components/forms/LookupSelect';
 
 type Account = {
   id: string;
@@ -176,6 +177,7 @@ export default function AccountsClient({ initialData }: { initialData: Account[]
 
       {showSlide && (
         <NewAccountSlideOver
+          accounts={accounts}
           onClose={() => setShowSlide(false)}
           onCreated={(a) => { setAccounts((p) => [...p, a as Account]); setShowSlide(false); toast.success(`Account ${a.account_code} created.`); }}
         />
@@ -184,7 +186,7 @@ export default function AccountsClient({ initialData }: { initialData: Account[]
   );
 }
 
-function NewAccountSlideOver({ onClose, onCreated }: { onClose: () => void; onCreated: (a: { account_code: string; [k: string]: unknown }) => void }) {
+function NewAccountSlideOver({ accounts, onClose, onCreated }: { accounts: Account[]; onClose: () => void; onCreated: (a: { account_code: string; [k: string]: unknown }) => void }) {
   const [isPending, startTransition] = useTransition();
   const [error, setError] = useState('');
   const [isControl, setIsControl] = useState(false);
@@ -241,8 +243,9 @@ function NewAccountSlideOver({ onClose, onCreated }: { onClose: () => void; onCr
                 <input name="account_group" className="form-input" placeholder="Current Assets, Direct Income…" />
               </div>
               <div className="col-span-2">
-                <label className="form-label">Parent Account ID</label>
-                <input name="parent_account_id" className="form-input font-mono text-sm" placeholder="UUID (optional)" />
+                <label className="form-label">Parent Account</label>
+                <LookupSelect name="parent_account_id" placeholder="None (top level)"
+                  options={accounts.map((a) => ({ value: a.id, label: `${a.account_code} ${a.account_name}` }))} />
               </div>
               <div>
                 <label className="form-label">Opening Balance (₹)</label>

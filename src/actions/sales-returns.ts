@@ -99,13 +99,14 @@ export async function getReturnableInvoices(): Promise<ReturnableInvoice[]> {
 export interface ReturnableLine {
   id: string; line_no: number; product_name: string; batch_number: string | null; unit_of_measure: string;
   qty: number; credited: number; on_open_requests: number; open: number; unit_price: number;
+  product_id: string; hsn_code: string; batch_id: string | null; gst_rate: number;
 }
 
 export async function getReturnableLines(invoiceId: string): Promise<ReturnableLine[]> {
   const ctx = await getUserContext();
   const supabase = createClient();
   const { data: lines, error } = await supabase.from("sales_invoice_lines")
-    .select("id,line_no,qty,unit_price,unit_of_measure,batch_number,products(name),batch_register(batch_number)")
+    .select("id,line_no,qty,unit_price,unit_of_measure,batch_number,product_id,hsn_code,batch_id,gst_rate,products(name),batch_register(batch_number)")
     .eq("invoice_id", invoiceId).eq("tenant_id", ctx.tenantId).order("line_no");
   if (error) throw new Error(`Invoice lines error: ${error.message}`);
   const ids = (lines ?? []).map((l) => l.id as string);
@@ -124,12 +125,14 @@ export async function getReturnableLines(invoiceId: string): Promise<ReturnableL
   for (const r of rq.data ?? []) pending.set(r.original_line_id as string,
     (pending.get(r.original_line_id as string) ?? 0) + Number(r.verified_qty ?? r.requested_qty));
   type Row = { id: string; line_no: number; qty: number; unit_price: number; unit_of_measure: string; batch_number: string | null;
+               product_id: string; hsn_code: string | null; batch_id: string | null; gst_rate: number | null;
                products: { name: string } | null; batch_register: { batch_number: string } | null };
   return ((lines ?? []) as unknown as Row[]).map((l) => {
     const c = credited.get(l.id) ?? 0, p = pending.get(l.id) ?? 0;
     return { id: l.id, line_no: l.line_no, product_name: l.products?.name ?? "—",
              batch_number: l.batch_register?.batch_number ?? l.batch_number, unit_of_measure: l.unit_of_measure,
-             qty: Number(l.qty), credited: c, on_open_requests: p, open: Math.max(0, Number(l.qty) - c - p), unit_price: Number(l.unit_price) };
+             qty: Number(l.qty), credited: c, on_open_requests: p, open: Math.max(0, Number(l.qty) - c - p), unit_price: Number(l.unit_price),
+             product_id: l.product_id, hsn_code: l.hsn_code ?? "", batch_id: l.batch_id, gst_rate: Number(l.gst_rate ?? 0) };
   });
 }
 

@@ -37,6 +37,7 @@ type PartyOption = { id: string; name: string };
 interface Props {
   initialData: Licence[];
   parties: PartyOption[];
+  locations: PartyOption[];
 }
 
 // ─── Expiry Cell ───────────────────────────────────────────────
@@ -98,11 +99,13 @@ function LicenceSlideOver({
   editItem,
   onClose,
   parties,
+  locations,
 }: {
   isOpen: boolean;
   editItem: Licence | null;
   onClose: () => void;
   parties: PartyOption[];
+  locations: PartyOption[];
 }) {
   const router = useRouter();
   // Which entity the licence belongs to; a PARTY licence needs the party picked.
@@ -221,6 +224,25 @@ function LicenceSlideOver({
                 </div>
               )}
 
+              {entityType === "LOCATION" && (
+                <div>
+                  <label className="form-label" htmlFor="lic-location">Location</label>
+                  <select
+                    id="lic-location"
+                    name="entity_id"
+                    defaultValue={editItem?.entity_type === "LOCATION" ? editItem?.entity_id ?? "" : ""}
+                    className="input w-full"
+                    onChange={(e) => { const h = e.currentTarget.form?.elements.namedItem("location_id"); if (h instanceof HTMLInputElement) h.value = e.target.value; }}
+                  >
+                    <option value="">Choose the godown / shop this licence covers</option>
+                    {locations.map((l) => (
+                      <option key={l.id} value={l.id}>{l.name}</option>
+                    ))}
+                  </select>
+                  <input type="hidden" name="location_id" defaultValue={editItem?.entity_type === "LOCATION" ? editItem?.entity_id ?? "" : ""} />
+                </div>
+              )}
+
               <div>
                 <label className="form-label" htmlFor="lic-from">
                   Valid From <span className="text-danger-600">*</span>
@@ -335,7 +357,7 @@ function LicenceSlideOver({
 }
 
 // ─── Main Client Component ─────────────────────────────────────
-export default function LicencesClient({ initialData, parties }: Props) {
+export default function LicencesClient({ initialData, parties, locations }: Props) {
   const [search, setSearch] = useState("");
   const [isOpen, setIsOpen] = useState(false);
   const [editItem, setEditItem] = useState<Licence | null>(null);
@@ -468,7 +490,7 @@ export default function LicencesClient({ initialData, parties }: Props) {
         )}
       </div>
 
-      <LicenceSlideOver isOpen={isOpen} editItem={editItem} onClose={closePanel} parties={parties} />
+      <LicenceSlideOver isOpen={isOpen} editItem={editItem} onClose={closePanel} parties={parties} locations={locations} />
     </div>
   );
 }

@@ -9,6 +9,8 @@ import {
   MapPin, AlertCircle, Truck,
 } from 'lucide-react';
 import { createDeliveryChallan } from '@/actions/logistics';
+import type { FormLookups } from '@/actions/lookups';
+import LookupSelect, { partyOptions, locationOptions, productOptions, batchOptions } from '@/components/forms/LookupSelect';
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 type ChallanItem = {
@@ -108,8 +110,10 @@ function StatusBadge({ status }: { status: Challan['status'] }) {
 // ─── Main component ────────────────────────────────────────────────────────────
 export default function ChallansClient({
   initialData,
+  lookups,
 }: {
   initialData: Challan[];
+  lookups: FormLookups;
 }) {
   const [challans, setChallans] = useState<Challan[]>(initialData);
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('ALL');
@@ -366,6 +370,7 @@ export default function ChallansClient({
       {/* New Challan Slide-Over */}
       {showSlide && (
         <NewChallanSlideOver
+          lookups={lookups}
           onClose={() => setShowSlide(false)}
           onCreated={(challan) => {
             setChallans((prev) => [challan as Challan, ...prev]);
@@ -380,9 +385,11 @@ export default function ChallansClient({
 
 // ─── New Challan Slide-Over ────────────────────────────────────────────────────
 function NewChallanSlideOver({
+  lookups,
   onClose,
   onCreated,
 }: {
+  lookups: FormLookups;
   onClose: () => void;
   onCreated: (c: { id: string; challan_no: string; [k: string]: unknown }) => void;
 }) {
@@ -406,6 +413,20 @@ function NewChallanSlideOver({
   function updateLine(i: number, field: keyof FormLine, value: string | number) {
     setLines((l) => l.map((row, idx) => (idx === i ? { ...row, [field]: value } : row)));
   }
+  const [fromId, setFromId] = useState('');
+  const [consignee, setConsignee] = useState('');
+  const [gstin, setGstin] = useState('');
+  const partyOpts = partyOptions(lookups.parties);
+  function pickBillTo(id: string) {
+    const p = lookups.parties.find((x) => x.id === id);
+    if (p) { if (!consignee) setConsignee(p.name); if (!gstin && p.gstin) setGstin(p.gstin); }
+  }
+  function pickProduct(i: number, productId: string) {
+    const p = lookups.products.find((x) => x.id === productId);
+    setLines((l) => l.map((row, idx) => idx !== i ? row : { ...row, product_id: productId, batch_id: '', unit_of_measure: p?.uom ?? row.unit_of_measure }));
+  }
+  const batchesFor = (productId: string) =>
+    batchOptions(lookups.batches.filter((b) => b.productId === productId && (!fromId || b.locationId === fromId)));
 
   function handleSubmit(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
@@ -508,13 +529,10 @@ function NewChallanSlideOver({
                   </select>
                 </div>
                 <div className="col-span-2">
-                  <label className="form-label">Dispatch Location ID *</label>
-                  <input
-                    name="dispatch_location_id"
-                    className="form-input font-mono text-sm"
-                    placeholder="UUID of dispatch warehouse / branch"
-                    required
-                  />
+                  <label className="form-label">Dispatch Location *</label>
+                  <LookupSelect name="dispatch_location_id" required value={fromId} options={locationOptions(lookups.locations)}
+                    placeholder="Dispatch warehouse / branch…"
+                    onChange={(v) => { setFromId(v); setLines((l) => l.map((row) => ({ ...row, batch_id: '' }))); }} />
                 </div>
               </div>
             </section>
@@ -526,20 +544,20 @@ function NewChallanSlideOver({
               </h3>
               <div className="grid grid-cols-2 gap-4">
                 <div>
-                  <label className="form-label">Bill-to Party ID</label>
-                  <input name="bill_to_party_id" className="form-input font-mono text-sm" placeholder="UUID (optional)" />
+                  <label className="form-label">Bill-to Party</label>
+                  <LookupSelect name="bill_to_party_id" options={partyOpts} placeholder="Optional" onChange={pickBillTo} />
                 </div>
                 <div>
-                  <label className="form-label">Ship-to Party ID</label>
-                  <input name="ship_to_party_id" className="form-input font-mono text-sm" placeholder="UUID (optional)" />
+                  <label className="form-label">Ship-to Party</label>
+                  <LookupSelect name="ship_to_party_id" options={partyOpts} placeholder="Optional" />
                 </div>
                 <div>
                   <label className="form-label">Consignee Name *</label>
-                  <input name="consignee_name" className="form-input" placeholder="Full legal name" required />
+                  <input name="consignee_name" className="form-input" placeholder="Full legal name" required value={consignee} onChange={(e) => setConsignee(e.target.value)} />
                 </div>
                 <div>
                   <label className="form-label">Consignee GSTIN</label>
-                  <input name="consignee_gstin" className="form-input font-mono text-sm" placeholder="15-char GSTIN" />
+                  <input name="consignee_gstin" className="form-input font-mono text-sm" placeholder="15-char GSTIN" value={gstin} onChange={(e) => setGstin(e.target.value.toUpperCase())} />
                 </div>
                 <div className="col-span-2">
                   <label className="form-label">Delivery Address *</label>
@@ -559,8 +577,8 @@ function NewChallanSlideOver({
               </h3>
               <div className="grid grid-cols-2 gap-4">
                 <div>
-                  <label className="form-label">Transporter ID</label>
-                  <input name="transporter_id" className="form-input font-mono text-sm" placeholder="UUID (optional)" />
+                  <label className="form-label">Transporter</label>
+                  <LookupSelect name="transporter_id" options={lookups.transporters.map((t) => ({ value: t.id, label: t.name, hint: t.code }))} placeholder="Optional" />
                 </div>
                 <div>
                   <label className="form-label">Vehicle No</label>
@@ -616,24 +634,14 @@ function NewChallanSlideOver({
                     </div>
                     <div className="grid grid-cols-2 gap-3">
                       <div>
-                        <label className="form-label text-xs">Product ID *</label>
-                        <input
-                          value={line.product_id}
-                          onChange={(e) => updateLine(i, 'product_id', e.target.value)}
-                          className="form-input font-mono text-xs"
-                          placeholder="UUID"
-                          required
-                        />
+                        <label className="form-label text-xs">Product *</label>
+                        <LookupSelect required value={line.product_id} onChange={(v) => pickProduct(i, v)}
+                          options={productOptions(lookups.products)} placeholder="Choose product…" className="form-input text-xs" />
                       </div>
                       <div>
-                        <label className="form-label text-xs">Batch ID *</label>
-                        <input
-                          value={line.batch_id}
-                          onChange={(e) => updateLine(i, 'batch_id', e.target.value)}
-                          className="form-input font-mono text-xs"
-                          placeholder="UUID"
-                          required
-                        />
+                        <label className="form-label text-xs">Batch *</label>
+                        <LookupSelect required value={line.batch_id} onChange={(v) => updateLine(i, 'batch_id', v)} disabled={!line.product_id}
+                          options={batchesFor(line.product_id)} placeholder={line.product_id ? 'Choose batch…' : 'Pick product first'} emptyText={line.product_id ? 'No stock of this product at the chosen location' : 'Pick product first'} className="form-input text-xs" />
                       </div>
                       <div>
                         <label className="form-label text-xs">UoM *</label>

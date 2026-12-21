@@ -6,6 +6,7 @@ import { redirect } from "next/navigation";
 import { getUserContext } from "@/actions/context";
 import { getLicences } from "@/actions/licences";
 import { getParties } from "@/actions/parties";
+import { getLocations } from "@/actions/locations";
 import LicencesClient from "./LicencesClient";
 
 export const metadata: Metadata = { title: "Licences" };
@@ -17,11 +18,12 @@ export default async function LicencesPage() {
     redirect("/login");
   }
 
-  const [items, parties] = await Promise.all([getLicences(), getParties()]);
+  const [items, parties, locations] = await Promise.all([getLicences(), getParties(), getLocations()]);
   return (
     <LicencesClient
       initialData={items}
       parties={parties.map((p) => ({ id: p.id as string, name: p.name as string }))}
+      locations={locations.map((l) => ({ id: l.id as string, name: l.name as string }))}
     />
   );
 }

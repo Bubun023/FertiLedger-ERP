@@ -6,6 +6,8 @@ import { Plus, X, Search, Trash2, Loader2, FileText, AlertTriangle, CheckCircle 
 import { toast } from "sonner";
 import { createPurchaseInvoice, postPurchaseInvoice } from "@/actions/purchase-invoices";
 import { formatDate, formatCurrency } from "@/lib/utils";
+import type { FormLookups } from "@/actions/lookups";
+import LookupSelect, { partyOptions, locationOptions, productOptions } from "@/components/forms/LookupSelect";
 
 type Invoice = {
   id: string;
@@ -64,9 +66,11 @@ const STATUS_BADGE: Record<string, string> = {
 export default function PurchaseInvoicesClient({
   initialInvoices,
   supplierPayables,
+  lookups,
 }: {
   initialInvoices: Invoice[];
   supplierPayables: Payable[];
+  lookups: FormLookups;
 }) {
   const router = useRouter();
   const [search, setSearch]         = useState("");
@@ -86,6 +90,17 @@ export default function PurchaseInvoicesClient({
   const removeLine = (id: string) => setLines((prev) => prev.filter((l) => l.id !== id));
   const updateLine = (id: string, field: keyof InvLine, value: string | number) =>
     setLines((prev) => prev.map((l) => l.id === id ? { ...l, [field]: value } : l));
+  // picking a product fills HSN, GST rate, unit and last purchase price
+  const pickProduct = (id: string, productId: string) => {
+    const p = lookups.products.find((x) => x.id === productId);
+    setLines((prev) => prev.map((l) => l.id !== id ? l : !p ? { ...l, product_id: productId } : {
+      ...l, product_id: productId, description: l.description || p.name, hsn_code: p.hsn || l.hsn_code, gst_rate: p.gstRate,
+      unit_of_measure: p.uom || l.unit_of_measure, unit_price: l.unit_price || p.purchasePrice,
+    }));
+  };
+  const suppliers = partyOptions(lookups.parties.filter((p) => p.isSupplier));
+  const locations = locationOptions(lookups.locations);
+  const products = productOptions(lookups.products);
 
   // Compute live totals
   const totals = lines.reduce((acc, l) => {
@@ -335,9 +350,8 @@ export default function PurchaseInvoicesClient({
 
             <div className="grid grid-cols-2 gap-4">
               <div>
-                <label className="form-label">Supplier ID * <span className="text-ink-faint text-xs">(UUID)</span></label>
-                <input name="supplier_id" required placeholder="Supplier UUID"
-                  className="w-full border border-surface-border rounded-lg px-3 py-2 text-sm font-mono focus:outline-none focus:ring-2 focus:ring-navy-500/20" />
+                <label className="form-label">Supplier *</label>
+                <LookupSelect name="supplier_id" required options={suppliers} placeholder="Choose supplier…" />
               </div>
               <div>
                 <label className="form-label">Supplier Type</label>
@@ -368,9 +382,8 @@ export default function PurchaseInvoicesClient({
             </div>
             <div className="grid grid-cols-2 gap-4">
               <div>
-                <label className="form-label">Receive Location * <span className="text-ink-faint text-xs">(UUID)</span></label>
-                <input name="received_at_location" required placeholder="Location UUID"
-                  className="w-full border border-surface-border rounded-lg px-3 py-2 text-sm font-mono focus:outline-none focus:ring-2 focus:ring-navy-500/20" />
+                <label className="form-label">Receive Location *</label>
+                <LookupSelect name="received_at_location" required options={locations} placeholder="Choose godown / depot…" />
               </div>
               <div>
                 <label className="form-label">Place of Supply (State Code)</label>
@@ -430,9 +443,9 @@ export default function PurchaseInvoicesClient({
                         </div>
                         <div className="grid grid-cols-4 gap-2">
                           <div className="col-span-2">
-                            <label className="text-xs text-ink-muted">Product ID *</label>
-                            <input value={line.product_id} onChange={(e) => updateLine(line.id, "product_id", e.target.value)}
-                              placeholder="UUID" className="w-full border border-surface-border rounded px-2 py-1.5 text-xs font-mono focus:outline-none focus:ring-1 focus:ring-navy-500/20" />
+                            <label className="text-xs text-ink-muted">Product *</label>
+                            <LookupSelect value={line.product_id} onChange={(v) => pickProduct(line.id, v)} options={products}
+                              placeholder="Choose product…" className="w-full border border-surface-border rounded px-2 py-1.5 text-xs bg-white" />
                           </div>
                           <div>
                             <label className="text-xs text-ink-muted">HSN Code *</label>
