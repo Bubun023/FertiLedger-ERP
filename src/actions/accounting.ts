@@ -150,7 +150,8 @@ export async function seedSystemAccounts() {
     { code: '1020', name: 'Stock in Hand',           type: 'ASSET',     group: 'Current Assets',  ctrl: 'STOCK'    },
     { code: '1030', name: 'Advance to Suppliers',    type: 'ASSET',     group: 'Current Assets',  ctrl: null       },
     { code: '1040', name: 'Subsidy Receivable (Govt)', type: 'ASSET',  group: 'Current Assets',  ctrl: null       },
-    { code: '1100', name: 'Fixed Assets',            type: 'ASSET',     group: 'Fixed Assets',    ctrl: null       },
+    { code: '1045', name: 'Scheme & Incentive Receivable', type: 'ASSET', group: 'Current Assets', ctrl: null   },
+    { code: '1100', name: 'Fixed Assets',           type: 'ASSET',     group: 'Fixed Assets',    ctrl: null       },
     // Liabilities
     { code: '2001', name: 'Sundry Creditors',        type: 'LIABILITY', group: 'Current Liabilities', ctrl: 'CREDITOR' },
     { code: '2005', name: 'Goods Received - Invoice Pending', type: 'LIABILITY', group: 'Current Liabilities', ctrl: null },
@@ -165,7 +166,8 @@ export async function seedSystemAccounts() {
     { code: '3002', name: 'Sales — Seeds',           type: 'INCOME',    group: 'Direct Income',    ctrl: null      },
     { code: '3003', name: 'Sales — Pesticides',      type: 'INCOME',    group: 'Direct Income',    ctrl: null      },
     { code: '3010', name: 'FMS Subsidy Income',      type: 'INCOME',    group: 'Direct Income',    ctrl: null      },
-    { code: '3020', name: 'Other Income',            type: 'INCOME',    group: 'Indirect Income',  ctrl: null      },
+    { code: '3025', name: 'Scheme & Incentive Income', type: 'INCOME', group: 'Indirect Income', ctrl: null      },
+    { code: '3020', name: 'Other Income',           type: 'INCOME',    group: 'Indirect Income',  ctrl: null      },
     // Expenses
     { code: '4001', name: 'Purchase — Fertilisers',  type: 'EXPENSE',   group: 'Direct Expenses',  ctrl: null      },
     { code: '4002', name: 'Purchase — Seeds',        type: 'EXPENSE',   group: 'Direct Expenses',  ctrl: null      },

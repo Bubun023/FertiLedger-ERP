@@ -94,7 +94,7 @@ const NAV_GROUPS: NavGroup[] = [
       { label: "Chart of Accounts",  href: "/accounting/accounts",    icon: BookOpen },
       { label: "Vouchers",           href: "/accounting/vouchers",    icon: ScrollText },
       { label: "Receipts",           href: "/accounting/receipts",    icon: CreditCard },
-      { label: "Settlements",        href: "/accounting/settlements", icon: Banknote },
+      { label: "Scheme Settlements", href: "/accounting/settlements", icon: Banknote },
       { label: "AR — Receivables",   href: "/accounting/ar",          icon: Building2 },
       { label: "AP — Payables",      href: "/accounting/ap",          icon: PiggyBank },
       { label: "Trial Balance",      href: "/accounting/trial-balance",icon: Calculator },

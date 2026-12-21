@@ -1,28 +1,29 @@
 import type { Metadata } from "next";
-import { Banknote } from "lucide-react";
+import { redirect } from "next/navigation";
+import { getUserContext } from "@/actions/context";
+import { getCompanySchemes, getSchemeClaims, getSchemeFormOptions, getSchemeRights } from "@/actions/company-schemes";
+import SchemeSettlementsClient from "./SchemeSettlementsClient";
 
-export const metadata: Metadata = {
-  title: "Settlements & Bonds — FertiLedger ERP",
-};
+export const metadata: Metadata = { title: "Scheme Settlements — FertiLedger ERP" };
+export const dynamic = "force-dynamic";
 
-export default function SettlementsPage() {
+export default async function SettlementsPage() {
+  try { await getUserContext(); } catch { redirect("/login"); }
+  const [schemes, claims, options, rights] = await Promise.all([
+    getCompanySchemes(), getSchemeClaims(), getSchemeFormOptions(), getSchemeRights(),
+  ]);
+
   return (
     <div className="max-w-7xl mx-auto">
       <div className="page-header">
         <div>
-          <h1 className="page-title">Settlements &amp; Bonds</h1>
-          <p className="page-subtitle">Bond register, security deposits, and settlement instruments</p>
+          <h1 className="page-title">Scheme Settlements</h1>
+          <p className="page-subtitle">
+            Rebates, scheme discounts, turnover incentives and freight claims from supplier companies, tracked from claim to credit note or payment
+          </p>
         </div>
       </div>
-      <div className="card p-8 flex flex-col items-center justify-center text-center min-h-[320px] gap-4">
-        <div className="p-4 rounded-2xl bg-surface-subtle">
-          <Banknote className="w-8 h-8 text-ink-faint" strokeWidth={1.5} />
-        </div>
-        <div>
-          <p className="text-sm font-medium text-ink">Coming in Phase 6</p>
-          <p className="text-sm text-ink-muted mt-1 max-w-sm">Manage bonds, security deposits, and settlement instruments. Track issuance, balance, utilisation, and expiry for each instrument.</p>
-        </div>
-      </div>
+      <SchemeSettlementsClient schemes={schemes} claims={claims} options={options} rights={rights} />
     </div>
   );
 }
