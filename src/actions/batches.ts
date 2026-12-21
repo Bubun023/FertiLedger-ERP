@@ -5,31 +5,6 @@ import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import { getUserContext, writeAuditLog } from "./context";
 
-// ─── Zod Schema ───────────────────────────────────────────────
-const BatchSchema = z.object({
-  batch_number:           z.string().min(1, "Batch number is required").max(100),
-  internal_batch_ref:     z.string().max(100).optional().or(z.literal("")),
-  product_id:             z.string().uuid("Select a product"),
-  supplier_id:            z.string().uuid().optional().or(z.literal("")),
-  location_id:            z.string().uuid("Select a location"),
-  opening_qty:            z.number().min(0.001, "Quantity must be greater than 0"),
-  unit_of_measure:        z.string().min(1, "Unit of measure is required"),
-  purchase_rate:          z.number().min(0),
-  purchase_rate_with_tax: z.number().min(0),
-  landing_cost_per_unit:  z.number().min(0),
-  manufacture_date:       z.string().optional().or(z.literal("")),
-  expiry_date:            z.string().optional().or(z.literal("")),
-  pos_batch_ref:          z.string().max(100).optional().or(z.literal("")),
-  fms_batch_code:         z.string().max(100).optional().or(z.literal("")),
-  narration:              z.string().max(500).optional().or(z.literal("")),
-}).refine(
-  (d) => {
-    if (!d.expiry_date || !d.manufacture_date) return true;
-    return new Date(d.expiry_date) >= new Date(d.manufacture_date);
-  },
-  { message: "Expiry date must be on or after manufacture date", path: ["expiry_date"] }
-);
-
 export type BatchFormState = {
   success?: boolean;
   error?: string;
@@ -37,218 +12,89 @@ export type BatchFormState = {
   batchId?: string;
 };
 
-// ─── Add Batch (Opening Stock / GRN) ─────────────────────────
-export async function addBatch(
-  _prev: BatchFormState,
-  formData: FormData
-): Promise<BatchFormState> {
-  try {
-    const supabase = createClient();
-    const ctx = await getUserContext();
+// Batches are created and their quantity / cost changed ONLY by the posting functions (purchase invoice, memo
+// purchase, opening balances, stock journal, transfers...). Migration 066 removed direct writes to batch_register;
+// the two edits users may make go through update_batch_details / set_batch_status (batch_management.update).
 
-    const opening_qty = Number(formData.get("opening_qty") || 0);
-    const purchase_rate = Number(formData.get("purchase_rate") || 0);
-
-    const raw = {
-      batch_number:           (formData.get("batch_number") as string)?.trim(),
-      internal_batch_ref:     (formData.get("internal_batch_ref") as string) || "",
-      product_id:             formData.get("product_id") as string,
-      supplier_id:            (formData.get("supplier_id") as string) || "",
-      location_id:            formData.get("location_id") as string,
-      opening_qty,
-      unit_of_measure:        formData.get("unit_of_measure") as string,
-      purchase_rate,
-      purchase_rate_with_tax: Number(formData.get("purchase_rate_with_tax") || purchase_rate),
-      landing_cost_per_unit:  Number(formData.get("landing_cost_per_unit") || purchase_rate),
-      manufacture_date:       (formData.get("manufacture_date") as string) || "",
-      expiry_date:            (formData.get("expiry_date") as string) || "",
-      pos_batch_ref:          (formData.get("pos_batch_ref") as string) || "",
-      fms_batch_code:         (formData.get("fms_batch_code") as string) || "",
-      narration:              (formData.get("narration") as string) || "",
-    };
-
-    const parsed = BatchSchema.safeParse(raw);
-    if (!parsed.success) {
-      return { fieldErrors: parsed.error.flatten().fieldErrors };
-    }
-
-    const d = parsed.data;
-    const isOpeningStock = formData.get("is_opening_stock") === "true";
-
-    // Check if batch already exists for this product in this org
-    const { data: existing } = await supabase
-      .from("batch_register")
-      .select("id")
-      .eq("tenant_id", ctx.tenantId)
-      .eq("organisation_id", ctx.organisationId)
-      .eq("product_id", d.product_id)
-      .eq("batch_number", d.batch_number)
-      .maybeSingle();
-
-    if (existing) {
-      return { error: `Batch number "${d.batch_number}" already exists for this product.` };
-    }
-
-    const batchData = {
-      tenant_id:              ctx.tenantId,
-      organisation_id:        ctx.organisationId,
-      branch_id:              ctx.branchId,
-      batch_number:           d.batch_number,
-      internal_batch_ref:     d.internal_batch_ref || null,
-      product_id:             d.product_id,
-      supplier_id:            d.supplier_id || null,
-      location_id:            d.location_id,
-      opening_qty:            d.opening_qty,
-      current_qty:            d.opening_qty,
-      unit_of_measure:        d.unit_of_measure,
-      purchase_rate:          d.purchase_rate,
-      purchase_rate_with_tax: d.purchase_rate_with_tax,
-      landing_cost_per_unit:  d.landing_cost_per_unit,
-      manufacture_date:       d.manufacture_date || null,
-      expiry_date:            d.expiry_date || null,
-      pos_batch_ref:          d.pos_batch_ref || null,
-      fms_batch_code:         d.fms_batch_code || null,
-      status:                 "OPEN" as const,
-      created_by:             ctx.userId,
-    };
-
-    const { data: insertedBatch, error: batchError } = await supabase
-      .from("batch_register")
-      .insert([batchData])
-      .select("id")
-      .single();
-
-    if (batchError) throw new Error(batchError.message);
-
-    const batchId = insertedBatch?.id;
-
-    // Post to stock_ledger as OPENING or GRN
-    const movementType = isOpeningStock ? "OPENING" : "GRN";
-    const ledgerEntry = {
-      tenant_id:            ctx.tenantId,
-      organisation_id:      ctx.organisationId,
-      branch_id:            ctx.branchId,
-      movement_type:        movementType,
-      movement_date:        new Date().toISOString().split("T")[0],
-      product_id:           d.product_id,
-      batch_id:             batchId,
-      to_location_id:       d.location_id,
-      party_id:             d.supplier_id || null,
-      qty:                  d.opening_qty,
-      unit_of_measure:      d.unit_of_measure,
-      rate_per_unit:        d.purchase_rate,
-      gst_amount:           0,
-      gst_rate:             0,
-      source_document_type: movementType === "OPENING" ? "ADJUSTMENT" : "PURCHASE_INVOICE",
-      narration:            d.narration || `${movementType} entry for batch ${d.batch_number}`,
-      created_by:           ctx.userId,
-    };
-
-    const { error: ledgerError } = await supabase
-      .from("stock_ledger")
-      .insert([ledgerEntry]);
-
-    if (ledgerError) throw new Error(`Batch saved but ledger entry failed: ${ledgerError.message}`);
-
-    await writeAuditLog({
-      ctx, action: "INSERT", tableName: "batch_register", recordId: batchId,
-      newValues: { ...batchData, movement_type: movementType },
-    });
-
-    revalidatePath("/inventory/batches");
-    revalidatePath("/inventory/ledger");
-    return { success: true, batchId };
-  } catch (err: unknown) {
-    return { error: err instanceof Error ? err.message : "Failed to add batch." };
-  }
+// ─── Add Batch: not allowed directly ───────────────────────────
+// eslint-disable-next-line @typescript-eslint/no-unused-vars -- keeps the old form-action signature
+export async function addBatch(_prev: BatchFormState, _formData: FormData): Promise<BatchFormState> {
+  return {
+    error: "Batches are created by posting a purchase invoice or memo receipt, or as opening stock in Admin > Data import.",
+  };
 }
 
-// ─── Update Batch (metadata only — no qty change) ─────────────
-export async function updateBatch(
-  id: string,
-  _prev: BatchFormState,
-  formData: FormData
-): Promise<BatchFormState> {
-  try {
-    const supabase = createClient();
-    const ctx = await getUserContext();
+// ─── Correct batch paperwork (dates, iFMS / PoS codes) ─────────
+const iso = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Enter a valid date");
+const DetailsSchema = z.object({
+  batchId: z.string().uuid(),
+  manufactureDate: iso.optional().or(z.literal("")),
+  expiryDate: iso.optional().or(z.literal("")),
+  fmsBatchCode: z.string().trim().max(100).optional(),
+  posBatchRef: z.string().trim().max(100).optional(),
+  reason: z.string().trim().max(500).optional().or(z.literal("")),
+});
 
-    const data = {
-      internal_batch_ref:  (formData.get("internal_batch_ref") as string) || null,
-      manufacture_date:    (formData.get("manufacture_date") as string) || null,
-      expiry_date:         (formData.get("expiry_date") as string) || null,
-      pos_batch_ref:       (formData.get("pos_batch_ref") as string) || null,
-      fms_batch_code:      (formData.get("fms_batch_code") as string) || null,
-      updated_by:          ctx.userId,
-      updated_at:          new Date().toISOString(),
-    };
-
-    const { error } = await supabase
-      .from("batch_register")
-      .update(data)
-      .eq("id", id)
-      .eq("tenant_id", ctx.tenantId);
-
-    if (error) throw new Error(error.message);
-
-    await writeAuditLog({ ctx, action: "UPDATE", tableName: "batch_register", recordId: id, newValues: data });
-    revalidatePath("/inventory/batches");
-    return { success: true };
-  } catch (err: unknown) {
-    return { error: err instanceof Error ? err.message : "Failed to update batch." };
-  }
+export async function updateBatchDetails(input: z.infer<typeof DetailsSchema>): Promise<BatchFormState> {
+  const p = DetailsSchema.safeParse(input);
+  if (!p.success) return { error: p.error.issues[0]?.message ?? "Invalid input" };
+  const d = p.data;
+  const supabase = createClient();
+  const ctx = await getUserContext();
+  const { error } = await supabase.rpc("update_batch_details", {
+    p_batch_id: d.batchId, p_manufacture_date: d.manufactureDate || null, p_expiry_date: d.expiryDate || null,
+    p_fms_batch_code: d.fmsBatchCode ?? null, p_pos_batch_ref: d.posBatchRef ?? null, p_reason: d.reason || null,
+  });
+  if (error) return { error: error.message };
+  await writeAuditLog({ ctx, action: "UPDATE", tableName: "batch_register", recordId: d.batchId,
+    newValues: { manufacture_date: d.manufactureDate, expiry_date: d.expiryDate, fms_batch_code: d.fmsBatchCode, pos_batch_ref: d.posBatchRef },
+    reason: d.reason || undefined });
+  revalidatePath("/inventory/batches");
+  return { success: true };
 }
 
-// ─── Quarantine Batch ─────────────────────────────────────────
+/** Older form-based entry point; same rules as updateBatchDetails. */
+export async function updateBatch(id: string, _prev: BatchFormState, formData: FormData): Promise<BatchFormState> {
+  return updateBatchDetails({
+    batchId: id,
+    manufactureDate: (formData.get("manufacture_date") as string) || "",
+    expiryDate: (formData.get("expiry_date") as string) || "",
+    fmsBatchCode: (formData.get("fms_batch_code") as string) ?? undefined,
+    posBatchRef: (formData.get("pos_batch_ref") as string) ?? undefined,
+    reason: (formData.get("reason") as string) || "",
+  });
+}
+
+// ─── Hold / recall / mark expired / release ────────────────────
+const StatusSchema = z.object({
+  batchId: z.string().uuid(),
+  status: z.enum(["QUARANTINE", "RECALLED", "EXPIRED", "OPEN"]),
+  reason: z.string().trim().min(5, "Give the reason (at least 5 characters)").max(500),
+});
+
+export async function setBatchStatus(input: z.infer<typeof StatusSchema>): Promise<BatchFormState> {
+  const p = StatusSchema.safeParse(input);
+  if (!p.success) return { error: p.error.issues[0]?.message ?? "Invalid input" };
+  const supabase = createClient();
+  const ctx = await getUserContext();
+  const { error } = await supabase.rpc("set_batch_status", { p_batch_id: p.data.batchId, p_status: p.data.status, p_reason: p.data.reason });
+  if (error) return { error: error.message };
+  await writeAuditLog({ ctx, action: p.data.status === "OPEN" ? "BATCH_RELEASE" : `BATCH_${p.data.status}`, tableName: "batch_register",
+    recordId: p.data.batchId, newValues: { status: p.data.status }, reason: p.data.reason });
+  revalidatePath("/inventory/batches");
+  return { success: true };
+}
+
 export async function quarantineBatch(id: string, reason: string): Promise<BatchFormState> {
-  try {
-    const supabase = createClient();
-    const ctx = await getUserContext();
+  return setBatchStatus({ batchId: id, status: "QUARANTINE", reason });
+}
 
-    const { data: batch, error: fetchErr } = await supabase
-      .from("batch_register")
-      .select("id, product_id, location_id, current_qty, unit_of_measure")
-      .eq("id", id)
-      .eq("tenant_id", ctx.tenantId)
-      .single();
-
-    if (fetchErr || !batch) throw new Error("Batch not found.");
-    if (batch.current_qty <= 0) throw new Error("Batch has no stock to quarantine.");
-
-    // Move to quarantine in ledger
-    const { error: ledgerErr } = await supabase.from("stock_ledger").insert([{
-      tenant_id: ctx.tenantId,
-      organisation_id: ctx.organisationId,
-      branch_id: ctx.branchId,
-      movement_type: "QUARANTINE_HOLD",
-      movement_date: new Date().toISOString().split("T")[0],
-      product_id: batch.product_id,
-      batch_id: id,
-      from_location_id: batch.location_id,
-      to_location_id: batch.location_id,
-      qty: batch.current_qty,
-      unit_of_measure: batch.unit_of_measure,
-      rate_per_unit: 0, gst_amount: 0, gst_rate: 0,
-      narration: `Quarantine: ${reason}`,
-      created_by: ctx.userId,
-    }]);
-
-    if (ledgerErr) throw new Error(ledgerErr.message);
-
-    // Update batch status
-    const { error } = await supabase
-      .from("batch_register")
-      .update({ status: "QUARANTINE", quarantine_reason: reason, quarantine_date: new Date().toISOString().split("T")[0], updated_by: ctx.userId })
-      .eq("id", id).eq("tenant_id", ctx.tenantId);
-
-    if (error) throw new Error(error.message);
-
-    await writeAuditLog({ ctx, action: "QUARANTINE", tableName: "batch_register", recordId: id, newValues: { reason } });
-    revalidatePath("/inventory/batches");
-    return { success: true };
-  } catch (err: unknown) {
-    return { error: err instanceof Error ? err.message : "Failed to quarantine batch." };
-  }
+/** Whether the signed-in user may correct batch details and change batch status (the database enforces it anyway). */
+export async function getBatchRights(): Promise<{ canManage: boolean }> {
+  const supabase = createClient();
+  await getUserContext();
+  const { data } = await supabase.rpc("has_permission", { p_module: "batch_management", p_action: "update" });
+  return { canManage: data === true };
 }
 
 // ─── Get Batches ──────────────────────────────────────────────

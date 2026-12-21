@@ -46,6 +46,7 @@ export type BatchRegisterRow = {
   manufacture_date: string | null;
   expiry_date: string | null;
   expiry_status: 'NO_EXPIRY' | 'EXPIRED' | 'EXPIRING_SOON' | 'VALID';
+  batch_status: 'OPEN' | 'CLOSED' | 'QUARANTINE' | 'EXPIRED' | 'RECALLED';
   purchase_rate: number | null;
   mrp: number | null;
   qty_on_hand: number;

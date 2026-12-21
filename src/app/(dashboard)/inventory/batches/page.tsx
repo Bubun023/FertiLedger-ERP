@@ -1,14 +1,16 @@
 import { Suspense } from 'react';
 import { getBatchRegister, getProductsForLookup } from '@/actions/inventory';
+import { getBatchRights } from '@/actions/batches';
 import BatchRegisterClient from './BatchRegisterClient';
 
 export const metadata = { title: 'Batch Register | FertiLedger ERP' };
 export const dynamic = 'force-dynamic';
 
 export default async function BatchRegisterPage() {
-  const [batches, products] = await Promise.all([
+  const [batches, products, rights] = await Promise.all([
     getBatchRegister(),
     getProductsForLookup(),
+    getBatchRights(),
   ]);
 
   return (
@@ -24,6 +26,7 @@ export default async function BatchRegisterPage() {
         <BatchRegisterClient
           initialRows={batches}
           products={products}
+          canManage={rights.canManage}
         />
       </Suspense>
     </div>

@@ -95,8 +95,8 @@ SELECT t_eq('every tenant table has the read-only guard (missing = 0)', (
      AND NOT EXISTS (SELECT 1 FROM pg_trigger g WHERE g.tgrelid = ('public.' || quote_ident(c.table_name))::regclass AND g.tgname = 'a_readonly_guard')), 0);
 
 -- 2. EVERY POSTING / APPROVAL FUNCTION CHECKS A PERMISSION --------------------------------------
-SELECT t_eq('all 46 posting/approval functions carry require_permission', (
-  SELECT COUNT(*) FROM pg_proc WHERE pronamespace = 'public'::regnamespace AND prosrc LIKE '%require_permission(%' AND proname <> 'require_permission'), 46);
+SELECT t_eq('all 48 posting/approval functions carry require_permission', (
+  SELECT COUNT(*) FROM pg_proc WHERE pronamespace = 'public'::regnamespace AND prosrc LIKE '%require_permission(%' AND proname <> 'require_permission'), 48);
 
 -- 3. THE MATRIX (has_permission as each role) ----------------------------------------------------
 SET ROLE authenticated;
@@ -168,7 +168,7 @@ SELECT t_fails('viewer cannot insert a party', $$INSERT INTO parties(tenant_id, 
 SELECT t_fails('viewer cannot update a party', $$UPDATE parties SET name = 'hacked'$$, 'read-only');
 SELECT t_fails('viewer cannot create a draft invoice', $$SELECT t_si('SI-VIEWER-DRAFT', (SELECT id FROM batch_register LIMIT 1))$$, 'read-only');
 SELECT t_fails('viewer cannot record a stock movement', $$INSERT INTO stock_ledger(tenant_id, organisation_id, movement_type, product_id, to_location_id, qty, unit_of_measure)
-   VALUES ('00000000-0000-0000-0000-00000000f901','00000000-0000-0000-0000-00000000f903','OPENING','00000000-0000-0000-0000-00000000f9d1','00000000-0000-0000-0000-00000000f9c1',1,'BAG')$$, 'read-only');
+   VALUES ('00000000-0000-0000-0000-00000000f901','00000000-0000-0000-0000-00000000f903','OPENING','00000000-0000-0000-0000-00000000f9d1','00000000-0000-0000-0000-00000000f9c1',1,'BAG')$$, 'permission denied');  -- 066: no user may write stock_ledger at all
 SELECT t_eq('a viewer can still read', (SELECT COUNT(*) FROM parties), 2);
 SELECT t_as(:UC);
 INSERT INTO parties(tenant_id, organisation_id, name, party_type) VALUES (:T, :O, 'Written by accountant', 'CUSTOMER');
