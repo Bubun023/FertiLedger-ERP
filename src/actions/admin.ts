@@ -3,6 +3,9 @@
 import { createClient } from '@/lib/supabase/server';
 import { getUserContext, writeAuditLog } from '@/actions/context';
 import { revalidatePath } from 'next/cache';
+import { headers } from 'next/headers';
+import { emailConfigured, sendEmail } from '@/lib/email';
+import { buildInviteEmail, resolveAppUrl } from '@/lib/invite-email';
 
 // System roles from migration 005 that may administer users/periods/settings
 const ADMIN_ROLES = ['SUPER_ADMIN', 'BRANCH_ADMIN'];
@@ -181,8 +184,68 @@ export async function createInvitation(email: string, roleName: string) {
     ctx, action: 'INVITE_USER', tableName: 'user_invitations', recordId: data.id,
     newValues: { email, role_name: roleName },
   });
+
+  // Email the link when Resend is set up; a failed email never undoes the invitation (the link can still be copied).
+  let emailed = false; let emailError: string | undefined;
+  if (emailConfigured()) {
+    const r = await emailInvitationRow(supabase, ctx, data as UserInvitation);
+    emailed = r.sent; emailError = r.error;
+  }
   revalidatePath('/admin/users');
-  return { data };
+  return { data, emailed, emailError };
+}
+
+/** Whether invitation emails can be sent (RESEND_API_KEY and EMAIL_FROM are set on the server). */
+export async function getInvitationEmailStatus(): Promise<{ configured: boolean }> {
+  return { configured: emailConfigured() };
+}
+
+/** (Re-)send the invitation email for a PENDING, unexpired invitation of this organisation. */
+export async function sendInvitationEmail(inviteId: string): Promise<{ success?: boolean; error?: string }> {
+  const supabase = createClient();
+  const ctx = await getUserContext();
+  if (!isAdmin(ctx.roleName)) return { error: 'Only admins can send invitations.' };
+  if (!emailConfigured()) return { error: 'Email is not set up on the server. Copy the link instead.' };
+
+  const { data: inv, error } = await supabase
+    .from('user_invitations')
+    .select('id, email, role_name, status, invite_token, expires_at, created_at')
+    .eq('id', inviteId)
+    .eq('organisation_id', ctx.organisationId)
+    .maybeSingle();
+  if (error) return { error: error.message };
+  if (!inv) return { error: 'Invitation not found.' };
+  if (inv.status !== 'PENDING' || !inv.invite_token) return { error: 'Only pending invitations can be emailed.' };
+  if (inv.expires_at && new Date(inv.expires_at) < new Date()) return { error: 'This invitation has expired. Revoke it and invite again.' };
+
+  const r = await emailInvitationRow(supabase, ctx, inv as UserInvitation);
+  if (!r.sent) return { error: r.error ?? 'Email could not be sent.' };
+  await writeAuditLog({ ctx, action: 'EMAIL_INVITATION', tableName: 'user_invitations', recordId: inv.id, newValues: { email: inv.email } });
+  return { success: true };
+}
+
+async function emailInvitationRow(
+  supabase: ReturnType<typeof createClient>,
+  ctx: Awaited<ReturnType<typeof getUserContext>>,
+  inv: UserInvitation,
+): Promise<{ sent: boolean; error?: string }> {
+  const h = headers();
+  const origin = resolveAppUrl(process.env.APP_URL, h.get('x-forwarded-host') ?? h.get('host'), h.get('x-forwarded-proto'));
+  if (!origin) return { sent: false, error: 'Could not work out the app address for the link (set APP_URL).' };
+  if (!inv.invite_token) return { sent: false, error: 'Invitation has no link.' };
+
+  const [{ data: org }, { data: me }] = await Promise.all([
+    supabase.from('organisations').select('legal_name, trade_name').eq('id', ctx.organisationId).maybeSingle(),
+    supabase.from('vw_org_users').select('full_name, email').eq('organisation_id', ctx.organisationId).eq('user_id', ctx.userId).maybeSingle(),
+  ]);
+  const content = buildInviteEmail({
+    organisationName: org?.trade_name || org?.legal_name || '',
+    roleName: inv.role_name,
+    link: `${origin}/invite/${inv.invite_token}`,
+    expiresOn: inv.expires_at?.slice(0, 10) ?? null,
+    invitedBy: me?.full_name || null,
+  });
+  return sendEmail({ to: inv.email, ...content, replyTo: me?.email || null });
 }
 
 export async function revokeInvitation(inviteId: string) {

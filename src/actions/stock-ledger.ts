@@ -3,7 +3,9 @@
 import { createClient } from "@/lib/supabase/server";
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
-import { getUserContext, writeAuditLog } from "./context";
+import { getUserContext } from "./context";
+import { createStockTransfer as createDraftTransfer } from "./logistics";
+import { createStockAdjustment as postAdjustment } from "./inventory";
 
 // ─── Zod Schema ───────────────────────────────────────────────
 const AdjustmentSchema = z.object({
@@ -37,6 +39,9 @@ export type StockFormState = {
   success?: boolean;
   error?: string;
   fieldErrors?: Record<string, string[]>;
+  /** Number of the document created (draft transfer or posted adjustment). */
+  documentNo?: string;
+  message?: string;
 };
 
 // ─── Get Stock Ledger Entries ─────────────────────────────────
@@ -135,15 +140,14 @@ export async function getStockBalance(productId?: string, locationId?: string) {
   }
 }
 
-// ─── Stock Transfer ───────────────────────────────────────────
+// ─── Stock Transfer (older form entry point) ──────────────────
+// Users cannot write stock_ledger (migrations 056/066). This creates a DRAFT transfer through the normal
+// logistics action; stock moves only when it is approved, dispatched and received on Logistics > Transfers.
 export async function createStockTransfer(
   _prev: StockFormState,
   formData: FormData
 ): Promise<StockFormState> {
   try {
-    const supabase = createClient();
-    const ctx = await getUserContext();
-
     const raw = {
       product_id:       formData.get("product_id") as string,
       batch_id:         formData.get("batch_id") as string,
@@ -155,74 +159,51 @@ export async function createStockTransfer(
       narration:        (formData.get("narration") as string) || "",
       movement_date:    formData.get("movement_date") as string,
     };
-
     const parsed = TransferSchema.safeParse(raw);
-    if (!parsed.success) {
-      return { fieldErrors: parsed.error.flatten().fieldErrors };
-    }
-
+    if (!parsed.success) return { fieldErrors: parsed.error.flatten().fieldErrors };
     const d = parsed.data;
 
-    // Check available stock
-    const { data: balanceData } = await supabase.rpc("get_stock_balance", {
-      p_tenant_id:   ctx.tenantId,
-      p_product_id:  d.product_id,
-      p_location_id: d.from_location_id,
-      p_batch_id:    d.batch_id,
+    const typed = String(formData.get("transfer_no") ?? "").trim();
+    const transferNo = typed || `ST-${d.movement_date.replace(/-/g, "")}-${Date.now().toString(36).toUpperCase()}`;
+    const res = await createDraftTransfer({
+      transfer_no:             transferNo,
+      transfer_date:           d.movement_date,
+      transfer_type:           "INTER_BRANCH",
+      source_location_id:      d.from_location_id,
+      destination_location_id: d.to_location_id,
+      remarks:                 d.narration || null,
+      items: [{
+        product_id:      d.product_id,
+        source_batch_id: d.batch_id,
+        unit_of_measure: d.unit_of_measure,
+        requested_qty:   d.transfer_qty,
+        unit_cost:       d.rate_per_unit,
+      }],
     });
+    if (!res.success) return { error: res.error ?? "Failed to create transfer." };
 
-    const available = Number(balanceData ?? 0);
-    if (available < d.transfer_qty) {
-      return { error: `Insufficient stock. Available: ${available} ${d.unit_of_measure}, Requested: ${d.transfer_qty}` };
-    }
-
-    // Create two ledger entries: TRANSFER_OUT then TRANSFER_IN
-    const baseEntry = {
-      tenant_id:            ctx.tenantId,
-      organisation_id:      ctx.organisationId,
-      branch_id:            ctx.branchId,
-      movement_date:        d.movement_date,
-      product_id:           d.product_id,
-      batch_id:             d.batch_id,
-      qty:                  d.transfer_qty,
-      unit_of_measure:      d.unit_of_measure,
-      rate_per_unit:        d.rate_per_unit,
-      gst_amount:           0,
-      gst_rate:             0,
-      source_document_type: "TRANSFER",
-      narration:            d.narration || `Stock transfer`,
-      created_by:           ctx.userId,
-    };
-
-    const { error } = await supabase.from("stock_ledger").insert([
-      { ...baseEntry, movement_type: "TRANSFER_OUT", from_location_id: d.from_location_id, to_location_id: d.to_location_id },
-      { ...baseEntry, movement_type: "TRANSFER_IN",  from_location_id: d.from_location_id, to_location_id: d.to_location_id },
-    ]);
-
-    if (error) throw new Error(error.message);
-
-    await writeAuditLog({
-      ctx, action: "INSERT", tableName: "stock_ledger",
-      newValues: { movement_type: "TRANSFER", ...d },
-    });
-
-    revalidatePath("/inventory/transfers");
     revalidatePath("/inventory/ledger");
-    return { success: true };
+    return {
+      success: true,
+      documentNo: transferNo,
+      message: `Draft transfer ${transferNo} created. Approve and dispatch it on Logistics > Transfers to move the stock.`,
+    };
   } catch (err: unknown) {
     return { error: err instanceof Error ? err.message : "Failed to create transfer." };
   }
 }
 
-// ─── Stock Adjustment ─────────────────────────────────────────
+// ─── Stock Adjustment (older form entry point) ────────────────
+// Posts through post_stock_adjustment (the same path as Inventory > Adjustments): it checks the balance,
+// moves the stock, values it at batch cost and books the journal in one transaction.
+const OUTBOUND = ["ADJ_DECREASE", "EXPIRY_WRITE_OFF", "DAMAGE_WRITE_OFF"];
+const REASONS = ["DAMAGE", "EXPIRY", "THEFT", "RECOUNT", "SAMPLE", "OTHER"] as const;
+
 export async function createStockAdjustment(
   _prev: StockFormState,
   formData: FormData
 ): Promise<StockFormState> {
   try {
-    const supabase = createClient();
-    const ctx = await getUserContext();
-
     const raw = {
       product_id:     formData.get("product_id") as string,
       batch_id:       formData.get("batch_id") as string,
@@ -234,60 +215,30 @@ export async function createStockAdjustment(
       narration:      formData.get("narration") as string,
       movement_date:  formData.get("movement_date") as string,
     };
-
     const parsed = AdjustmentSchema.safeParse(raw);
-    if (!parsed.success) {
-      return { fieldErrors: parsed.error.flatten().fieldErrors };
-    }
-
+    if (!parsed.success) return { fieldErrors: parsed.error.flatten().fieldErrors };
     const d = parsed.data;
 
-    // For decreases: check stock available
-    if (["ADJ_DECREASE", "EXPIRY_WRITE_OFF", "DAMAGE_WRITE_OFF"].includes(d.movement_type)) {
-      const { data: balanceData } = await supabase.rpc("get_stock_balance", {
-        p_tenant_id:   ctx.tenantId,
-        p_product_id:  d.product_id,
-        p_location_id: d.location_id,
-        p_batch_id:    d.batch_id,
-      });
-      const available = Number(balanceData ?? 0);
-      if (available < d.adjustment_qty) {
-        return { error: `Insufficient stock. Available: ${available} ${d.unit_of_measure}` };
-      }
-    }
+    const typedReason = String(formData.get("reason") ?? "").toUpperCase();
+    const reason = (REASONS as readonly string[]).includes(typedReason)
+      ? typedReason
+      : d.movement_type === "EXPIRY_WRITE_OFF" ? "EXPIRY"
+      : d.movement_type === "DAMAGE_WRITE_OFF" ? "DAMAGE"
+      : "RECOUNT";
 
-    const isOutbound = ["ADJ_DECREASE", "EXPIRY_WRITE_OFF", "DAMAGE_WRITE_OFF"].includes(d.movement_type);
-
-    const { error } = await supabase.from("stock_ledger").insert([{
-      tenant_id:            ctx.tenantId,
-      organisation_id:      ctx.organisationId,
-      branch_id:            ctx.branchId,
-      movement_type:        d.movement_type,
-      movement_date:        d.movement_date,
-      product_id:           d.product_id,
-      batch_id:             d.batch_id,
-      from_location_id:     isOutbound ? d.location_id : null,
-      to_location_id:       isOutbound ? null : d.location_id,
-      qty:                  d.adjustment_qty,
-      unit_of_measure:      d.unit_of_measure,
-      rate_per_unit:        d.rate_per_unit,
-      gst_amount:           0,
-      gst_rate:             0,
-      source_document_type: "ADJUSTMENT",
-      narration:            d.narration,
-      created_by:           ctx.userId,
-    }]);
-
-    if (error) throw new Error(error.message);
-
-    await writeAuditLog({
-      ctx, action: "INSERT", tableName: "stock_ledger",
-      newValues: { ...d },
+    const res = await postAdjustment({
+      adjustment_date: d.movement_date,
+      product_id:      d.product_id,
+      batch_id:        d.batch_id,
+      location_id:     d.location_id,
+      reason,
+      qty_adjustment:  OUTBOUND.includes(d.movement_type) ? -d.adjustment_qty : d.adjustment_qty,
+      notes:           d.narration,
     });
+    if ("error" in res && res.error) return { error: res.error };
 
-    revalidatePath("/inventory/adjustments");
-    revalidatePath("/inventory/ledger");
-    return { success: true };
+    const no = "data" in res ? (res.data as { adjustment_no?: string } | undefined)?.adjustment_no : undefined;
+    return { success: true, documentNo: no, message: no ? `Adjustment ${no} posted.` : "Adjustment posted." };
   } catch (err: unknown) {
     return { error: err instanceof Error ? err.message : "Failed to create adjustment." };
   }

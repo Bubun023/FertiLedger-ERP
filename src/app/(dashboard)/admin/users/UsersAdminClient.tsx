@@ -1,12 +1,14 @@
 'use client';
 
 import { useState, useTransition } from 'react';
-import { createInvitation, revokeInvitation, toggleUserActive, changeUserRole } from '@/actions/admin';
+import { createInvitation, revokeInvitation, toggleUserActive, changeUserRole, sendInvitationEmail } from '@/actions/admin';
 import type { OrgUser, UserInvitation } from '@/actions/admin';
 
 type Props = {
   initialUsers:       OrgUser[];
   initialInvitations: UserInvitation[];
+  /** RESEND_API_KEY + EMAIL_FROM set on the server: invitations are emailed by the app. */
+  emailConfigured:    boolean;
 };
 
 const ROLES = ['SUPER_ADMIN', 'BRANCH_ADMIN', 'ACCOUNTANT', 'SALES_MANAGER', 'STOCK_MANAGER', 'FMS_COMPLIANCE', 'VIEWER'];
@@ -28,7 +30,7 @@ const STATUS_COLORS: Record<string, string> = {
   REVOKED:  'bg-red-100 text-red-600',
 };
 
-export default function UsersAdminClient({ initialUsers, initialInvitations }: Props) {
+export default function UsersAdminClient({ initialUsers, initialInvitations, emailConfigured }: Props) {
   const [users, setUsers]             = useState<OrgUser[]>(initialUsers);
   const [invitations, setInvitations] = useState<UserInvitation[]>(initialInvitations);
   const [showInviteForm, setShowInviteForm] = useState(false);
@@ -45,10 +47,15 @@ export default function UsersAdminClient({ initialUsers, initialInvitations }: P
       const result = await createInvitation(inviteEmail, inviteRole);
       if (result.error) { setMsg('Error: ' + result.error); return; }
       const created = result.data as UserInvitation | undefined;
-      setMsg(created?.invite_token
-        ? `Invitation created for ${inviteEmail}. Copy the link from the Invitations table and send it to them (the app does not send emails itself).`
-        : `Invitation created for ${inviteEmail}.`);
-      if (created?.invite_token) void copyInviteLink(created.invite_token, false);
+      if (result.emailed) {
+        setMsg(`Invitation emailed to ${inviteEmail}.`);
+      } else {
+        const why = result.emailError ? ` The email could not be sent (${result.emailError}).` : '';
+        setMsg(created?.invite_token
+          ? `Invitation created for ${inviteEmail}.${why} The link was copied: send it to them yourself.`
+          : `Invitation created for ${inviteEmail}.${why}`);
+        if (created?.invite_token) void copyInviteLink(created.invite_token, false);
+      }
       setShowInviteForm(false);
       setInviteEmail(''); setInviteRole('VIEWER');
       if (result.data) setInvitations(prev => [result.data as UserInvitation, ...prev]);
@@ -65,6 +72,14 @@ export default function UsersAdminClient({ initialUsers, initialInvitations }: P
     const link = `${window.location.origin}/invite/${inv.invite_token}`;
     const body = `You have been invited to FertiLedger ERP as ${inv.role_name}.\n\nOpen this link to create your account (valid until ${inv.expires_at?.slice(0, 10)}):\n${link}`;
     return `mailto:${encodeURIComponent(inv.email)}?subject=${encodeURIComponent('Your FertiLedger ERP invitation')}&body=${encodeURIComponent(body)}`;
+  }
+
+  function handleSendEmail(inv: UserInvitation) {
+    setMsg('');
+    startTransition(async () => {
+      const result = await sendInvitationEmail(inv.id);
+      setMsg(result.error ? 'Error: ' + result.error : `Invitation emailed to ${inv.email}.`);
+    });
   }
 
   function handleRevoke(id: string) {
@@ -249,7 +264,12 @@ export default function UsersAdminClient({ initialUsers, initialInvitations }: P
                       {inv.status === 'PENDING' && inv.invite_token && (
                         <span className="mr-3 inline-flex gap-3">
                           <button onClick={() => copyInviteLink(inv.invite_token!)} className="text-xs text-emerald-700 hover:text-emerald-900 underline">Copy link</button>
-                          <a href={mailtoFor(inv)} className="text-xs text-emerald-700 hover:text-emerald-900 underline">Email it</a>
+                          {emailConfigured ? (
+                            <button onClick={() => handleSendEmail(inv)} disabled={isPending}
+                              className="text-xs text-emerald-700 hover:text-emerald-900 underline disabled:opacity-50">Send email</button>
+                          ) : (
+                            <a href={mailtoFor(inv)} className="text-xs text-emerald-700 hover:text-emerald-900 underline">Email it</a>
+                          )}
                         </span>
                       )}
                       {inv.status === 'PENDING' && (

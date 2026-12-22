@@ -1,14 +1,15 @@
 import { Suspense } from 'react';
-import { getOrgUsers, getInvitations } from '@/actions/admin';
+import { getOrgUsers, getInvitations, getInvitationEmailStatus } from '@/actions/admin';
 import UsersAdminClient from './UsersAdminClient';
 
 export const metadata = { title: 'Users | FertiLedger ERP' };
 export const dynamic = 'force-dynamic';
 
 export default async function UsersAdminPage() {
-  const [users, invitations] = await Promise.all([
+  const [users, invitations, emailStatus] = await Promise.all([
     getOrgUsers(),
     getInvitations(),
+    getInvitationEmailStatus(),
   ]);
 
   return (
@@ -21,7 +22,7 @@ export default async function UsersAdminPage() {
       </div>
 
       <Suspense fallback={<div className="text-slate-400 text-sm">Loading users...</div>}>
-        <UsersAdminClient initialUsers={users} initialInvitations={invitations} />
+        <UsersAdminClient initialUsers={users} initialInvitations={invitations} emailConfigured={emailStatus.configured} />
       </Suspense>
     </div>
   );
