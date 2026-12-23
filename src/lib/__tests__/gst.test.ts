@@ -80,9 +80,10 @@ describe("resolveInvoiceType", () => {
     expect(resolveInvoiceType(gstin, false, 10)).toBe("B2B");
     expect(resolveInvoiceType(gstin, true, 9_999_999)).toBe("B2B");
   });
-  it("B2C Large only when inter-state AND above 2.5 lakh", () => {
-    expect(resolveInvoiceType(null, true, 250001)).toBe("B2C_LARGE");
-    expect(resolveInvoiceType(null, true, 250000)).toBe("B2C_SMALL");
+  it("B2C Large only when inter-state AND above 1 lakh", () => {
+    expect(resolveInvoiceType(null, true, 100000.01)).toBe("B2C_LARGE");
+    expect(resolveInvoiceType(null, true, 250000)).toBe("B2C_LARGE");
+    expect(resolveInvoiceType(null, true, 100000)).toBe("B2C_SMALL");
     expect(resolveInvoiceType(null, false, 900000)).toBe("B2C_SMALL");
     expect(resolveInvoiceType(null, true, 1000)).toBe("B2C_SMALL");
   });

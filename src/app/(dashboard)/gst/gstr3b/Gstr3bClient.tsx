@@ -43,7 +43,11 @@ export default function Gstr3bClient({ initialRows }: Props) {
     );
   }
 
-  const totalGstPayable = row.net_cgst_payable + row.net_sgst_payable + row.net_igst_payable;
+  const n = (v: number | null | undefined) => Number(v) || 0;
+  const totalGstPayable = n(row.net_cgst_payable) + n(row.net_sgst_payable) + n(row.net_igst_payable);
+  const reversed = n(row.itc_reversed_cgst) + n(row.itc_reversed_sgst) + n(row.itc_reversed_igst);
+  const broughtForward = n(row.itc_brought_forward_cgst) + n(row.itc_brought_forward_sgst) + n(row.itc_brought_forward_igst);
+  const carriedForward = n(row.itc_carried_forward_cgst) + n(row.itc_carried_forward_sgst) + n(row.itc_carried_forward_igst);
 
   return (
     <div className="max-w-screen-xl mx-auto space-y-6">
@@ -89,12 +93,13 @@ export default function Gstr3bClient({ initialRows }: Props) {
           </div>
           <table className="w-full">
             <tbody>
-              <SummaryRow label="Total Taxable Sales"     value={row.taxable_sales} />
+              <SummaryRow label="Taxable Sales (incl. farmer sales, less credit notes)" value={row.taxable_sales} />
               <SummaryRow label="CGST on Sales"          value={row.cgst_on_sales}  sub indent />
               <SummaryRow label="SGST on Sales"          value={row.sgst_on_sales}  sub indent />
               <SummaryRow label="IGST on Sales"          value={row.igst_on_sales}  sub indent />
               <SummaryRow label="Cess on Sales"          value={row.cess_on_sales}  sub indent />
               <SummaryRow label="Export Turnover"        value={row.export_value} />
+              <SummaryRow label="Nil-rated / Exempt"     value={n(row.nil_exempt_value)} />
             </tbody>
           </table>
         </div>
@@ -115,15 +120,18 @@ export default function Gstr3bClient({ initialRows }: Props) {
         {/* Table 4 ITC */}
         <div className="card">
           <div className="px-4 py-3 border-b border-surface font-semibold text-sm bg-surface-subtle">
-            Table 4 — ITC Available
+            Table 4 — ITC
           </div>
           <table className="w-full">
             <tbody>
-              <SummaryRow label="Total ITC Available"  value={row.total_itc} />
+              {reversed > 0 && <SummaryRow label="ITC on purchases" value={n(row.total_itc) + reversed} />}
+              {reversed > 0 && <SummaryRow label="Less: ITC reversed (supplier GST credit notes)" value={-reversed} sub indent />}
+              <SummaryRow label="Net ITC this month"   value={row.total_itc} />
               <SummaryRow label="CGST ITC"             value={row.itc_cgst}  sub indent />
               <SummaryRow label="SGST ITC"             value={row.itc_sgst}  sub indent />
               <SummaryRow label="IGST ITC"             value={row.itc_igst}  sub indent />
               <SummaryRow label="Cess ITC"             value={row.itc_cess}  sub indent />
+              <SummaryRow label="Unused ITC brought forward" value={broughtForward} />
             </tbody>
           </table>
         </div>
@@ -133,11 +141,16 @@ export default function Gstr3bClient({ initialRows }: Props) {
           <div className="px-4 py-3 border-b border-surface font-semibold text-sm bg-surface-subtle">
             Table 6 — Net Tax Payable (after ITC)
           </div>
+          <p className="px-4 pt-2 text-xs text-ink-muted">
+            Set-off order: IGST credit first (IGST, then CGST/SGST); CGST credit pays CGST then IGST; SGST credit pays SGST then IGST.
+            CGST and SGST credit never pay each other.
+          </p>
           <table className="w-full">
             <tbody>
               <SummaryRow label="CGST Net Payable" value={row.net_cgst_payable} />
               <SummaryRow label="SGST Net Payable" value={row.net_sgst_payable} />
               <SummaryRow label="IGST Net Payable" value={row.net_igst_payable} />
+              <SummaryRow label="ITC carried forward to next month" value={carriedForward} sub />
             </tbody>
           </table>
           <div className="px-4 py-3 border-t border-surface flex justify-between items-center">

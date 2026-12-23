@@ -128,8 +128,13 @@ export default function PurchaseRegisterClient({ initialRows }: Props) {
                 No purchase records for selected filters
               </td></tr>
             ) : filtered.map(r => (
-              <tr key={r.id}>
-                <td className="font-mono text-leaf-700 text-sm">{r.invoice_number}</td>
+              <tr key={`${r.doc_type}-${r.id}`}>
+                <td className="font-mono text-leaf-700 text-sm">
+                  {r.invoice_number}
+                  {r.doc_type === "SUPPLIER_CREDIT_NOTE" && (
+                    <span className="block text-[11px] font-sans text-ink-muted" title={r.itc_reversal_reason ?? undefined}>Supplier credit note · ITC reversed</span>
+                  )}
+                </td>
                 <td className="text-sm">{r.invoice_date}</td>
                 <td className="text-sm max-w-[160px] truncate">{r.supplier_name ?? "—"}</td>
                 <td className="font-mono text-xs text-ink-muted">{r.supplier_gstin ?? "—"}</td>

@@ -73,13 +73,16 @@ export function sumLines(lines: ReadonlyArray<Pick<LineResult, "gross" | "discou
   };
 }
 
-/** B2B / B2C Large / B2C Small classification for GSTR-1 (limit: Rs 2.5 lakh, inter-state B2C). */
+/** Invoice value above which an inter-state sale to an unregistered buyer is B2C Large (Rs 1 lakh since 1 Aug 2024). */
+export const B2CL_LIMIT = 100000;
+
+/** B2B / B2C Large / B2C Small classification for GSTR-1 (B2CL: inter-state, unregistered, invoice value > Rs 1 lakh). */
 export function resolveInvoiceType(
   customerGstin: string | null,
   isInterstate: boolean,
   netAmount: number
 ): "B2B" | "B2C_LARGE" | "B2C_SMALL" {
   if (customerGstin && customerGstin.length === 15) return "B2B";
-  if (isInterstate && netAmount > 250000) return "B2C_LARGE";
+  if (isInterstate && netAmount > B2CL_LIMIT) return "B2C_LARGE";
   return "B2C_SMALL";
 }

@@ -16,6 +16,8 @@ const SECTION_LABELS: Record<string, { label: string; color: string }> = {
   EXP:     { label: "Export", color: "badge-warning" },
   SEZ:     { label: "SEZ",    color: "badge-warning" },
   B2B_RCM: { label: "B2B-RCM", color: "badge-danger" },
+  CDNR:    { label: "CDNR",   color: "badge-info" },
+  CDNUR:   { label: "CDNUR",  color: "badge" },
 };
 
 // Build period list (MMYYYY) from data
@@ -160,8 +162,16 @@ export default function SalesRegisterClient({ initialRows }: Props) {
               filtered.map(r => {
                 const sec = SECTION_LABELS[r.gstr1_section] ?? { label: r.gstr1_section, color: "badge" };
                 return (
-                  <tr key={r.id}>
-                    <td className="font-mono text-leaf-700 text-sm">{r.invoice_number}</td>
+                  <tr key={`${r.doc_type}-${r.id}`}>
+                    <td className="font-mono text-leaf-700 text-sm">
+                      {r.invoice_number}
+                      {r.doc_type !== "INVOICE" && (
+                        <span className="block text-[11px] font-sans text-ink-muted">
+                          {r.doc_type === "CREDIT_NOTE" ? "Credit note" : r.doc_type === "FARMER_SALE" ? "Farmer sale" : "Farmer sale cancelled"}
+                          {r.original_invoice_number && r.doc_type === "CREDIT_NOTE" ? ` · against ${r.original_invoice_number}` : ""}
+                        </span>
+                      )}
+                    </td>
                     <td className="text-sm">{r.invoice_date}</td>
                     <td><span className={sec.color}>{sec.label}</span></td>
                     <td className="text-sm max-w-[160px] truncate">{r.customer_name ?? "—"}</td>

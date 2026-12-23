@@ -33,6 +33,27 @@ export interface GstSalesRow {
   eway_bill_no: string | null;
   gstr1_section: string;
   posted_at: string | null;
+  /** INVOICE | CREDIT_NOTE (negative amounts) | FARMER_SALE | FARMER_SALE_CANCEL (negative) */
+  doc_type: string;
+  original_invoice_number: string | null;
+  original_invoice_date: string | null;
+}
+
+export interface GstHsnRow {
+  organisation_id: string;
+  return_period: string;
+  supply_type: 'B2B' | 'B2C';
+  hsn_code: string;
+  description: string | null;
+  uqc: string | null;
+  gst_rate: number;
+  qty: number;
+  taxable_amount: number;
+  cgst_amount: number;
+  sgst_amount: number;
+  igst_amount: number;
+  cess_amount: number;
+  total_value: number;
 }
 
 export interface GstPurchaseRow {
@@ -61,6 +82,8 @@ export interface GstPurchaseRow {
   total_itc_claimed: number;
   itc_reversal_reason: string | null;
   posted_at: string | null;
+  /** PURCHASE_INVOICE | SUPPLIER_CREDIT_NOTE (negative ITC: supplier's GST credit note on a scheme claim) */
+  doc_type: string;
 }
 
 export interface Gstr3bRow {
@@ -82,6 +105,16 @@ export interface Gstr3bRow {
   net_cgst_payable: number;
   net_sgst_payable: number;
   net_igst_payable: number;
+  nil_exempt_value: number;
+  itc_reversed_igst: number;
+  itc_reversed_cgst: number;
+  itc_reversed_sgst: number;
+  itc_brought_forward_igst: number;
+  itc_brought_forward_cgst: number;
+  itc_brought_forward_sgst: number;
+  itc_carried_forward_igst: number;
+  itc_carried_forward_cgst: number;
+  itc_carried_forward_sgst: number;
 }
 
 export interface Gstr2bImport {
@@ -178,22 +211,25 @@ export async function getGstr1Data(period: string): Promise<{
   exp: GstSalesRow[];
   rcm: GstSalesRow[];
   cdnr: GstSalesRow[];
+  cdnur: GstSalesRow[];
+  hsn: GstHsnRow[];
   totals: {
     taxable: number; cgst: number; sgst: number; igst: number; cess: number; invoices: number;
   };
 }> {
-  const rows = await getGstSalesRegister(period);
+  const [rows, hsn] = await Promise.all([getGstSalesRegister(period), getGstHsnSummary(period)]);
   const b2b  = rows.filter(r => r.gstr1_section === 'B2B');
   const b2cl = rows.filter(r => r.gstr1_section === 'B2CL');
   const b2cs = rows.filter(r => r.gstr1_section === 'B2CS');
   const exp  = rows.filter(r => r.gstr1_section === 'EXP' || r.gstr1_section === 'SEZ');
   const rcm  = rows.filter(r => r.gstr1_section === 'B2B_RCM');
-  const cdnr: GstSalesRow[] = []; // credit notes — future
+  const cdnr  = rows.filter(r => r.gstr1_section === 'CDNR');
+  const cdnur = rows.filter(r => r.gstr1_section === 'CDNUR');
   const sum = (arr: GstSalesRow[], k: keyof GstSalesRow) =>
     arr.reduce((a, r) => a + (Number(r[k]) || 0), 0);
   return {
     period,
-    b2b, b2cl, b2cs, exp, rcm, cdnr,
+    b2b, b2cl, b2cs, exp, rcm, cdnr, cdnur, hsn,
     totals: {
       taxable:  sum(rows, 'taxable_amount'),
       cgst:     sum(rows, 'cgst_amount'),
@@ -203,6 +239,23 @@ export async function getGstr1Data(period: string): Promise<{
       invoices: rows.length,
     },
   };
+}
+
+// ============================================================
+// HSN SUMMARY (GSTR-1 Table 12)
+// ============================================================
+export async function getGstHsnSummary(period: string): Promise<GstHsnRow[]> {
+  const supabase = createClient();
+  const ctx = await getUserContext();
+  const { data, error } = await supabase
+    .from('vw_gst_hsn_summary')
+    .select('*')
+    .eq('organisation_id', ctx.organisationId)
+    .eq('return_period', period)
+    .order('supply_type')
+    .order('hsn_code');
+  if (error) throw new Error(error.message);
+  return (data ?? []) as GstHsnRow[];
 }
 
 // ============================================================
