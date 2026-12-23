@@ -12,8 +12,12 @@ const env = Object.fromEntries(
     .split(/\r?\n/).filter((l) => l && !l.startsWith("#")).map((l) => [l.slice(0, l.indexOf("=")), l.slice(l.indexOf("=") + 1)]));
 const SERVICE = env.SUPABASE_SECRET_KEY;
 
+// Docker command. Default "docker"; when Docker runs inside WSL (no Docker Desktop) set e.g.
+//   FL_DOCKER="wsl -d Ubuntu -e docker" node supabase/local/seed.mjs
+const [DOCKER, ...DOCKER_PRE] = (process.env.FL_DOCKER || "docker").trim().split(/\s+/);
+
 function sql(text) {
-  const r = spawnSync("docker", ["exec", "-i", "fl-local-db", "psql", "-U", "postgres", "-d", "postgres", "-v", "ON_ERROR_STOP=1", "-At", "-q"],
+  const r = spawnSync(DOCKER, [...DOCKER_PRE, "exec", "-i", "fl-local-db", "psql", "-U", "postgres", "-d", "postgres", "-v", "ON_ERROR_STOP=1", "-At", "-q"],
     { input: text, encoding: "utf8" });
   if (r.status !== 0) throw new Error("SQL failed:\n" + (r.stderr || r.stdout));
   return r.stdout.trim();
