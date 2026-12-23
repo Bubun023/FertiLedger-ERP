@@ -202,8 +202,6 @@ function NewAccountSlideOver({ accounts, onClose, onCreated }: { accounts: Accou
       parent_account_id:    String(fd.get('parent_account_id') ?? '') || null,
       is_control_account:   fd.get('is_control_account') === 'on',
       control_type:         (String(fd.get('control_type') ?? '') || null) as 'DEBTOR' | 'CREDITOR' | 'BANK' | 'CASH' | 'STOCK' | 'TAX' | null,
-      opening_balance:      Number(fd.get('opening_balance') ?? 0),
-      opening_balance_type: String(fd.get('opening_balance_type') ?? 'DR') as 'DR' | 'CR',
     };
     startTransition(async () => {
       const res = await createAccount(input);
@@ -247,17 +245,10 @@ function NewAccountSlideOver({ accounts, onClose, onCreated }: { accounts: Accou
                 <LookupSelect name="parent_account_id" placeholder="None (top level)"
                   options={accounts.map((a) => ({ value: a.id, label: `${a.account_code} ${a.account_name}` }))} />
               </div>
-              <div>
-                <label className="form-label">Opening Balance (₹)</label>
-                <input name="opening_balance" type="number" min={0} step={0.01} defaultValue={0} className="form-input" />
-              </div>
-              <div>
-                <label className="form-label">Balance Type</label>
-                <select name="opening_balance_type" className="form-input">
-                  <option value="DR">Debit (DR)</option>
-                  <option value="CR">Credit (CR)</option>
-                </select>
-              </div>
+              <p className="col-span-2 text-xs text-ink-muted">
+                Opening balances are entered through Admin &gt; Data Import (ledger balances sheet). That posts one balanced
+                opening entry, with any difference going to Capital, so the trial balance always tallies.
+              </p>
               <div className="col-span-2 flex items-center gap-3 p-3 border border-surface-border rounded-lg">
                 <input
                   type="checkbox"

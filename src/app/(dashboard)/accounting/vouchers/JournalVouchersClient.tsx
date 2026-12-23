@@ -7,7 +7,7 @@ import { formatDate, formatCurrency } from '@/lib/utils';
 import { ScrollText, Plus, X, AlertCircle, ChevronDown, CheckCircle } from 'lucide-react';
 import { createJournalVoucher, postJournalVoucher } from '@/actions/accounting';
 import type { FormLookups } from '@/actions/lookups';
-import LookupSelect, { accountOptions } from '@/components/forms/LookupSelect';
+import LookupSelect, { accountOptions, partyOptions } from '@/components/forms/LookupSelect';
 
 type JVLine = {
   id: string;
@@ -32,7 +32,7 @@ type JV = {
   lines: JVLine[];
 };
 
-type FormLine = { account_id: string; debit_amount: number; credit_amount: number; narration: string };
+type FormLine = { account_id: string; party_id: string; debit_amount: number; credit_amount: number; narration: string };
 
 const VOUCHER_TYPES = ['JOURNAL', 'PAYMENT', 'RECEIPT', 'CONTRA', 'PURCHASE', 'SALES', 'CREDIT_NOTE', 'DEBIT_NOTE'];
 const STATUS_FILTERS = ['ALL', 'DRAFT', 'POSTED', 'CANCELLED'] as const;
@@ -186,11 +186,17 @@ export default function JournalVouchersClient({ initialData, lookups }: { initia
 
 function NewJVSlideOver({ lookups, onClose, onCreated }: { lookups: FormLookups; onClose: () => void; onCreated: (jv: { voucher_no: string; [k: string]: unknown }) => void }) {
   const accountOpts = accountOptions(lookups.accounts);
+  const partyOpts = partyOptions(lookups.parties);
+  // customer / supplier control accounts must name the party (the database refuses to post them otherwise)
+  const needsParty = (accountId: string) => {
+    const a = lookups.accounts.find((x) => x.id === accountId);
+    return !!a && (a.controlType === 'DEBTOR' || a.controlType === 'CREDITOR' || a.code === '1010' || a.code === '2001');
+  };
   const [isPending, startTransition] = useTransition();
   const [error, setError] = useState('');
   const [lines, setLines] = useState<FormLine[]>([
-    { account_id: '', debit_amount: 0, credit_amount: 0, narration: '' },
-    { account_id: '', debit_amount: 0, credit_amount: 0, narration: '' },
+    { account_id: '', party_id: '', debit_amount: 0, credit_amount: 0, narration: '' },
+    { account_id: '', party_id: '', debit_amount: 0, credit_amount: 0, narration: '' },
   ]);
 
   const totalDr = lines.reduce((s, l) => s + l.debit_amount, 0);
@@ -198,11 +204,18 @@ function NewJVSlideOver({ lookups, onClose, onCreated }: { lookups: FormLookups;
   const isBalanced = Math.abs(totalDr - totalCr) < 0.001 && totalDr > 0;
 
   function updateLine(i: number, field: keyof FormLine, value: string | number) {
-    setLines((l) => l.map((row, idx) => idx === i ? { ...row, [field]: value } : row));
+    setLines((l) => l.map((row, idx) => {
+      if (idx !== i) return row;
+      const next = { ...row, [field]: value };
+      if (field === 'account_id' && !needsParty(String(value))) next.party_id = '';
+      return next;
+    }));
   }
 
   function handleSubmit(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault(); setError('');
+    const missing = lines.findIndex((l) => needsParty(l.account_id) && !l.party_id);
+    if (missing >= 0) { setError(`Line ${missing + 1}: choose the customer / supplier for this account.`); return; }
     const fd = new FormData(e.currentTarget);
     const input = {
       voucher_no:   String(fd.get('voucher_no') ?? ''),
@@ -211,6 +224,7 @@ function NewJVSlideOver({ lookups, onClose, onCreated }: { lookups: FormLookups;
       narration:    String(fd.get('narration') ?? ''),
       lines: lines.map((l) => ({
         account_id:    l.account_id,
+        party_id:      needsParty(l.account_id) ? l.party_id || null : null,
         debit_amount:  Number(l.debit_amount),
         credit_amount: Number(l.credit_amount),
         narration:     l.narration || null,
@@ -262,7 +276,7 @@ function NewJVSlideOver({ lookups, onClose, onCreated }: { lookups: FormLookups;
             <div>
               <div className="flex items-center justify-between mb-2">
                 <h3 className="text-xs font-semibold uppercase tracking-wider text-ink-faint">Ledger Lines *</h3>
-                <button type="button" onClick={() => setLines((l) => [...l, { account_id: '', debit_amount: 0, credit_amount: 0, narration: '' }])} className="btn-ghost text-xs flex items-center gap-1">
+                <button type="button" onClick={() => setLines((l) => [...l, { account_id: '', party_id: '', debit_amount: 0, credit_amount: 0, narration: '' }])} className="btn-ghost text-xs flex items-center gap-1">
                   <Plus className="w-3.5 h-3.5" />Add Line
                 </button>
               </div>
@@ -285,6 +299,12 @@ function NewJVSlideOver({ lookups, onClose, onCreated }: { lookups: FormLookups;
                         <td className="px-3 py-2">
                           <LookupSelect required value={line.account_id} onChange={(v) => updateLine(i, 'account_id', v)} options={accountOpts}
                             placeholder="Choose account…" className="form-input text-xs w-full" searchFrom={40} />
+                          {needsParty(line.account_id) && (
+                            <div className="mt-1">
+                              <LookupSelect required value={line.party_id} onChange={(v) => updateLine(i, 'party_id', v)} options={partyOpts}
+                                placeholder="Choose customer / supplier…" className="form-input text-xs w-full" />
+                            </div>
+                          )}
                         </td>
                         <td className="px-3 py-2">
                           <input type="number" min={0} step={0.01} value={line.debit_amount || ''} onChange={(e) => updateLine(i, 'debit_amount', Number(e.target.value))} className="form-input text-right w-full" placeholder="0.00" />

@@ -10,6 +10,10 @@ const DOC_TYPES: Record<string, string> = {
   SALE_INVOICE:     'Sale Invoice',
   PURCHASE_INVOICE: 'Purchase Invoice',
   RECEIPT:          'Receipt',
+  PAYMENT:          'Payment',
+  CREDIT_NOTE:      'Credit Note',
+  FARMER_SALE:      'Farmer Sale',
+  SYSTEM:           'Other (stock, subsidy, schemes)',
 };
 
 const DOC_COLORS: Record<string, string> = {
@@ -17,6 +21,10 @@ const DOC_COLORS: Record<string, string> = {
   SALE_INVOICE:     'bg-emerald-100 text-emerald-700',
   PURCHASE_INVOICE: 'bg-red-100 text-red-700',
   RECEIPT:          'bg-amber-100 text-amber-800',
+  PAYMENT:          'bg-orange-100 text-orange-800',
+  CREDIT_NOTE:      'bg-pink-100 text-pink-700',
+  FARMER_SALE:      'bg-lime-100 text-lime-800',
+  SYSTEM:           'bg-slate-100 text-slate-600',
 };
 
 function fmt(n: number) {

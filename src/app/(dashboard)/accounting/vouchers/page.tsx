@@ -9,6 +9,6 @@ export const metadata: Metadata = { title: 'Journal Vouchers — FertiLedger ERP
 
 export default async function JournalVouchersPage() {
   try { await getUserContext(); } catch { redirect('/login'); }
-  const [vouchers, lookups] = await Promise.all([getJournalVouchers(), getFormLookups(['accounts'])]);
+  const [vouchers, lookups] = await Promise.all([getJournalVouchers(), getFormLookups(['accounts', 'parties'])]);
   return <JournalVouchersClient initialData={vouchers as unknown as Parameters<typeof JournalVouchersClient>[0]['initialData']} lookups={lookups} />;
 }

@@ -82,7 +82,7 @@ export async function getChartOfAccounts() {
   return data ?? [];
 }
 
-export async function createAccount(input: CreateAccountInput) {
+export async function createAccount(input: z.input<typeof accountSchema>) {
   const parsed = accountSchema.safeParse(input);
   if (!parsed.success) return { success: false, error: parsed.error.issues[0]?.message ?? 'Invalid input' };
 
@@ -103,8 +103,10 @@ export async function createAccount(input: CreateAccountInput) {
       parent_account_id:    d.parent_account_id || null,
       is_control_account:   d.is_control_account ?? false,
       control_type:         d.control_type || null,
-      opening_balance:      d.opening_balance ?? 0,
-      opening_balance_type: d.opening_balance_type ?? 'DR',
+      // An opening balance typed on the account would be one-sided (no contra entry) and put the trial balance out.
+      // Opening balances go through Admin > Data Import (post_opening_balances: one balanced voucher).
+      opening_balance:      0,
+      opening_balance_type: 'DR',
       created_by:           ctx.userId,
       updated_by:           ctx.userId,
     })
@@ -120,13 +122,26 @@ export async function createAccount(input: CreateAccountInput) {
   return { success: true, data };
 }
 
-export async function updateAccount(id: string, input: Partial<CreateAccountInput>) {
+// Only descriptive fields can change: the type / control type / opening balance of an account decide where its
+// postings land in the reports, so they are fixed once the account exists.
+const accountUpdateSchema = z.object({
+  account_name:      z.string().trim().min(2).max(200).optional(),
+  account_group:     z.string().max(100).optional(),
+  parent_account_id: z.string().uuid().nullable().optional().or(z.literal('')),
+  is_active:         z.boolean().optional(),
+}).strict();
+
+export async function updateAccount(id: string, input: z.input<typeof accountUpdateSchema>) {
+  const parsed = accountUpdateSchema.safeParse(input);
+  if (!parsed.success) return { success: false, error: parsed.error.issues[0]?.message ?? 'Invalid input' };
+  if (parsed.data.parent_account_id === id) return { success: false, error: 'An account cannot be its own parent.' };
   const supabase = createClient();
   const ctx = await getUserContext();
 
+  const patch = { ...parsed.data, parent_account_id: parsed.data.parent_account_id === '' ? null : parsed.data.parent_account_id };
   const { error } = await supabase
     .from('chart_of_accounts')
-    .update({ ...input, updated_by: ctx.userId })
+    .update({ ...patch, updated_by: ctx.userId })
     .eq('id', id)
     .eq('tenant_id', ctx.tenantId)
     .eq('is_system', false);   // never update system accounts

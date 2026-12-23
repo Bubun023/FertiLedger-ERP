@@ -104,6 +104,11 @@ export default function BankAccountsClient({ initialAccounts }: Props) {
         <div className="bg-white rounded-xl border border-slate-200 p-6">
           <h2 className="text-base font-semibold text-slate-800 mb-4">New Bank Account</h2>
           <form onSubmit={handleSubmit} className="space-y-4">
+            <p className="text-xs text-slate-500">
+              The app creates a ledger account for this bank (code 1002-NN) so receipts and payments can be booked to it.
+              The opening balance here is the bank statement balance used for reconciliation; enter the opening balance
+              in your books through Admin &gt; Data Import (ledger balances sheet).
+            </p>
             <div className="grid grid-cols-2 md:grid-cols-3 gap-4">
               {[
                 { label: 'Account Name *', name: 'account_name', type: 'text', placeholder: 'e.g. SBI Current A/c' },
@@ -111,7 +116,7 @@ export default function BankAccountsClient({ initialAccounts }: Props) {
                 { label: 'Bank Name *', name: 'bank_name', type: 'text', placeholder: 'e.g. State Bank of India' },
                 { label: 'Branch Name', name: 'branch_name', type: 'text', placeholder: 'e.g. Pune Main Branch' },
                 { label: 'IFSC Code', name: 'ifsc_code', type: 'text', placeholder: 'e.g. SBIN0001234' },
-                { label: 'Opening Balance (INR)', name: 'opening_balance', type: 'number', placeholder: '0.00' },
+                { label: 'Statement Opening Balance (INR)', name: 'opening_balance', type: 'number', placeholder: '0.00' },
                 { label: 'Opening Date', name: 'opening_date', type: 'date', placeholder: '' },
               ].map(f => (
                 <div key={f.name}>
@@ -183,11 +188,19 @@ export default function BankAccountsClient({ initialAccounts }: Props) {
                 {acc.account_no}
                 {acc.ifsc_code && <span className="ml-2 text-slate-400">| {acc.ifsc_code}</span>}
               </div>
-              <div>
-                <p className="text-xs text-slate-400">Current Balance</p>
-                <p className={`text-2xl font-bold ${Number(acc.current_balance ?? acc.opening_balance) >= 0 ? 'text-slate-900' : 'text-red-600'}`}>
-                  {fmt(Number(acc.current_balance ?? acc.opening_balance))}
-                </p>
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <p className="text-xs text-slate-400">As per bank statement</p>
+                  <p className={`text-xl font-bold ${Number(acc.current_balance ?? acc.opening_balance) >= 0 ? 'text-slate-900' : 'text-red-600'}`}>
+                    {fmt(Number(acc.current_balance ?? acc.opening_balance))}
+                  </p>
+                </div>
+                <div>
+                  <p className="text-xs text-slate-400">As per books{acc.gl_account_code ? ` (${acc.gl_account_code})` : ''}</p>
+                  <p className={`text-xl font-bold ${Number(acc.book_balance ?? 0) >= 0 ? 'text-slate-900' : 'text-red-600'}`}>
+                    {fmt(Number(acc.book_balance ?? 0))}
+                  </p>
+                </div>
               </div>
               <div className="flex items-center justify-between text-xs text-slate-400">
                 <span>

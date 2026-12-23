@@ -22,6 +22,10 @@ export type BankAccount = {
   current_balance?: number;
   unmatched_count?: number;
   last_stmt_date?: string | null;
+  /** Ledger account the bank account posts to (migration 067) and its balance in the posted books. */
+  gl_account_id?: string | null;
+  gl_account_code?: string | null;
+  book_balance?: number;
 };
 
 export type BankStatementLine = {
@@ -98,9 +102,15 @@ export async function createBankAccount(payload: {
 
   if (error) return { error: error.message };
 
-  await writeAuditLog({ ctx, action: 'CREATE', tableName: 'bank_accounts', recordId: data.id, newValues: data });
+  // Its own ledger account (ASSET, control BANK, code 1002-NN) so receipts / payments can be booked to it.
+  const { data: glId, error: glErr } = await supabase.rpc('create_bank_ledger_account', { p_bank_account_id: data.id });
+  if (glErr) return { error: `Bank account saved, but its ledger account could not be created: ${glErr.message}` };
+
+  await writeAuditLog({ ctx, action: 'CREATE', tableName: 'bank_accounts', recordId: data.id, newValues: { ...data, gl_account_id: glId } });
   revalidatePath('/bank/accounts');
-  return { data };
+  revalidatePath('/accounting/receipts');
+  revalidatePath('/accounting/accounts');
+  return { data: { ...data, gl_account_id: glId as string } };
 }
 
 // ─── Bank Accounts — Toggle Active ────────────────────────────
