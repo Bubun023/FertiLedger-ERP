@@ -1,5 +1,8 @@
 import { describe, it, expect } from "vitest";
-import { round2, splitGst, computeLine, sumLines, resolveInvoiceType } from "../gst";
+import {
+  round2, splitGst, computeLine, sumLines, resolveInvoiceType,
+  stateFromGstin, resolvePlaceOfSupply, expectedInterstate, supplyTypeMismatch,
+} from "../gst";
 
 describe("round2", () => {
   it("rounds half up at 2 decimals", () => {
@@ -89,5 +92,33 @@ describe("resolveInvoiceType", () => {
   });
   it("malformed GSTIN is not treated as B2B", () => {
     expect(resolveInvoiceType("123", false, 100)).toBe("B2C_SMALL");
+  });
+});
+
+
+describe("supply type", () => {
+  it("reads the state from a GSTIN", () => {
+    expect(stateFromGstin("19AAACE1234F1Z5")).toBe("19");
+    expect(stateFromGstin(" 07aaace1234f1z5 ")).toBe("07");
+    expect(stateFromGstin("123")).toBeNull();
+    expect(stateFromGstin(null)).toBeNull();
+  });
+  it("place of supply: entered, else GSTIN, else state code", () => {
+    expect(resolvePlaceOfSupply("10", "19AAACE1234F1Z5", "21")).toBe("10");
+    expect(resolvePlaceOfSupply("", "19AAACE1234F1Z5", "21")).toBe("19");
+    expect(resolvePlaceOfSupply("", "", "21")).toBe("21");
+    expect(resolvePlaceOfSupply("x", null, null)).toBeNull();
+  });
+  it("interstate when the states differ, unknown when one is missing", () => {
+    expect(expectedInterstate("19", "10")).toBe(true);
+    expect(expectedInterstate("19", "19")).toBe(false);
+    expect(expectedInterstate(null, "19")).toBeNull();
+  });
+  it("explains a wrong tick", () => {
+    expect(supplyTypeMismatch("19", "10", true)).toBeNull();
+    expect(supplyTypeMismatch("19", "19", false)).toBeNull();
+    expect(supplyTypeMismatch("19", "10", false)).toMatch(/Tick "Interstate"/);
+    expect(supplyTypeMismatch("19", "19", true)).toMatch(/Untick/);
+    expect(supplyTypeMismatch(null, "19", true)).toBeNull();
   });
 });

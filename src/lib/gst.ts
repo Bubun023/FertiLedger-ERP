@@ -86,3 +86,42 @@ export function resolveInvoiceType(
   if (isInterstate && netAmount > B2CL_LIMIT) return "B2C_LARGE";
   return "B2C_SMALL";
 }
+
+// ─── Supply type (intra / inter-state) ─────────────────────────
+const STATE_RE = /^\d{2}$/;
+
+/** Two-digit state code at the start of a GSTIN, or null. */
+export function stateFromGstin(gstin: string | null | undefined): string | null {
+  const g = (gstin ?? "").trim().toUpperCase();
+  return /^\d{2}[A-Z0-9]{13}$/.test(g) ? g.slice(0, 2) : null;
+}
+
+/** Place of supply: the one entered, else the buyer's GSTIN state, else the buyer's state code. */
+export function resolvePlaceOfSupply(
+  explicit: string | null | undefined, customerGstin: string | null | undefined, customerStateCode: string | null | undefined,
+): string | null {
+  const e = (explicit ?? "").trim();
+  if (STATE_RE.test(e)) return e;
+  const g = stateFromGstin(customerGstin);
+  if (g) return g;
+  const s = (customerStateCode ?? "").trim();
+  return STATE_RE.test(s) ? s : null;
+}
+
+/** true = interstate (IGST), false = intrastate (CGST+SGST), null = cannot tell (a state is unknown). */
+export function expectedInterstate(companyState: string | null | undefined, placeOfSupply: string | null | undefined): boolean | null {
+  const c = (companyState ?? "").trim(), p = (placeOfSupply ?? "").trim();
+  if (!STATE_RE.test(c) || !STATE_RE.test(p)) return null;
+  return c !== p;
+}
+
+/** Message when the Interstate tick contradicts the states (the database refuses to post such an invoice), else null. */
+export function supplyTypeMismatch(
+  companyState: string | null | undefined, placeOfSupply: string | null | undefined, isInterstate: boolean,
+): string | null {
+  const exp = expectedInterstate(companyState, placeOfSupply);
+  if (exp === null || exp === isInterstate) return null;
+  return exp
+    ? `Place of supply is state ${placeOfSupply} and the company is in state ${companyState}: this is an interstate sale (IGST). Tick "Interstate".`
+    : `Place of supply and the company are both in state ${companyState}: this is an intrastate sale (CGST + SGST). Untick "Interstate".`;
+}

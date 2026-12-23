@@ -4,7 +4,7 @@ import { createClient } from "@/lib/supabase/server";
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import { getUserContext, writeAuditLog } from "./context";
-import { computeLine, sumLines, resolveInvoiceType, round2 } from "@/lib/gst";
+import { computeLine, sumLines, resolveInvoiceType, round2, resolvePlaceOfSupply, supplyTypeMismatch, stateFromGstin } from "@/lib/gst";
 
 // ─── Schemas ──────────────────────────────────────────────────
 const InvLineSchema = z.object({
@@ -55,6 +55,23 @@ export type SIFormState = {
   invoiceId?: string; invoiceNumber?: string;
 };
 
+// ─── Company state (for place of supply / interstate) ────────
+/** The company's two-digit GST state code: organisations.state_code, else its GSTIN, else its default place of supply. */
+export async function getCompanyStateCode(): Promise<string | null> {
+  const supabase = createClient();
+  const ctx = await getUserContext();
+  const { data, error } = await supabase.from("organisations")
+    .select("state_code, gstin, default_place_of_supply").eq("id", ctx.organisationId).maybeSingle();
+  if (error) throw new Error(error.message);
+  if (!data) return null;
+  const sc = String(data.state_code ?? "").trim();
+  if (/^\d{2}$/.test(sc)) return sc;
+  const g = stateFromGstin(data.gstin as string | null);
+  if (g) return g;
+  const d = String(data.default_place_of_supply ?? "").trim();
+  return /^\d{2}$/.test(d) ? d : null;
+}
+
 // ─── Create Sales Invoice (DRAFT) ────────────────────────────
 export async function createSalesInvoice(_prev: SIFormState, formData: FormData): Promise<SIFormState> {
   try {
@@ -97,6 +114,11 @@ export async function createSalesInvoice(_prev: SIFormState, formData: FormData)
 
     const h = parsedHeader.data;
     const lines = parsedLines.data;
+
+    // Interstate must follow the states (the database refuses to post a contradicting invoice: migration 069)
+    const placeOfSupply = resolvePlaceOfSupply(h.place_of_supply, h.customer_gstin, h.customer_state_code);
+    const mismatch = supplyTypeMismatch(await getCompanyStateCode(), placeOfSupply, h.is_interstate);
+    if (mismatch) return { error: mismatch, fieldErrors: { is_interstate: [mismatch] } };
 
     // Server-side financial calculations (NEVER trusted from browser).
     // Header totals are the sum of the rounded line figures (see lib/gst.ts).
@@ -166,7 +188,7 @@ export async function createSalesInvoice(_prev: SIFormState, formData: FormData)
       eway_bill_number: h.eway_bill_number?.trim() || null,
       // fresh invoice for returned goods (Phase D, migration 061): posting checks it against the credited return
       reinvoice_of_request_id: h.reinvoice_of_request_id || null,
-      place_of_supply: h.place_of_supply || null,
+      place_of_supply: placeOfSupply,
       is_interstate: h.is_interstate, is_reverse_charge: h.is_reverse_charge,
       payment_terms_days: h.payment_terms_days, due_date: dueDate,
       gross_amount:    Math.round(grossAmt * 100) / 100,

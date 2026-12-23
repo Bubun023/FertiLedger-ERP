@@ -1,16 +1,20 @@
 "use client";
 
-import { useState, useTransition, useMemo } from "react";
+import { useState, useTransition, useMemo, useEffect } from "react";
 import { ReceiptText, Plus, CheckCircle, AlertTriangle, Users, X, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 import { createSalesInvoice, postSalesInvoice, recordSaleComplianceOverride } from "@/actions/sales-invoices";
 import { getStockBalance } from "@/actions/stock-ledger";
 import { approveReinvoiceOverride } from "@/actions/sales-returns";
 import { formatCurrency, formatDate, cn } from "@/lib/utils";
+import { resolvePlaceOfSupply, expectedInterstate, supplyTypeMismatch } from "@/lib/gst";
 
 /* ── types ── */
 export type InvoiceFormOptions = {
-  customers: { id: string; name: string; gstin: string | null; phone: string | null; address: string | null; fertAuthorization: string | null }[];
+  customers: { id: string; name: string; gstin: string | null; phone: string | null; address: string | null; fertAuthorization: string | null;
+               stateCode: string | null }[];
+  /** company's GST state code (organisation state code or GSTIN), null when not set up */
+  companyState: string | null;
   locations: { id: string; name: string; code: string | null; isCf: boolean }[];
   products: { id: string; name: string; code: string | null; hsn: string; uom: string; gstRate: number; price: number; category: string }[];
 };
@@ -77,6 +81,13 @@ export default function SalesInvoicesClient({
   const [cust, setCust] = useState({ id: "", name: "", gstin: "", phone: "", address: "" });
   const [fromLocation, setFromLocation] = useState("");
   const [shipToId, setShipToId] = useState("");
+  // place of supply: typed, else from the customer's GSTIN / state; the Interstate tick follows it
+  const [pos, setPos] = useState("");
+  const [custState, setCustState] = useState("");
+  const effectivePos = resolvePlaceOfSupply(pos, cust.gstin, custState);
+  const expected = expectedInterstate(options.companyState, effectivePos);
+  const supplyMismatch = supplyTypeMismatch(options.companyState, effectivePos, isInterstate);
+  useEffect(() => { if (expected !== null) setIsInterstate(expected); }, [expected]);
   const [stock, setStock] = useState<StockRow[]>([]);
   const location = options.locations.find((l) => l.id === fromLocation);
 
@@ -84,6 +95,7 @@ export default function SalesInvoicesClient({
     const c = options.customers.find((x) => x.id === id);
     setCust(c ? { id: c.id, name: c.name, gstin: c.gstin ?? "", phone: c.phone ?? "", address: c.address ?? "" }
               : { id: "", name: "", gstin: "", phone: "", address: "" });
+    setCustState(c?.stateCode ?? "");
   }
   function pickLocation(id: string) {
     setFromLocation(id);
@@ -202,6 +214,7 @@ export default function SalesInvoicesClient({
     e.preventDefault();
     const fd = new FormData(e.currentTarget);
     fd.set("is_interstate", isInterstate ? "true" : "false");
+    if (supplyMismatch) { toast.error(supplyMismatch); return; }
     if (!fromLocation) { toast.error("Choose the dispatch location"); return; }
     if (location?.isCf && (!String(fd.get("cf_delivery_order_ref") ?? "").trim() || !String(fd.get("cf_withdrawal_req_no") ?? "").trim())) {
       toast.error("Dispatch from a C&F depot needs the company delivery order and the C&F withdrawal request number");
@@ -222,7 +235,7 @@ export default function SalesInvoicesClient({
         setShowPanel(false);
         setLines([blankLine(1)]);
         setCust({ id: "", name: "", gstin: "", phone: "", address: "" });
-        setFromLocation(""); setShipToId(""); setStock([]);
+        setFromLocation(""); setShipToId(""); setStock([]); setPos(""); setCustState("");
       } else {
         toast.error(res.error ?? "Failed to create invoice.");
       }
@@ -429,7 +442,18 @@ export default function SalesInvoicesClient({
                 <label htmlFor="is_interstate" className="text-sm font-medium text-ink cursor-pointer">
                   Interstate Sale (IGST applies instead of CGST+SGST)
                 </label>
+                <span className="ml-auto text-xs text-ink-muted">
+                  {expected === null
+                    ? (options.companyState ? "Set by hand: no place of supply yet" : "Set by hand: company state not set up")
+                    : `Company state ${options.companyState} · place of supply ${effectivePos}`}
+                </span>
               </div>
+              {supplyMismatch && (
+                <div className="flex items-start gap-2 p-3 rounded-lg border border-amber-300 bg-amber-50 text-sm text-amber-900">
+                  <AlertTriangle className="w-4 h-4 mt-0.5 shrink-0" />
+                  <span>{supplyMismatch} The invoice cannot be saved like this.</span>
+                </div>
+              )}
 
               {/* Header fields */}
               <div className="grid grid-cols-2 gap-4">
@@ -472,10 +496,13 @@ export default function SalesInvoicesClient({
                 </div>
                 <div>
                   <label className="form-label">Place of Supply (State Code)</label>
-                  <input name="place_of_supply" maxLength={2} placeholder="e.g. 07"
+                  <input name="place_of_supply" maxLength={2} value={pos}
+                    onChange={e => setPos(e.target.value.replace(/\D/g, ""))}
+                    placeholder={effectivePos ? `${effectivePos} (from customer)` : "e.g. 07"}
                     className="w-full border border-surface-border rounded-lg px-3 py-2 text-sm font-mono focus:outline-none focus:ring-2 focus:ring-leaf-600" />
                 </div>
                 <input type="hidden" name="customer_address" value={cust.address} />
+                <input type="hidden" name="customer_state_code" value={custState} />
                 <div className="col-span-2">
                   <label className="form-label">Dispatch from *</label>
                   <select name="from_location" required value={fromLocation} onChange={e => pickLocation(e.target.value)}

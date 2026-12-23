@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
 import { redirect } from "next/navigation";
 import { getUserContext } from "@/actions/context";
-import { getSalesInvoices, getCustomerReceivables } from "@/actions/sales-invoices";
+import { getSalesInvoices, getCustomerReceivables, getCompanyStateCode } from "@/actions/sales-invoices";
 import { getParties } from "@/actions/parties";
 import { getLocations } from "@/actions/locations";
 import { getProducts } from "@/actions/products";
@@ -14,12 +14,12 @@ const UNSALEABLE = ["DAMAGED", "EXPIRED", "QUARANTINE", "IN_TRANSIT"];
 
 export default async function SalesInvoicesPage() {
   try { await getUserContext(); } catch { redirect("/login"); }
-  const [invoices, receivables, parties, locations, products] = await Promise.all([
-    getSalesInvoices(), getCustomerReceivables(), getParties(), getLocations(), getProducts(),
+  const [invoices, receivables, parties, locations, products, companyState] = await Promise.all([
+    getSalesInvoices(), getCustomerReceivables(), getParties(), getLocations(), getProducts(), getCompanyStateCode(),
   ]);
 
   type P = { id: string; name: string; party_type: string; is_customer: boolean | null; gstin: string | null; phone: string | null;
-             address: string | null; fert_authorization: string | null };
+             address: string | null; fert_authorization: string | null; state_code: string | null };
   type L = { id: string; name: string; code: string | null; location_type: string; ownership: string | null };
   type Pr = { id: string; name: string; product_code: string | null; hsn_code: string | null; unit_of_measure: string;
               gst_rate: number | null; selling_price: number | null; mrp: number | null; category: string };
@@ -27,7 +27,9 @@ export default async function SalesInvoicesPage() {
   const options: InvoiceFormOptions = {
     customers: (parties as P[])
       .filter((p) => p.is_customer || ["CUSTOMER", "BOTH"].includes(p.party_type))
-      .map((p) => ({ id: p.id, name: p.name, gstin: p.gstin, phone: p.phone, address: p.address, fertAuthorization: p.fert_authorization })),
+      .map((p) => ({ id: p.id, name: p.name, gstin: p.gstin, phone: p.phone, address: p.address, fertAuthorization: p.fert_authorization,
+                     stateCode: p.state_code })),
+    companyState,
     locations: (locations as L[])
       .filter((l) => !UNSALEABLE.includes(l.location_type))
       .map((l) => ({ id: l.id, name: l.name, code: l.code,

@@ -141,7 +141,10 @@ export async function createPurchaseInvoice(
       };
     });
 
-    const netPayable = round2(taxableTotal + cgstTotal + sgstTotal + igstTotal + h.other_charges + h.round_off);
+    // Under reverse charge the supplier's bill carries no GST: we owe the supplier the value only and pay the
+    // GST to the government ourselves (posting books it as output tax + ITC). migration 069 checks this.
+    const gstTotal = cgstTotal + sgstTotal + igstTotal;
+    const netPayable = round2(taxableTotal + (h.is_reverse_charge ? 0 : gstTotal) + h.other_charges + h.round_off);
 
     // Due date
     const invoiceDateObj = new Date(h.invoice_date);

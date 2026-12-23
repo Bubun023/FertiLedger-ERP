@@ -302,7 +302,7 @@ export async function getParties(includeArchived = false) {
 
     let query = supabase
       .from("parties")
-      .select("id,name,code,alias,party_type,is_customer,is_supplier,is_cf_agent,is_transporter,is_wholesaler_licensed,is_retailer_licensed,fert_authorization,gstin,gst_status,phone,alt_phone,email,address,state,district,pincode,credit_limit,credit_days,fms_dealer_id,is_active,created_at")
+      .select("id,name,code,alias,party_type,is_customer,is_supplier,is_cf_agent,is_transporter,is_wholesaler_licensed,is_retailer_licensed,fert_authorization,gstin,gst_status,phone,alt_phone,email,address,state,state_code,district,pincode,credit_limit,credit_days,fms_dealer_id,is_active,created_at")
       .eq("tenant_id", ctx.tenantId)
       .order("name", { ascending: true });
 

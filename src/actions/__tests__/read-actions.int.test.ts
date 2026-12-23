@@ -10,7 +10,7 @@ import { adminClient, signInAs, actAs, type TestUser } from "@/test/int/session"
 
 const MODULES = [
   "accounting", "admin", "agri", "agri-insights", "bank", "batches", "cf", "cf-dispatch", "company-schemes", "credit-notes", "dashboard", "farmer-documents", "farmer-sales", "farmers", "fms", "gate-passes",
-  "gst", "inventory", "licences", "locations", "logistics", "lookups", "memo", "parties", "products", "purchase-invoices", "purchase-orders",
+  "gst", "inventory", "licences", "locations", "logistics", "lookups", "memo", "parties", "products", "purchase-invoices", "purchase-orders", "purchase-returns",
   "reports", "sales-invoices", "sales-orders", "sales-returns", "stock-journals", "stock-ledger", "subsidy", "tax-profiles",
 ] as const;
 
@@ -37,7 +37,7 @@ const args = (name: string): unknown[] | "skip" => {
     case "getFormLookups": return [["parties", "locations", "products", "batches", "accounts", "transporters", "farmers"]];
     // need an id of a record that does not exist in a fresh database
     case "getFmsImportDetail": case "getIfmsStatementLines": case "getReconDetail": case "getCfMonthlyLines": case "getGstr2bItems": case "getPurchaseOrderById": case "getSubsidyClaimDetail":
-    case "getReturnRequestDetail": case "getReturnableLines": case "getFarmerConsents": case "getFarmerDocuments": case "getSchemeSettlements": return "skip";
+    case "getReturnRequestDetail": case "getReturnableLines": case "getPurchaseReturnableLines": case "getFarmerConsents": case "getFarmerDocuments": case "getSchemeSettlements": return "skip";
     default: return [];
   }
 };

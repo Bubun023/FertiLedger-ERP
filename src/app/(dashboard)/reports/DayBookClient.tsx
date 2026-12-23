@@ -12,6 +12,7 @@ const DOC_TYPES: Record<string, string> = {
   RECEIPT:          'Receipt',
   PAYMENT:          'Payment',
   CREDIT_NOTE:      'Credit Note',
+  DEBIT_NOTE:       'Debit Note',
   FARMER_SALE:      'Farmer Sale',
   SYSTEM:           'Other (stock, subsidy, schemes)',
 };
@@ -23,6 +24,7 @@ const DOC_COLORS: Record<string, string> = {
   RECEIPT:          'bg-amber-100 text-amber-800',
   PAYMENT:          'bg-orange-100 text-orange-800',
   CREDIT_NOTE:      'bg-pink-100 text-pink-700',
+  DEBIT_NOTE:       'bg-orange-100 text-orange-700',
   FARMER_SALE:      'bg-lime-100 text-lime-800',
   SYSTEM:           'bg-slate-100 text-slate-600',
 };

@@ -80,6 +80,7 @@ export default function PurchaseInvoicesClient({
   const [isPending, startTransition] = useTransition();
   const [lines, setLines]           = useState<InvLine[]>([]);
   const [isInterstate, setIsInter]  = useState(false);
+  const [isRcm, setRcm]             = useState(false);
 
   const addLine = () => setLines((prev) => [...prev, {
     id: crypto.randomUUID(), product_id: "", description: "", hsn_code: "",
@@ -143,7 +144,7 @@ export default function PurchaseInvoicesClient({
       const result = await createPurchaseInvoice({}, formData);
       if (result.success) {
         toast.success(`Invoice ${result.invoiceNumber} created. Review and Post to update stock.`);
-        setIsOpen(false); setLines([]);
+        setIsOpen(false); setLines([]); setRcm(false);
         router.refresh();
       } else if (result.fieldErrors) {
         toast.error(Object.values(result.fieldErrors).flat()[0] ?? "Validation error.");
@@ -410,8 +411,10 @@ export default function PurchaseInvoicesClient({
             </div>
             <div className="flex gap-4">
               <label className="flex items-center gap-2 cursor-pointer">
-                <input type="checkbox" name="is_reverse_charge" value="true" className="rounded" />
+                <input type="checkbox" name="is_reverse_charge" value="true" className="rounded"
+                  checked={isRcm} onChange={e => setRcm(e.target.checked)} />
                 <span className="text-sm text-ink">Reverse Charge (RCM)</span>
+                {isRcm && <span className="text-xs text-ink-muted">GST is paid by us to the government, not to the supplier</span>}
               </label>
             </div>
 
@@ -523,8 +526,8 @@ export default function PurchaseInvoicesClient({
                         </>
                     }
                     <div className="flex justify-between font-semibold text-ink text-base border-t border-surface-border pt-1">
-                      <span>Net Payable</span>
-                      <span>{formatCurrency(totals.taxable + totals.cgst + totals.sgst + totals.igst)}</span>
+                      <span>{isRcm ? "Net Payable to supplier (GST under RCM excluded)" : "Net Payable"}</span>
+                      <span>{formatCurrency(totals.taxable + (isRcm ? 0 : totals.cgst + totals.sgst + totals.igst))}</span>
                     </div>
                   </div>
                 </div>

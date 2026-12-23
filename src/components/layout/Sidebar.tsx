@@ -43,6 +43,7 @@ const NAV_GROUPS: NavGroup[] = [
       { label: "Goods Receipts",   href: "/purchases/grn",         icon: Truck },
       { label: "Purchase Invoices",href: "/purchases/invoices",    icon: ReceiptText },
       { label: "Memo Purchases",   href: "/purchases/memo",        icon: FilePlus2 },
+      { label: "Debit Notes",      href: "/purchases/returns",     icon: Undo2 },
     ],
   },
   {
