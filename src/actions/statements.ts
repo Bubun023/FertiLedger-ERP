@@ -1,7 +1,8 @@
 "use server";
 
+import { revalidatePath } from "next/cache";
 import { createClient } from "@/lib/supabase/server";
-import { getUserContext } from "./context";
+import { getUserContext, writeAuditLog } from "./context";
 import { buildBalanceSheet, type AccountBalance, type BalanceSheet } from "@/lib/statements";
 
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
@@ -85,6 +86,21 @@ export async function getStockValuation(asOf: string): Promise<{ rows: StockValu
     const rows = (val.data ?? []).map((r: StockValuationRow) => ({ ...r, qty: n(r.qty), unit_cost: n(r.unit_cost), value: n(r.value) }));
     const stockAcct = (bal.data ?? []).find((a: AccountBalance) => a.account_code === "1020");
     return { rows, booksValue: n(stockAcct?.balance), inTransit: n(transit.data) };
+  } catch (e) { return bad(e); }
+}
+
+/** Book the paise-level difference between Stock in Hand (GL 1020) and stock at batch cost (refused above Rs 50). */
+export async function postStockRounding(asOf: string): Promise<{ amount: number } | Fail> {
+  try {
+    if (!DATE.test(asOf)) return { error: "Choose a valid date" };
+    const ctx = await getUserContext();
+    const { data, error } = await createClient().rpc("post_stock_rounding", { p_organisation_id: ctx.organisationId, p_as_of: asOf });
+    if (error) return { error: error.message };
+    const res = data as { voucher_id: string; amount: number };
+    await writeAuditLog({ ctx, action: "POST", tableName: "journal_vouchers", recordId: res.voucher_id,
+      newValues: { reference_type: "STOCK_ROUNDING", as_of: asOf, amount: res.amount } });
+    revalidatePath("/reports/stock-valuation");
+    return { amount: n(res.amount) };
   } catch (e) { return bad(e); }
 }
 

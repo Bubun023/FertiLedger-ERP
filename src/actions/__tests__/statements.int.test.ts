@@ -6,7 +6,7 @@ import { addParty } from "@/actions/parties";
 import { createSalesInvoice, postSalesInvoice } from "@/actions/sales-invoices";
 import { createPaymentReceipt, postPaymentReceipt } from "@/actions/accounting";
 import { importOpeningBalances } from "@/actions/data-import";
-import { getBalanceSheet, getAccountLedger, getPartyStatement, getStockValuation, getStockAgeing, getAccountOptions, getPartyOptions } from "@/actions/statements";
+import { getBalanceSheet, getAccountLedger, getPartyStatement, getStockValuation, getStockAgeing, getAccountOptions, getPartyOptions, postStockRounding } from "@/actions/statements";
 
 const ids = {} as Record<string, string>;
 let stock: Awaited<ReturnType<typeof seedStock>>;
@@ -135,6 +135,14 @@ describe("stock valuation and ageing", () => {
     expect(later.age_bucket).toBe("91-180");
     const v = ok(await getStockValuation(today));
     expect(r2(a.rows.reduce((s, r) => s + r.value, 0))).toBe(r2(v.rows.filter((r) => r.qty > 0).reduce((s, r) => s + r.value, 0)));
+  });
+  it("rounding: nothing to book when stock ties to the books; a viewer may not book it", async () => {
+    const res = await postStockRounding(today);
+    expect("error" in res && res.error).toMatch(/nothing to adjust/);
+    actAs("viewer");
+    expect("error" in (await postStockRounding(today))).toBe(true);
+    actAs("admin");
+    expect("error" in (await postStockRounding("not-a-date"))).toBe(true);
   });
 });
 

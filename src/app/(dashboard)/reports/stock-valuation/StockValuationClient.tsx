@@ -1,12 +1,14 @@
 "use client";
 
 import { useEffect, useState, useTransition } from "react";
-import { getStockAgeing, getStockValuation, type StockAgeingRow, type StockValuationRow } from "@/actions/statements";
+import { toast } from "sonner";
+import { getStockAgeing, getStockValuation, postStockRounding, type StockAgeingRow, type StockValuationRow } from "@/actions/statements";
 import { ErrorBox, Field, ReportBar, RunButton, inputCls, inr, dmy } from "@/components/reports/ReportBits";
 
 type Val = { rows: StockValuationRow[]; booksValue: number; inTransit: number };
 const BUCKETS = ["0-30", "31-60", "61-90", "91-180", "180+"];
 const r2 = (n: number) => Math.round((n + Number.EPSILON) * 100) / 100;
+const ROUNDING_LIMIT = 50; // same limit as post_stock_rounding
 
 export default function StockValuationClient({ today }: { today: string }) {
   const [asOf, setAsOf] = useState(today);
@@ -21,6 +23,14 @@ export default function StockValuationClient({ today }: { today: string }) {
     if ("error" in v) { setError(v.error); return; }
     if ("error" in a) { setError(a.error); return; }
     setError(null); setVal(v); setAge(a.rows);
+  });
+  const bookRounding = () => start(async () => {
+    const res = await postStockRounding(asOf);
+    if ("error" in res) { toast.error(res.error); return; }
+    toast.success(`Rounding difference of ${inr(res.amount)} booked`);
+    const [v, a] = await Promise.all([getStockValuation(asOf), getStockAgeing(asOf)]);
+    if (!("error" in v)) setVal(v);
+    if (!("error" in a)) setAge(a.rows);
   });
   // eslint-disable-next-line react-hooks/exhaustive-deps
   useEffect(() => { run(); }, []);
@@ -55,7 +65,15 @@ export default function StockValuationClient({ today }: { today: string }) {
             <Stat label="Stock in Hand in the books" value={inr(val.booksValue)} />
             <Stat label="Difference" value={inr(diff)} tone={diff === 0 ? "good" : "bad"} />
           </div>
-          {diff !== 0 && <ErrorBox message={`Stock does not tie to the books by ${inr(diff)}. Look for entries posted straight to Stock in Hand (manual journals) or stock movements that were not accounted for.`} />}
+          {diff !== 0 && Math.abs(diff) <= ROUNDING_LIMIT && (
+            <div className="flex flex-wrap items-center justify-between gap-3 rounded-md border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">
+              <span>Stock differs from the books by {inr(diff)}. A small difference like this comes from unit costs being rounded to paise on each
+                sale or movement; book it to clear it (a loss goes to Stock Loss 4050, a gain to Other Income 3020).</span>
+              <button onClick={bookRounding} disabled={pending}
+                className="rounded-md bg-amber-600 px-3 py-1.5 text-sm font-medium text-white hover:bg-amber-700 disabled:opacity-50">Book rounding difference</button>
+            </div>
+          )}
+          {Math.abs(diff) > ROUNDING_LIMIT && <ErrorBox message={`Stock does not tie to the books by ${inr(diff)}. Look for entries posted straight to Stock in Hand (manual journals) or stock movements that were not accounted for.`} />}
           <Table head={["Product", "Qty", "Value"]} right={[1, 2]}
             rows={Array.from(byProduct.values()).map((p) => [p.name, String(p.qty), inr(p.value)])} foot={["Total", "", inr(total)]} title="By product" />
           <Table head={["Product", "Location", "Batch", "Expiry", "Qty", "Cost/unit", "Value"]} right={[4, 5, 6]}
