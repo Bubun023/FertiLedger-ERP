@@ -79,6 +79,7 @@ describe("sales order reservation", () => {
     const r = await createSalesInvoice({}, form({ invoice_date: today, sale_type: "CASH", customer_id: ids.customer, from_location: stock.location,
       is_interstate: false }, [{ product_id: stock.product, hsn_code: "3102", batch_id: stock.batch, qty: 50, unit_of_measure: "BAG", unit_price: 20, gst_rate: 5 }]));
     mustSucceed(r, "createSalesInvoice (direct)");
+    expect(r.invoiceNumber).toMatch(/^INV\/\d{2}-\d{2}\/\d{5}$/);
     ids.direct = r.invoiceId!;
     const p = await postSalesInvoice(ids.direct);
     expect(p.success).not.toBe(true);
@@ -134,7 +135,7 @@ describe("retail counter memo", () => {
     const r = await createCounterMemo({ location_id: ids.counter, buyer_name: "Walk-in", buyer_phone: "9876543210",
       lines: [{ product_id: ids.pest, qty: 25, unit_price: 200 }] });
     mustSucceed(r, "createCounterMemo");
-    expect(r.invoiceNumber).toMatch(/^CM/);
+    expect(r.invoiceNumber).toMatch(/^CM\/\d{2}-\d{2}\/\d{5}$/);   // GST series of the financial year, <= 16 chars (073)
     const inv = (await admin.from("sales_invoices").select("status, is_counter_memo, net_receivable").eq("id", r.invoiceId!).single()).data!;
     expect(inv).toMatchObject({ status: "POSTED", is_counter_memo: true, net_receivable: 5900 });
     expect(await stockOf({ productId: ids.pest, locationId: ids.counter })).toBe(5);

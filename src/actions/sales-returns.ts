@@ -313,7 +313,8 @@ export async function createCreditNoteFromReturn(requestId: string, creditNoteDa
     const goodsBack = GOODS_BACK.has(rq.actual_status as string);
     const reason = ["DAMAGED", "QUALITY"].includes(rq.reason_code as string) ? "GOODS_DEFECTIVE" : "RETURN_OF_GOODS";
 
-    const { data: cnNo, error: noErr } = await supabase.rpc("generate_cn_number", { p_tenant_id: ctx.tenantId, p_org_id: ctx.organisationId });
+    const { data: cnNo, error: noErr } = await supabase.rpc("generate_cn_number",
+      { p_tenant_id: ctx.tenantId, p_org_id: ctx.organisationId, p_date: creditNoteDate || today() });
     if (noErr) throw new Error(noErr.message);
 
     const { data: cn, error: cnErr } = await supabase.from("credit_notes").insert([{

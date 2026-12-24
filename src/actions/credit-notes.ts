@@ -79,14 +79,16 @@ export async function createCreditNote(_prev: CNFormState, formData: FormData): 
       return { error: `Credit note total (₹${totalAmount.toFixed(2)}) cannot exceed original invoice amount (₹${(origInv.net_receivable as number).toFixed(2)}).` };
     }
 
-    const { data: cnNumData } = await supabase.rpc("generate_cn_number", {
-      p_tenant_id: ctx.tenantId, p_org_id: ctx.organisationId,
+    const cnDate = (formData.get("credit_note_date") as string) || new Date().toISOString().split("T")[0];
+    const { data: cnNumData, error: cnNumErr } = await supabase.rpc("generate_cn_number", {
+      p_tenant_id: ctx.tenantId, p_org_id: ctx.organisationId, p_date: cnDate,
     });
+    if (cnNumErr || !cnNumData) throw new Error(`Could not number the credit note: ${cnNumErr?.message ?? "no number returned"}`);
 
     const { data: cn, error: cnErr } = await supabase.from("credit_notes").insert([{
       tenant_id: ctx.tenantId, organisation_id: ctx.organisationId, branch_id: ctx.branchId,
       credit_note_number:  cnNumData as string,
-      credit_note_date:    (formData.get("credit_note_date") as string) || new Date().toISOString().split("T")[0],
+      credit_note_date:    cnDate,
       reason:              formData.get("reason") as string || "RETURN_OF_GOODS",
       reason_detail:       formData.get("reason_detail") as string || null,
       original_invoice_id: originalInvoiceId,

@@ -146,7 +146,8 @@ export async function createPurchaseReturn(input: DebitNoteInput): Promise<{ suc
     const tot = sumLines(calcs);
     const total = round2(tot.taxable + tot.cgst + tot.sgst + tot.igst);
 
-    const { data: num, error: numErr } = await supabase.rpc("generate_pr_number", { p_tenant_id: ctx.tenantId, p_organisation_id: ctx.organisationId });
+    const { data: num, error: numErr } = await supabase.rpc("generate_pr_number",
+      { p_tenant_id: ctx.tenantId, p_organisation_id: ctx.organisationId, p_date: d.return_date });
     if (numErr) throw new Error(numErr.message);
 
     const { data: head, error: hErr } = await supabase.from("purchase_returns").insert([{

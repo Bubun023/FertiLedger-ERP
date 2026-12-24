@@ -192,10 +192,11 @@ async function saveDraftInvoice(ctx: Ctx, h: InvHeader, lines: InvLine[], counte
       ? new Date(new Date(h.invoice_date).getTime() + h.payment_terms_days * 86400000).toISOString().split("T")[0]
       : null;
 
-    // Generate invoice number (FY-based: INV-2026-27-NNNNN)
-    const { data: invNumData } = await supabase.rpc("generate_invoice_number", {
-      p_tenant_id: ctx.tenantId, p_org_id: ctx.organisationId, p_prefix: counterMemo ? "CM" : "INV",
+    // Invoice number of the invoice date's financial year: INV/26-27/00001 (counter memos CM/26-27/00001), migration 073
+    const { data: invNumData, error: numErr } = await supabase.rpc("generate_invoice_number", {
+      p_tenant_id: ctx.tenantId, p_org_id: ctx.organisationId, p_prefix: counterMemo ? "CM" : "INV", p_date: h.invoice_date,
     });
+    if (numErr || !invNumData) return { error: `Could not number the invoice: ${numErr?.message ?? "no number returned"}` };
     const invoiceNumber = invNumData as string;
 
     const { data: si, error: siErr } = await supabase.from("sales_invoices").insert([{
