@@ -23,6 +23,7 @@ export type Farmer = {
   district: string | null; state: string | null; pin: string | null; farmer_registration_no: string | null; land_category: string;
   cultivated_area_acres: number | null; primary_crop: string | null; primary_season: string | null; land_record_ref: string | null;
   kisan_credit_card_ref: string | null; fpo_membership_no: string | null; preferred_retailer_id: string | null;
+  post_office: string | null; police_station: string | null; farmer_type: "INDEPENDENT" | "LINKED"; linked_retailer_id: string | null;
   aadhaar_last4: string | null; aadhaar_ref: string | null; has_full_aadhaar: boolean; pan_masked: string | null; has_full_pan: boolean;
   kyc_status: string; consent_date: string | null; consent_mode: string | null; kyc_purged_at: string | null;
   is_active: boolean; created_at: string;
@@ -31,6 +32,7 @@ export type Farmer = {
 interface Props {
   initialData: Farmer[];
   rights: KycRights;
+  /** active customers without an LOA: the only parties a farmer can be linked to */
   retailers: { id: string; name: string }[];
 }
 
@@ -88,6 +90,7 @@ function FarmerForm({ editItem, retailers, onClose }: { editItem: Farmer | null;
   const [state, formAction] = useFormState(boundAction, INIT);
   const [aadhaarFull, setAadhaarFull] = useState("");
   const [panFull, setPanFull] = useState("");
+  const [farmerType, setFarmerType] = useState<"INDEPENDENT" | "LINKED">(editItem?.farmer_type ?? "INDEPENDENT");
 
   useEffect(() => {
     if (state.success) {
@@ -104,6 +107,28 @@ function FarmerForm({ editItem, retailers, onClose }: { editItem: Farmer | null;
 
   return (
     <form action={formAction} className="space-y-4" autoComplete="off">
+      <Section title="Farmer Type" />
+      <input type="hidden" name="farmer_type" value={farmerType} />
+      <div className="grid grid-cols-2 gap-2">
+        {([["INDEPENDENT", "Independent", "Buys directly from us"], ["LINKED", "Linked", "Buys through a non-LOA retailer"]] as const).map(([v, label, hint]) => (
+          <label key={v} className={`flex cursor-pointer items-start gap-2 rounded-lg border p-3 text-sm ${farmerType === v ? "border-leaf-500 bg-leaf-50" : "border-surface-border"}`}>
+            <input type="radio" name="farmer_type_choice" className="mt-0.5" checked={farmerType === v} onChange={() => setFarmerType(v)} />
+            <span><span className="font-medium text-ink">{label}</span><span className="block text-xs text-ink-muted">{hint}</span></span>
+          </label>
+        ))}
+      </div>
+      {farmerType === "LINKED" && (
+        <div>
+          <label className="form-label" htmlFor="fm-linked_retailer">Linked retailer *</label>
+          <select id="fm-linked_retailer" name="linked_retailer_id" defaultValue={e?.linked_retailer_id ?? ""} className="input w-full" required>
+            <option value="">— pick the retailer —</option>
+            {retailers.map((r) => <option key={r.id} value={r.id}>{r.name}</option>)}
+          </select>
+          <p className="text-xs text-ink-muted mt-1">Only active customers marked &quot;LOA applicable: No&quot; are listed.</p>
+          {fe.linked_retailer_id && <p className="form-error">{fe.linked_retailer_id[0]}</p>}
+        </div>
+      )}
+
       <Section title="Personal Information" />
       <Field label="First Name *" name="first_name" def={e?.first_name} fe={fe} required placeholder="Rajesh" />
       <div className="grid grid-cols-2 gap-3">
@@ -115,7 +140,9 @@ function FarmerForm({ editItem, retailers, onClose }: { editItem: Farmer | null;
 
       <Section title="Location" />
       <div className="grid grid-cols-2 gap-3">
-        <Field label="Village" name="village" def={e?.village} fe={fe} />
+        <Field label="Village (AT)" name="village" def={e?.village} fe={fe} />
+        <Field label="Post Office (PO)" name="post_office" def={e?.post_office} fe={fe} />
+        <Field label="Police Station (PS)" name="police_station" def={e?.police_station} fe={fe} />
         <Field label="Gram Panchayat" name="gram_panchayat" def={e?.gram_panchayat} fe={fe} />
         <Field label="Block" name="block_name" def={e?.block_name} fe={fe} />
         <Field label="District" name="district" def={e?.district} fe={fe} />
@@ -139,13 +166,6 @@ function FarmerForm({ editItem, retailers, onClose }: { editItem: Farmer | null;
         <Field label="Land Record Ref (ROR / Khata)" name="land_record_ref" def={e?.land_record_ref} fe={fe} />
         <Field label="Kisan Credit Card No." name="kisan_credit_card_ref" def={e?.kisan_credit_card_ref} fe={fe} />
         <Field label="FPO / Cooperative Membership No." name="fpo_membership_no" def={e?.fpo_membership_no} fe={fe} />
-        <div className="col-span-2">
-          <label className="form-label" htmlFor="fm-retailer">Preferred Retailer</label>
-          <select id="fm-retailer" name="preferred_retailer_id" defaultValue={e?.preferred_retailer_id ?? ""} className="input w-full">
-            <option value="">—</option>
-            {retailers.map((r) => <option key={r.id} value={r.id}>{r.name}</option>)}
-          </select>
-        </div>
       </div>
 
       <Section title="Identity (KYC)" />
@@ -352,6 +372,7 @@ export default function FarmersClient({ initialData, rights, retailers }: Props)
     });
   }
 
+  const retailerName = new Map(retailers.map((r) => [r.id, r.name]));
   const filtered = initialData.filter(
     (f) =>
       `${f.first_name} ${f.last_name ?? ""}`.toLowerCase().includes(search.toLowerCase()) ||
@@ -367,9 +388,9 @@ export default function FarmersClient({ initialData, rights, retailers }: Props)
       const res = await authoriseFarmerExport(filtered.length, purpose);
       if (!res.success) { toast.error(res.error); return; }
       downloadCsv(`farmers-${new Date().toISOString().slice(0, 10)}.csv`,
-        ["Code", "First name", "Last name", "Father / spouse", "Mobile", "Village", "Gram Panchayat", "Block", "District", "State", "PIN",
+        ["Code", "First name", "Last name", "Father / spouse", "Mobile", "Village", "PO", "PS", "Gram Panchayat", "Block", "District", "State", "PIN",
          "Land category", "Area (acres)", "Crop", "Season", "Registration no", "Aadhaar (masked)", "PAN (masked)", "KYC status"],
-        filtered.map((f) => [f.farmer_code, f.first_name, f.last_name, f.father_spouse_name, f.phone, f.village, f.gram_panchayat, f.block_name,
+        filtered.map((f) => [f.farmer_code, f.first_name, f.last_name, f.father_spouse_name, f.phone, f.village, f.post_office, f.police_station, f.gram_panchayat, f.block_name,
           f.district, f.state, f.pin, f.land_category, f.cultivated_area_acres, f.primary_crop, f.primary_season, f.farmer_registration_no,
           f.aadhaar_last4 ? maskAadhaar(f.aadhaar_last4) : "", f.pan_masked ?? "", f.kyc_status]));
     });
@@ -425,9 +446,16 @@ export default function FarmersClient({ initialData, rights, retailers }: Props)
                   <tr key={f.id}>
                     <td className="font-mono text-xs text-ink-muted">{f.farmer_code}</td>
                     <td><div className="font-medium text-ink">{f.first_name} {f.last_name ?? ""}</div>
-                      {f.father_spouse_name && <div className="text-xs text-ink-muted">c/o {f.father_spouse_name}</div>}</td>
+                      {f.father_spouse_name && <div className="text-xs text-ink-muted">c/o {f.father_spouse_name}</div>}
+                      {f.farmer_type === "LINKED" && (
+                        <div className="text-xs text-ink-muted"><span className="badge badge-gold">Linked</span>{" "}
+                          {(f.linked_retailer_id && retailerName.get(f.linked_retailer_id)) ?? "retailer (now LOA / inactive)"}</div>
+                      )}</td>
                     <td className="text-ink-muted">{f.phone ?? "—"}</td>
                     <td><div className="text-sm text-ink">{f.village ?? "—"}</div>
+                      {(f.post_office || f.police_station) && (
+                        <div className="text-xs text-ink-muted">{[f.post_office && `PO ${f.post_office}`, f.police_station && `PS ${f.police_station}`].filter(Boolean).join(", ")}</div>
+                      )}
                       <div className="text-xs text-ink-muted">{[f.block_name, f.district, f.state].filter(Boolean).join(" › ")}</div></td>
                     <td><LandBadge cat={f.land_category} /></td>
                     <td className="text-right tabular-nums text-ink-muted">{f.cultivated_area_acres != null ? Number(f.cultivated_area_acres).toFixed(2) : "—"}</td>

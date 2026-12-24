@@ -37,8 +37,8 @@ export async function getFormLookups(need: Need[] = ["parties", "locations", "pr
 
   const [pa, lo, pr, ba, ac, tr, fa] = await Promise.all([
     want.has("parties") ? supabase.from("parties")
-      .select("id, name, code, gstin, party_type, is_customer, is_supplier, is_cf_agent, is_transporter")
-      .eq("tenant_id", ctx.tenantId).eq("organisation_id", ctx.organisationId).eq("is_active", true).order("name").limit(5000) : skip,
+      .select("id, name, display_name, code, gstin, party_type, is_customer, is_supplier, is_cf_agent, is_transporter")
+      .eq("tenant_id", ctx.tenantId).eq("organisation_id", ctx.organisationId).eq("is_active", true).order("display_name").limit(5000) : skip,
     want.has("locations") ? supabase.from("locations")
       .select("id, name, code, location_type, ownership")
       .eq("tenant_id", ctx.tenantId).eq("organisation_id", ctx.organisationId).eq("is_active", true).order("name").limit(2000) : skip,
@@ -67,7 +67,8 @@ export async function getFormLookups(need: Need[] = ["parties", "locations", "pr
   /* eslint-disable @typescript-eslint/no-explicit-any */
   return {
     parties: (pa.data as any[]).map((p) => ({
-      id: p.id, name: p.name, code: p.code ?? null, gstin: p.gstin ?? null,
+      // pickers show the display name (proprietor(concern) - MFMS / LOA numbers, or - village), migration 071
+      id: p.id, name: p.display_name ?? p.name, code: p.code ?? null, gstin: p.gstin ?? null,
       isCustomer: !!p.is_customer || ["CUSTOMER", "BOTH"].includes(p.party_type),
       isSupplier: !!p.is_supplier || ["SUPPLIER", "BOTH"].includes(p.party_type),
       isCfAgent: !!p.is_cf_agent || p.party_type === "CF_AGENT",

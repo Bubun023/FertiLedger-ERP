@@ -10,12 +10,14 @@ export default async function PartiesPage() {
   // getUserContext() only throws when NOT authenticated.
   // If migrations aren't applied yet it returns a placeholder context
   // and getParties() will return [] — the empty state is shown instead.
+  let role: string | null = null;
   try {
-    await getUserContext();
+    role = (await getUserContext()).roleName;
   } catch {
     redirect("/login");
   }
 
   const items = await getParties();
-  return <PartiesClient initialData={items} />;
+  // only admins may mark an LOA verified (the database checks this again in save_party_loas)
+  return <PartiesClient initialData={items} canVerify={role === "SUPER_ADMIN" || role === "BRANCH_ADMIN"} />;
 }

@@ -20,9 +20,9 @@ export default async function FarmersPage() {
   }
 
   const [items, rights, parties] = await Promise.all([getFarmers(), getKycRights().catch(() => NO_RIGHTS), getParties()]);
-  type P = { id: string; name: string; party_type: string; is_customer: boolean | null; fert_authorization: string | null };
-  const retailers = (parties as P[])
-    .filter((p) => p.fert_authorization === "RETAILER" || p.fert_authorization === "WHOLESALE_AND_RETAIL" || p.is_customer)
-    .map((p) => ({ id: p.id, name: p.name }));
+  // a farmer can be linked only to an active customer without an LOA (the database checks this again)
+  const retailers = parties
+    .filter((p) => p.is_customer && !p.loa_applicable)
+    .map((p) => ({ id: p.id, name: p.display_name ?? p.name }));
   return <FarmersClient initialData={items as unknown as Farmer[]} rights={rights} retailers={retailers} />;
 }

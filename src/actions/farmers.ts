@@ -41,6 +41,15 @@ const FarmerSchema = z.object({
   fpo_membership_no:      opt(50),
   preferred_retailer_id:  z.string().uuid().optional().or(z.literal("")),
   kyc_status:             z.enum(["NOT_COLLECTED","PARTIAL","COMPLETE","VERIFIED"]).default("NOT_COLLECTED"),
+  // migration 071: PO / PS, and Independent vs Linked (to a non-LOA retailer)
+  post_office:            opt(100),
+  police_station:         opt(100),
+  farmer_type:            z.enum(["INDEPENDENT", "LINKED"]).default("INDEPENDENT"),
+  linked_retailer_id:     z.string().uuid("Pick the retailer").optional().or(z.literal("")),
+}).superRefine((d, ctx) => {
+  if (d.farmer_type === "LINKED" && !d.linked_retailer_id) {
+    ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["linked_retailer_id"], message: "A linked farmer needs the retailer it is linked to" });
+  }
 });
 
 // KYC part of the form: optional; the full numbers are never sent back to the browser.
@@ -64,7 +73,8 @@ export type FarmerFormState = {
 
 const s = (fd: FormData, k: string) => ((fd.get(k) as string | null) ?? "").trim();
 
-function readForm(fd: FormData) {
+function readForm(fd: FormData, linkedRetailerId: string) {
+  const type = s(fd, "farmer_type").toUpperCase() || (linkedRetailerId ? "LINKED" : "INDEPENDENT");
   const farmer = FarmerSchema.safeParse({
     first_name: s(fd, "first_name"), last_name: s(fd, "last_name"), father_spouse_name: s(fd, "father_spouse_name"),
     phone: s(fd, "phone"), alt_phone: s(fd, "alt_phone"), village: s(fd, "village"), gram_panchayat: s(fd, "gram_panchayat"),
@@ -74,6 +84,8 @@ function readForm(fd: FormData) {
     primary_crop: s(fd, "primary_crop"), primary_season: s(fd, "primary_season"), land_record_ref: s(fd, "land_record_ref"),
     kisan_credit_card_ref: s(fd, "kisan_credit_card_ref"), fpo_membership_no: s(fd, "fpo_membership_no"),
     preferred_retailer_id: s(fd, "preferred_retailer_id"), kyc_status: s(fd, "kyc_status") || "NOT_COLLECTED",
+    post_office: s(fd, "post_office"), police_station: s(fd, "police_station"),
+    farmer_type: type, linked_retailer_id: type === "LINKED" ? linkedRetailerId : "",
   });
   const kyc = KycSchema.safeParse({
     aadhaar_full: s(fd, "aadhaar_full"), aadhaar_last4: s(fd, "aadhaar_last4"), aadhaar_ref: s(fd, "aadhaar_ref"),
@@ -83,8 +95,12 @@ function readForm(fd: FormData) {
   return { farmer, kyc };
 }
 
-function farmerRow(d: z.infer<typeof FarmerSchema>) {
+function farmerRow(d: z.infer<typeof FarmerSchema>, fd: FormData) {
   return {
+    // the form no longer shows "Preferred retailer" (replaced by the linked retailer): keep the stored value
+    ...(fd.has("preferred_retailer_id") ? { preferred_retailer_id: d.preferred_retailer_id || null } : {}),
+    post_office: d.post_office || null, police_station: d.police_station || null,
+    farmer_type: d.farmer_type, linked_retailer_id: d.farmer_type === "LINKED" ? d.linked_retailer_id || null : null,
     first_name: d.first_name, last_name: d.last_name || "", father_spouse_name: d.father_spouse_name || null,
     phone: d.phone || null, alt_phone: d.alt_phone || null, village: d.village || null, gram_panchayat: d.gram_panchayat || null,
     block_name: d.block_name || null, district: d.district || null, state: d.state || null, pin: d.pin || null,
@@ -92,7 +108,7 @@ function farmerRow(d: z.infer<typeof FarmerSchema>) {
     cultivated_area_acres: d.cultivated_area_acres ?? null, land_area_acres: d.cultivated_area_acres ?? null,
     primary_crop: d.primary_crop || null, primary_season: d.primary_season || null, land_record_ref: d.land_record_ref || null,
     kisan_credit_card_ref: d.kisan_credit_card_ref || null, fpo_membership_no: d.fpo_membership_no || null,
-    preferred_retailer_id: d.preferred_retailer_id || null, kyc_status: d.kyc_status,
+    kyc_status: d.kyc_status,
   };
 }
 
@@ -143,6 +159,27 @@ async function applyKyc(farmerId: string, prep: { rpc: Record<string, string | n
   }
 }
 
+/**
+ * The linked retailer: the picker sends linked_retailer_id; a CSV import may send linked_retailer_code instead
+ * (the party's code, or its exact concern / display name). The database checks the party is an active, non-LOA customer.
+ */
+async function resolveLinkedRetailer(fd: FormData, tenantId: string): Promise<{ id: string } | { error: string }> {
+  const id = s(fd, "linked_retailer_id");
+  const code = s(fd, "linked_retailer_code");
+  if (id || !code) return { id };
+  const supabase = createClient();
+  const { data, error } = await supabase.from("parties").select("id,code,name,display_name")
+    .eq("tenant_id", tenantId).eq("is_active", true)
+    .or(`code.eq.${JSON.stringify(code)},name.eq.${JSON.stringify(code)},display_name.eq.${JSON.stringify(code)}`);
+  if (error) return { error: error.message };
+  const hits = data ?? [];
+  const byCode = hits.filter((p) => p.code === code);
+  const pick = byCode.length ? byCode : hits;
+  if (pick.length === 0) return { error: `No active party with code or name "${code}"` };
+  if (pick.length > 1) return { error: `More than one party matches "${code}": use the party code` };
+  return { id: pick[0].id };
+}
+
 // ─── Generate Farmer Code ─────────────────────────────────────
 async function generateFarmerCode(orgId: string, tenantId: string): Promise<string> {
   try {
@@ -164,14 +201,19 @@ export async function addFarmer(_prev: FarmerFormState, formData: FormData): Pro
   try {
     const supabase = createClient();
     const ctx = await getUserContext();
-    const { farmer, kyc } = readForm(formData);
-    if (!farmer.success) return { fieldErrors: farmer.error.flatten().fieldErrors };
+    const link = await resolveLinkedRetailer(formData, ctx.tenantId);
+    if ("error" in link) return { fieldErrors: { linked_retailer_code: [link.error] }, error: link.error };
+    const { farmer, kyc } = readForm(formData, link.id);
+    if (!farmer.success) {
+      const fe = farmer.error.flatten().fieldErrors;
+      return { fieldErrors: fe, error: Object.values(fe)[0]?.[0] };
+    }
     if (!kyc.success) return { fieldErrors: kyc.error.flatten().fieldErrors };
     const prep = prepareKyc(kyc.data, ctx.tenantId);
     if ("error" in prep) return prep.field ? { fieldErrors: { [prep.field]: [prep.error] }, error: prep.error } : { error: prep.error };
 
     const data = {
-      ...farmerRow(farmer.data),
+      ...farmerRow(farmer.data, formData),
       tenant_id: ctx.tenantId, organisation_id: ctx.organisationId,
       farmer_code: await generateFarmerCode(ctx.organisationId, ctx.tenantId),
       created_by: ctx.userId,
@@ -199,13 +241,18 @@ export async function updateFarmer(id: string, _prev: FarmerFormState, formData:
   try {
     const supabase = createClient();
     const ctx = await getUserContext();
-    const { farmer, kyc } = readForm(formData);
-    if (!farmer.success) return { fieldErrors: farmer.error.flatten().fieldErrors };
+    const link = await resolveLinkedRetailer(formData, ctx.tenantId);
+    if ("error" in link) return { fieldErrors: { linked_retailer_code: [link.error] }, error: link.error };
+    const { farmer, kyc } = readForm(formData, link.id);
+    if (!farmer.success) {
+      const fe = farmer.error.flatten().fieldErrors;
+      return { fieldErrors: fe, error: Object.values(fe)[0]?.[0] };
+    }
     if (!kyc.success) return { fieldErrors: kyc.error.flatten().fieldErrors };
     const prep = prepareKyc(kyc.data, ctx.tenantId);
     if ("error" in prep) return prep.field ? { fieldErrors: { [prep.field]: [prep.error] }, error: prep.error } : { error: prep.error };
 
-    const data = { ...farmerRow(farmer.data), updated_by: ctx.userId, updated_at: new Date().toISOString() };
+    const data = { ...farmerRow(farmer.data, formData), updated_by: ctx.userId, updated_at: new Date().toISOString() };
     const { error } = await supabase.from("farmers").update(data).eq("id", id).eq("tenant_id", ctx.tenantId);
     if (error) throw new Error(error.message);
     await applyKyc(id, prep);
@@ -242,6 +289,7 @@ const FARMER_COLUMNS = [
   "id", "farmer_code", "first_name", "last_name", "father_spouse_name", "phone", "alt_phone", "village", "gram_panchayat",
   "block_name", "district", "state", "pin", "farmer_registration_no", "land_category", "cultivated_area_acres", "primary_crop",
   "primary_season", "land_record_ref", "kisan_credit_card_ref", "fpo_membership_no", "preferred_retailer_id", "aadhaar_last4",
+  "post_office", "police_station", "farmer_type", "linked_retailer_id",
   "aadhaar_ref", "has_full_aadhaar", "pan_masked", "has_full_pan", "kyc_status", "consent_date", "consent_mode", "kyc_purged_at",
   "is_active", "created_at",
 ].join(",");
