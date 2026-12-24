@@ -166,6 +166,15 @@ describe("administration", () => {
     mustSucceed({ success: !(await saveOrgSettings({ invoice_prefix: `T${tag}`.slice(0, 8) })).error }, "saveOrgSettings");
     expect((await getOrgSettings()).invoice_prefix).toBe(`T${tag}`.slice(0, 8));
 
+    // GSTIN / state code are validated and copied onto the organisation record (used by the interstate check)
+    const tid = await tenantId();
+    const { data: org } = await admin.from("organisations").select("id, gstin, state_code").eq("tenant_id", tid).limit(1).single();
+    expect((await saveOrgSettings({ org_gstin: "ABC" })).error ?? "").toMatch(/15 characters/);
+    expect((await saveOrgSettings({ org_gstin: org!.gstin, org_state_code: org!.gstin.slice(0, 2) === "27" ? "19" : "27" })).error ?? "").toMatch(/does not match/);
+    expect((await saveOrgSettings({ org_gstin: org!.gstin.toLowerCase(), org_state_code: "" })).error).toBeUndefined();
+    const { data: after } = await admin.from("organisations").select("gstin, state_code").eq("id", org!.id).single();
+    expect(after).toEqual({ gstin: org!.gstin.toUpperCase(), state_code: org!.gstin.slice(0, 2) });
+
     actAs("viewer");
     expect((await saveOrgSettings({ invoice_prefix: "HACK" })).error ?? "").toBeTruthy();
     expect((await lockPeriod(2020, 1)).error ?? "").toBeTruthy();

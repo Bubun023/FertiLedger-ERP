@@ -6,6 +6,7 @@ import { revalidatePath } from 'next/cache';
 import { headers } from 'next/headers';
 import { emailConfigured, sendEmail } from '@/lib/email';
 import { buildInviteEmail, resolveAppUrl } from '@/lib/invite-email';
+import { stateFromGstin } from '@/lib/gst';
 
 // System roles from migration 005 that may administer users/periods/settings
 const ADMIN_ROLES = ['SUPER_ADMIN', 'BRANCH_ADMIN'];
@@ -388,6 +389,17 @@ export async function getOrgSettings() {
   // Return as a flat map
   const map: Record<string, string> = {};
   (data ?? []).forEach(r => { if (r.setting_key) map[r.setting_key] = r.setting_value ?? ''; });
+
+  // The company record is what posting and GST use: show its values where no setting was saved yet
+  const { data: org } = await supabase.from('organisations')
+    .select('legal_name, gstin, pan, address, state_code, default_state')
+    .eq('id', ctx.organisationId).maybeSingle();
+  if (org) {
+    const fill: Record<string, unknown> = { org_name: org.legal_name, org_gstin: org.gstin, org_pan: org.pan,
+      org_state_code: org.state_code, org_state: org.default_state,
+      org_address: typeof org.address === 'string' ? org.address : '' };
+    for (const [k, v] of Object.entries(fill)) if (!map[k] && typeof v === 'string' && v) map[k] = v;
+  }
   return map;
 }
 
@@ -396,6 +408,16 @@ export async function saveOrgSettings(settings: Record<string, string>) {
   const ctx = await getUserContext();
 
   if (!isAdmin(ctx.roleName)) return { error: 'Only admins can change settings.' };
+
+  // GSTIN and state code drive the interstate check on every sales invoice: validate and keep them consistent
+  const gstin = (settings.org_gstin ?? '').trim().toUpperCase();
+  const stateCode = (settings.org_state_code ?? '').trim();
+  if (gstin && !stateFromGstin(gstin)) return { error: 'GSTIN must be 15 characters starting with the 2-digit state code.' };
+  if (stateCode && !/^\d{2}$/.test(stateCode)) return { error: 'State code must be 2 digits (e.g. 19 for West Bengal).' };
+  if (gstin && stateCode && stateFromGstin(gstin) !== stateCode) {
+    return { error: `State code ${stateCode} does not match the GSTIN, which starts with ${stateFromGstin(gstin)}.` };
+  }
+  if (gstin) settings = { ...settings, org_gstin: gstin, org_state_code: stateCode || stateFromGstin(gstin)! };
 
   const rows = Object.entries(settings).map(([key, value]) => ({
     tenant_id:       ctx.tenantId,
@@ -410,6 +432,20 @@ export async function saveOrgSettings(settings: Record<string, string>) {
     .upsert(rows, { onConflict: 'organisation_id,setting_key' });
 
   if (error) return { error: error.message };
+
+  // copy the company details onto the organisation record (read by posting, GST and the invoice form)
+  const orgUpdate: Record<string, string> = {};
+  const name = (settings.org_name ?? '').trim();
+  if (name) orgUpdate.legal_name = name;
+  if (gstin) orgUpdate.gstin = gstin;
+  if (settings.org_state_code?.trim()) orgUpdate.state_code = settings.org_state_code.trim();
+  if (settings.org_pan?.trim()) orgUpdate.pan = settings.org_pan.trim().toUpperCase();
+  if (settings.org_state?.trim()) orgUpdate.default_state = settings.org_state.trim();
+  if (Object.keys(orgUpdate).length > 0) {
+    const { error: orgErr } = await supabase.from('organisations').update(orgUpdate).eq('id', ctx.organisationId);
+    if (orgErr) return { error: `Settings saved, but the company record was not updated: ${orgErr.message}` };
+  }
+  await writeAuditLog({ ctx, action: 'UPDATE', tableName: 'organisations', recordId: ctx.organisationId, newValues: orgUpdate });
   revalidatePath('/admin/settings');
   return { success: true };
 }
