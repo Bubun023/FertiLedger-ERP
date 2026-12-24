@@ -14,6 +14,8 @@ const SOLineSchema = z.object({
   unit_price:      z.number().min(0),
   discount_percent:z.number().min(0).max(100).default(0),
   gst_rate:        z.number().min(0).max(28).default(0),
+  // stock location of this line (migration 072); blank = the order's location
+  location_id:     z.string().uuid().optional().or(z.literal("")),
 });
 
 const SOHeaderSchema = z.object({
@@ -59,15 +61,19 @@ export async function createSalesOrder(_prev: SOFormState, formData: FormData): 
     });
     if (!parsedHeader.success) return { fieldErrors: parsedHeader.error.flatten().fieldErrors };
 
-    const linesJson = formData.get("lines") as string;
+    // the order screen used to send "line_items" while this read "lines", so no order could be saved from it
+    const linesJson = (formData.get("lines") ?? formData.get("line_items")) as string | null;
     let rawLines: unknown[];
-    try { rawLines = JSON.parse(linesJson); } catch { return { error: "Invalid line items." }; }
+    try { rawLines = JSON.parse(linesJson ?? "null"); } catch { return { error: "Invalid line items." }; }
     if (!Array.isArray(rawLines) || rawLines.length === 0) return { error: "At least one line is required." };
     const parsedLines = z.array(SOLineSchema).safeParse(rawLines);
     if (!parsedLines.success) return { error: parsedLines.error.issues[0]?.message };
 
     const h = parsedHeader.data;
     const lines = parsedLines.data;
+    if (!h.from_location && lines.some((l) => !l.location_id)) {
+      return { error: "Choose the order's location, or a location on every line" };
+    }
 
     // Server-side totals
     let totalTaxable = 0, totalGst = 0;
@@ -114,6 +120,7 @@ export async function createSalesOrder(_prev: SOFormState, formData: FormData): 
         taxable_amount: Math.round(taxable * 100) / 100,
         gst_rate: l.gst_rate, gst_amount: Math.round(gst * 100) / 100,
         line_total: Math.round((taxable + gst) * 100) / 100,
+        location_id: l.location_id || null,
       };
     });
 
@@ -129,15 +136,42 @@ export async function createSalesOrder(_prev: SOFormState, formData: FormData): 
   }
 }
 
-// ─── Confirm Order ────────────────────────────────────────────
-export async function confirmSalesOrder(soId: string): Promise<SOFormState> {
+// ─── Confirm / reserve / release / close (migration 072) ──────
+/** What reserving an order achieved, line by line. */
+export type ReservationResult = {
+  order_number: string; fully_reserved: boolean;
+  lines: { line_no: number; product: string; location: string | null; pending: number; reserved: number; short: number }[];
+};
+type ResvState = { success: true; result: ReservationResult } | { success: false; error: string };
+
+async function reservationCall(fn: "confirm_sales_order" | "reserve_sales_order", soId: string, action: string): Promise<ResvState> {
   try {
     const supabase = createClient();
     const ctx = await getUserContext();
-    const { error } = await supabase.from("sales_orders")
-      .update({ status: "CONFIRMED", updated_by: ctx.userId })
-      .eq("id", soId).eq("tenant_id", ctx.tenantId).eq("status", "DRAFT");
+    const { data, error } = await supabase.rpc(fn, { p_so: soId });
     if (error) throw new Error(error.message);
+    const result = data as ReservationResult;
+    await writeAuditLog({ ctx, action, tableName: "sales_orders", recordId: soId,
+      newValues: { fully_reserved: result.fully_reserved, lines: result.lines } });
+    revalidatePath("/sales/orders");
+    return { success: true, result };
+  } catch (err: unknown) {
+    return { success: false, error: err instanceof Error ? err.message : "Failed." };
+  }
+}
+
+/** Confirms a DRAFT order and reserves its stock (as much as is available; shortages are reported). */
+export async function confirmSalesOrder(soId: string) { return reservationCall("confirm_sales_order", soId, "CONFIRM"); }
+/** Reserves again: picks up stock that arrived since, or that another order let go. */
+export async function reserveSalesOrder(soId: string) { return reservationCall("reserve_sales_order", soId, "RESERVE"); }
+
+export async function releaseSalesOrderReservation(soId: string): Promise<SOFormState> {
+  try {
+    const supabase = createClient();
+    const ctx = await getUserContext();
+    const { error } = await supabase.rpc("release_sales_order_reservation", { p_so: soId });
+    if (error) throw new Error(error.message);
+    await writeAuditLog({ ctx, action: "RELEASE", tableName: "sales_orders", recordId: soId });
     revalidatePath("/sales/orders");
     return { success: true };
   } catch (err: unknown) {
@@ -145,22 +179,26 @@ export async function confirmSalesOrder(soId: string): Promise<SOFormState> {
   }
 }
 
-// ─── Cancel Order ─────────────────────────────────────────────
-export async function cancelSalesOrder(soId: string): Promise<SOFormState> {
+// ─── Cancel / close Order ─────────────────────────────────────
+// Cancel: nothing invoiced yet. Close: a partly invoiced order that will get no more invoices. Both free the reservation.
+async function endOrder(soId: string, status: "CANCELLED" | "CLOSED"): Promise<SOFormState> {
   try {
     const supabase = createClient();
     const ctx = await getUserContext();
-    const { error } = await supabase.from("sales_orders")
-      .update({ status: "CANCELLED", updated_by: ctx.userId })
-      .eq("id", soId).eq("tenant_id", ctx.tenantId)
-      .in("status", ["DRAFT", "CONFIRMED"]);
+    const { data, error } = await supabase.from("sales_orders")
+      .update({ status, updated_by: ctx.userId, updated_at: new Date().toISOString() })
+      .eq("id", soId).eq("tenant_id", ctx.tenantId).select("id");
     if (error) throw new Error(error.message);
+    if (!data?.length) throw new Error("Order not found");
+    await writeAuditLog({ ctx, action: status === "CANCELLED" ? "CANCEL" : "CLOSE", tableName: "sales_orders", recordId: soId });
     revalidatePath("/sales/orders");
     return { success: true };
   } catch (err: unknown) {
     return { error: err instanceof Error ? err.message : "Failed." };
   }
 }
+export async function cancelSalesOrder(soId: string) { return endOrder(soId, "CANCELLED"); }
+export async function closeSalesOrder(soId: string) { return endOrder(soId, "CLOSED"); }
 
 // ─── Get Sales Orders ─────────────────────────────────────────
 export async function getSalesOrders(filters?: { status?: string; fromDate?: string; toDate?: string }) {
@@ -170,9 +208,12 @@ export async function getSalesOrders(filters?: { status?: string; fromDate?: str
     let q = supabase.from("sales_orders")
       .select(`id, order_number, order_date, delivery_date, status, reference_no,
                customer_id, customer_name, customer_gstin, customer_phone,
-               parties!sales_orders_customer_id_fkey(name),
+               parties!sales_orders_customer_id_fkey(name, display_name), from_location,
                is_credit_sale, advance_received, payment_terms_days,
-               total_taxable_amount, total_gst_amount, total_amount, created_at`)
+               total_taxable_amount, total_gst_amount, total_amount, created_at,
+               sales_order_lines(id, line_no, product_id, description, ordered_qty, invoiced_qty, cancelled_qty, pending_qty,
+                                 reserved_qty, unit_of_measure, unit_price, discount_percent, gst_rate, location_id, is_closed,
+                                 products(name, hsn_code, units_per_case), locations(name))`)
       .eq("tenant_id", ctx.tenantId).eq("organisation_id", ctx.organisationId)
       .eq("is_active", true).order("order_date", { ascending: false }).limit(300);
     if (filters?.status) q = q.eq("status", filters.status);

@@ -10,10 +10,12 @@ export interface LookupParty {
   id: string; name: string; code: string | null; gstin: string | null;
   isCustomer: boolean; isSupplier: boolean; isCfAgent: boolean; isTransporter: boolean;
 }
-export interface LookupLocation { id: string; name: string; code: string | null; type: string; ownership: string | null }
+export interface LookupLocation { id: string; name: string; code: string | null; type: string; ownership: string | null; isRetailCounter: boolean }
 export interface LookupProduct {
   id: string; name: string; code: string | null; hsn: string; uom: string; gstRate: number; price: number; mrp: number | null;
   purchasePrice: number; category: string;
+  /** units in one case / carton (migration 072); null = sold by the unit only */
+  unitsPerCase: number | null;
 }
 export interface LookupBatch {
   id: string; batchNumber: string; productId: string; locationId: string; qty: number; cost: number; expiry: string | null;
@@ -40,10 +42,10 @@ export async function getFormLookups(need: Need[] = ["parties", "locations", "pr
       .select("id, name, display_name, code, gstin, party_type, is_customer, is_supplier, is_cf_agent, is_transporter")
       .eq("tenant_id", ctx.tenantId).eq("organisation_id", ctx.organisationId).eq("is_active", true).order("display_name").limit(5000) : skip,
     want.has("locations") ? supabase.from("locations")
-      .select("id, name, code, location_type, ownership")
+      .select("id, name, code, location_type, ownership, is_retail_counter")
       .eq("tenant_id", ctx.tenantId).eq("organisation_id", ctx.organisationId).eq("is_active", true).order("name").limit(2000) : skip,
     want.has("products") ? supabase.from("products")
-      .select("id, name, product_code, hsn_code, unit_of_measure, gst_rate, selling_price, purchase_price, mrp, category")
+      .select("id, name, product_code, hsn_code, unit_of_measure, gst_rate, selling_price, purchase_price, mrp, category, units_per_case")
       .eq("tenant_id", ctx.tenantId).eq("organisation_id", ctx.organisationId).eq("is_active", true).order("name").limit(10000) : skip,
     want.has("batches") ? supabase.from("batch_register")
       .select("id, batch_number, product_id, location_id, current_qty, landing_cost_per_unit, purchase_rate, expiry_date")
@@ -74,12 +76,14 @@ export async function getFormLookups(need: Need[] = ["parties", "locations", "pr
       isCfAgent: !!p.is_cf_agent || p.party_type === "CF_AGENT",
       isTransporter: !!p.is_transporter,
     })),
-    locations: (lo.data as any[]).map((l) => ({ id: l.id, name: l.name, code: l.code ?? null, type: l.location_type, ownership: l.ownership ?? null })),
+    locations: (lo.data as any[]).map((l) => ({ id: l.id, name: l.name, code: l.code ?? null, type: l.location_type, ownership: l.ownership ?? null,
+                                               isRetailCounter: !!l.is_retail_counter })),
     products: (pr.data as any[]).map((p) => ({
       id: p.id, name: p.name, code: p.product_code ?? null, hsn: p.hsn_code ?? "", uom: p.unit_of_measure,
       gstRate: Number(p.gst_rate ?? 0), price: Number(p.selling_price ?? p.mrp ?? 0), mrp: p.mrp == null ? null : Number(p.mrp),
       purchasePrice: Number(p.purchase_price ?? 0),
       category: p.category,
+      unitsPerCase: p.units_per_case == null ? null : Number(p.units_per_case),
     })),
     batches: (ba.data as any[]).map((b) => ({
       id: b.id, batchNumber: b.batch_number, productId: b.product_id, locationId: b.location_id, qty: Number(b.current_qty),

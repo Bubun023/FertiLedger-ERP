@@ -38,6 +38,8 @@ const ProductSchema = z.object({
   // Packing
   pack_size:          z.number().min(0).optional().nullable(),
   pack_uom:           z.string().max(20).optional().or(z.literal("")),
+  /** how many selling units make one case / carton (case + loose split on orders); blank = sold loose */
+  units_per_case:     z.number().int("Units per case must be a whole number").positive("Units per case must be more than 0").optional().nullable(),
   alt_uom:            z.string().max(20).optional().or(z.literal("")),
   uom_conversion:     z.number().min(0).optional().nullable(),
 
@@ -115,6 +117,7 @@ export async function addProduct(
       max_discount_pct:   Number(formData.get("max_discount_pct") || 0),
       pack_size:          formData.get("pack_size") ? Number(formData.get("pack_size")) : null,
       pack_uom:           (formData.get("pack_uom") as string) || "",
+      units_per_case:     formData.get("units_per_case") ? Number(formData.get("units_per_case")) : null,
       alt_uom:            (formData.get("alt_uom") as string) || "",
       uom_conversion:     formData.get("uom_conversion") ? Number(formData.get("uom_conversion")) : null,
       batch_required:     formData.get("batch_required") === "true",
@@ -155,6 +158,7 @@ export async function addProduct(
       max_discount_pct: d.max_discount_pct,
       pack_size: d.pack_size,
       pack_uom: d.pack_uom || null,
+      units_per_case: d.units_per_case ?? null,
       alt_uom: d.alt_uom || null,
       uom_conversion: d.uom_conversion,
       batch_required: d.batch_required,
@@ -229,6 +233,7 @@ export async function updateProduct(
       max_discount_pct:   Number(formData.get("max_discount_pct") || 0),
       pack_size:          formData.get("pack_size") ? Number(formData.get("pack_size")) : null,
       pack_uom:           (formData.get("pack_uom") as string) || "",
+      units_per_case:     formData.get("units_per_case") ? Number(formData.get("units_per_case")) : null,
       alt_uom:            (formData.get("alt_uom") as string) || "",
       uom_conversion:     formData.get("uom_conversion") ? Number(formData.get("uom_conversion")) : null,
       batch_required:     formData.get("batch_required") === "true",
@@ -256,7 +261,7 @@ export async function updateProduct(
       gst_rate: d.gst_rate, tax_status: d.tax_status, cess_rate: d.cess_rate,
       mrp: d.mrp, selling_price: d.selling_price, purchase_price: d.purchase_price,
       min_selling_rate: d.min_selling_rate, max_discount_pct: d.max_discount_pct,
-      pack_size: d.pack_size, pack_uom: d.pack_uom || null,
+      pack_size: d.pack_size, pack_uom: d.pack_uom || null, units_per_case: d.units_per_case ?? null,
       alt_uom: d.alt_uom || null, uom_conversion: d.uom_conversion,
       batch_required: d.batch_required, expiry_required: d.expiry_required,
       reorder_level: d.reorder_level, storage_requirements: d.storage_requirements || null,
@@ -320,7 +325,7 @@ export async function getProducts(includeArchived = false) {
 
     let query = supabase
       .from("products")
-      .select("id,name,product_code,brand,manufacturer,category,hsn_code,unit_of_measure,gst_rate,tax_status,cess_rate,mrp,selling_price,purchase_price,pack_size,pack_uom,reorder_level,fms_product_code,fertilizer_ext,batch_required,expiry_required,licence_controlled,is_active,created_at")
+      .select("id,name,product_code,brand,manufacturer,category,hsn_code,unit_of_measure,gst_rate,tax_status,cess_rate,mrp,selling_price,purchase_price,pack_size,pack_uom,units_per_case,reorder_level,fms_product_code,fertilizer_ext,batch_required,expiry_required,licence_controlled,is_active,created_at")
       .eq("tenant_id", ctx.tenantId)
       .order("name", { ascending: true });
 

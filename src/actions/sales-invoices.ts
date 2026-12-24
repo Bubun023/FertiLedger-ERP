@@ -21,7 +21,11 @@ const InvLineSchema = z.object({
   mrp:             z.number().min(0).optional(),
   discount_percent:z.number().min(0).max(100).default(0),
   gst_rate:        z.number().min(0).max(28).default(0),
+  // stock location of this line (migration 072); blank = the dispatch location
+  location_id:     z.string().uuid().optional().or(z.literal("")),
 });
+
+const MFMS_DD_RE = /^[A-Za-z0-9][A-Za-z0-9/-]{3,29}$/;
 
 const InvHeaderSchema = z.object({
   invoice_date:           z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
@@ -47,7 +51,13 @@ const InvHeaderSchema = z.object({
   other_charges:          z.number().min(0).default(0),
   round_off:              z.number().default(0),
   narration:              z.string().max(1000).optional().or(z.literal("")),
+  // MFMS dispatch id (migration 072); can also be added after posting with setInvoiceMfmsDd
+  mfms_dd_number:         z.string().trim().regex(MFMS_DD_RE, "MFMS DD number: 4-30 letters / digits (/ and - allowed)").optional().or(z.literal("")),
 });
+
+type InvHeader = z.infer<typeof InvHeaderSchema>;
+type InvLine = z.infer<typeof InvLineSchema>;
+type Ctx = Awaited<ReturnType<typeof getUserContext>>;
 
 export type SIFormState = {
   success?: boolean; error?: string;
@@ -75,7 +85,6 @@ export async function getCompanyStateCode(): Promise<string | null> {
 // ─── Create Sales Invoice (DRAFT) ────────────────────────────
 export async function createSalesInvoice(_prev: SIFormState, formData: FormData): Promise<SIFormState> {
   try {
-    const supabase = createClient();
     const ctx = await getUserContext();
 
     const parsedHeader = InvHeaderSchema.safeParse({
@@ -102,8 +111,12 @@ export async function createSalesInvoice(_prev: SIFormState, formData: FormData)
       other_charges:       Number(formData.get("other_charges") || 0),
       round_off:           Number(formData.get("round_off") || 0),
       narration:           formData.get("narration") || "",
+      mfms_dd_number:      formData.get("mfms_dd_number") || "",
     });
-    if (!parsedHeader.success) return { fieldErrors: parsedHeader.error.flatten().fieldErrors };
+    if (!parsedHeader.success) {
+      const fe = parsedHeader.error.flatten().fieldErrors;
+      return { fieldErrors: fe, error: Object.values(fe)[0]?.[0] };
+    }
 
     const linesJson = formData.get("lines") as string;
     let rawLines: unknown[];
@@ -112,8 +125,22 @@ export async function createSalesInvoice(_prev: SIFormState, formData: FormData)
     const parsedLines = z.array(InvLineSchema).safeParse(rawLines);
     if (!parsedLines.success) return { error: parsedLines.error.issues[0]?.message };
 
-    const h = parsedHeader.data;
-    const lines = parsedLines.data;
+    const res = await saveDraftInvoice(ctx, parsedHeader.data, parsedLines.data, false);
+    if ("error" in res) return res;
+    revalidatePath("/sales/invoices");
+    return { success: true, invoiceId: res.id, invoiceNumber: res.number };
+  } catch (err: unknown) {
+    return { error: err instanceof Error ? err.message : "Failed to create invoice." };
+  }
+}
+
+/**
+ * Saves a DRAFT invoice (or counter memo). Totals are computed here from the lines, never taken from the browser.
+ * Counter memos get their own number series (CM-...).
+ */
+async function saveDraftInvoice(ctx: Ctx, h: InvHeader, lines: InvLine[], counterMemo: boolean):
+  Promise<{ id: string; number: string } | { error: string; fieldErrors?: Record<string, string[]> }> {
+    const supabase = createClient();
 
     // Interstate must follow the states (the database refuses to post a contradicting invoice: migration 069)
     const placeOfSupply = resolvePlaceOfSupply(h.place_of_supply, h.customer_gstin, h.customer_state_code);
@@ -135,6 +162,7 @@ export async function createSalesInvoice(_prev: SIFormState, formData: FormData)
       return {
         tenant_id: ctx.tenantId, line_no: i + 1,
         so_line_id:      line.so_line_id || null,
+        location_id:     line.location_id && line.location_id !== h.from_location ? line.location_id : null,
         product_id:      line.product_id,
         description:     line.description || null,
         hsn_code:        line.hsn_code,
@@ -166,7 +194,7 @@ export async function createSalesInvoice(_prev: SIFormState, formData: FormData)
 
     // Generate invoice number (FY-based: INV-2026-27-NNNNN)
     const { data: invNumData } = await supabase.rpc("generate_invoice_number", {
-      p_tenant_id: ctx.tenantId, p_org_id: ctx.organisationId, p_prefix: "INV",
+      p_tenant_id: ctx.tenantId, p_org_id: ctx.organisationId, p_prefix: counterMemo ? "CM" : "INV",
     });
     const invoiceNumber = invNumData as string;
 
@@ -202,22 +230,23 @@ export async function createSalesInvoice(_prev: SIFormState, formData: FormData)
       round_off:       h.round_off,
       net_receivable:  Math.round(netReceivable * 100) / 100,
       narration: h.narration || null,
+      is_counter_memo: counterMemo,
+      mfms_dd_number: h.mfms_dd_number ? h.mfms_dd_number.toUpperCase() : null,
       status: "DRAFT", created_by: ctx.userId,
     }]).select("id, invoice_number").single();
 
-    if (siErr || !si) throw new Error(siErr?.message ?? "Failed to create invoice.");
+    if (siErr || !si) {
+      if (siErr?.message.includes("uq_si_mfms_dd")) return { error: `MFMS DD number ${h.mfms_dd_number} is already on another invoice` };
+      throw new Error(siErr?.message ?? "Failed to create invoice.");
+    }
 
     const lineInserts = computedLines.map((l) => ({ ...l, invoice_id: si.id }));
     const { error: lErr } = await supabase.from("sales_invoice_lines").insert(lineInserts);
     if (lErr) throw new Error("Invoice saved but lines failed: " + lErr.message);
 
     await writeAuditLog({ ctx, action: "INSERT", tableName: "sales_invoices", recordId: si.id,
-      newValues: { invoice_number: si.invoice_number, invoice_type: invoiceType, net_receivable: netReceivable } });
-    revalidatePath("/sales/invoices");
-    return { success: true, invoiceId: si.id, invoiceNumber: si.invoice_number };
-  } catch (err: unknown) {
-    return { error: err instanceof Error ? err.message : "Failed to create invoice." };
-  }
+      newValues: { invoice_number: si.invoice_number, invoice_type: invoiceType, net_receivable: netReceivable, counter_memo: counterMemo } });
+    return { id: si.id, number: si.invoice_number };
 }
 
 // ─── Post Sales Invoice (DRAFT → POSTED) ─────────────────────
@@ -284,6 +313,7 @@ export async function getSalesInvoices(filters?: {
                taxable_amount, cgst_amount, sgst_amount, igst_amount,
                total_gst_amount, other_charges, net_receivable,
                amount_received, outstanding_amount, payment_terms_days, due_date,
+               so_id, is_counter_memo, mfms_dd_number,
                created_at, posted_at`)
       .eq("tenant_id", ctx.tenantId).eq("organisation_id", ctx.organisationId)
       .eq("is_active", true).order("invoice_date", { ascending: false }).limit(300);
@@ -323,4 +353,237 @@ export async function getGSTSalesRegister(fromDate: string, toDate: string) {
     if (error) throw new Error(error.message);
     return data ?? [];
   } catch (err) { console.error("[sales-invoices] gst-register:", err); return []; }
+}
+
+// ─── MFMS DD number (migration 072) ───────────────────────────
+// The dispatch id the MFMS portal gives once the sale is entered there. Can be added after posting; changing it
+// needs a reason (kept in the invoice's history).
+export async function setInvoiceMfmsDd(invoiceId: string, ddNumber: string, reason?: string): Promise<SIFormState> {
+  try {
+    const supabase = createClient();
+    const ctx = await getUserContext();
+    const dd = ddNumber.trim();
+    if (!MFMS_DD_RE.test(dd)) return { error: "MFMS DD number: 4-30 letters / digits (/ and - allowed)" };
+    const { error } = await supabase.rpc("set_invoice_mfms_dd", { p_invoice: invoiceId, p_dd: dd, p_reason: reason?.trim() || null });
+    if (error) throw new Error(error.message);
+    await writeAuditLog({ ctx, action: "MFMS_DD", tableName: "sales_invoices", recordId: invoiceId,
+      newValues: { mfms_dd_number: dd.toUpperCase() }, reason: reason?.trim() || undefined });
+    revalidatePath("/sales/invoices");
+    return { success: true, invoiceId };
+  } catch (err: unknown) {
+    return { error: err instanceof Error ? err.message : "Failed to record the MFMS DD number." };
+  }
+}
+
+export type MfmsDdPending = {
+  id: string; invoice_number: string; invoice_date: string; customer_name: string | null;
+  net_receivable: number; days_pending: number; fertilizer_qty: number;
+};
+/** Posted fertilizer invoices still waiting for their MFMS DD number. */
+export async function getMfmsDdPending(): Promise<MfmsDdPending[]> {
+  const supabase = createClient();
+  const ctx = await getUserContext();
+  const { data, error } = await supabase.from("vw_mfms_dd_pending")
+    .select("id, invoice_number, invoice_date, customer_name, net_receivable, days_pending, fertilizer_qty")
+    .eq("tenant_id", ctx.tenantId).eq("organisation_id", ctx.organisationId)
+    .order("invoice_date", { ascending: true }).limit(500);
+  if (error) throw new Error(`MFMS DD pending: ${error.message}`);
+  return (data ?? []) as MfmsDdPending[];
+}
+
+// ─── Invoicing an order ───────────────────────────────────────
+export type OrderToInvoice = {
+  id: string; order_number: string; order_date: string; customer_id: string | null; customer_name: string | null;
+  from_location: string | null;
+  lines: { id: string; line_no: number; product_id: string; description: string | null; pending_qty: number; reserved_qty: number;
+           unit_of_measure: string; unit_price: number; discount_percent: number; gst_rate: number; location_id: string | null }[];
+};
+/** Confirmed / partly invoiced orders with something still to invoice (for "Load from order" on the invoice form). */
+export async function getOrdersToInvoice(): Promise<OrderToInvoice[]> {
+  const supabase = createClient();
+  const ctx = await getUserContext();
+  const { data, error } = await supabase.from("sales_orders")
+    .select(`id, order_number, order_date, customer_id, customer_name, from_location,
+             parties!sales_orders_customer_id_fkey(name, display_name),
+             sales_order_lines(id, line_no, product_id, description, pending_qty, reserved_qty, unit_of_measure, unit_price,
+                               discount_percent, gst_rate, location_id, is_closed)`)
+    .eq("tenant_id", ctx.tenantId).eq("organisation_id", ctx.organisationId)
+    .in("status", ["CONFIRMED", "PARTIALLY_INVOICED"]).order("order_date", { ascending: true }).limit(300);
+  if (error) throw new Error(`Orders to invoice: ${error.message}`);
+  /* eslint-disable @typescript-eslint/no-explicit-any */
+  return ((data ?? []) as any[]).map((o) => ({
+    id: o.id, order_number: o.order_number, order_date: o.order_date, customer_id: o.customer_id,
+    customer_name: o.parties?.display_name ?? o.parties?.name ?? o.customer_name ?? null, from_location: o.from_location,
+    lines: (o.sales_order_lines ?? [])
+      .filter((l: any) => !l.is_closed && Number(l.pending_qty) > 0)
+      .sort((a: any, b: any) => a.line_no - b.line_no)
+      .map((l: any) => ({ ...l, pending_qty: Number(l.pending_qty), reserved_qty: Number(l.reserved_qty), unit_price: Number(l.unit_price),
+                          discount_percent: Number(l.discount_percent), gst_rate: Number(l.gst_rate) })),
+  })).filter((o) => o.lines.length > 0);
+  /* eslint-enable @typescript-eslint/no-explicit-any */
+}
+
+// ─── Retail counter memo (migration 072) ──────────────────────
+const CounterLineSchema = z.object({
+  product_id:       z.string().uuid("Choose a product"),
+  qty:              z.number().positive("Quantity must be more than 0"),
+  unit_price:       z.number().min(0),
+  discount_percent: z.number().min(0).max(100).default(0),
+});
+const CounterSchema = z.object({
+  location_id:  z.string().uuid("Choose the counter"),
+  buyer_name:   z.string().trim().max(200).optional().or(z.literal("")),
+  buyer_phone:  z.string().trim().regex(/^[6-9]\d{9}$/, "10-digit mobile").optional().or(z.literal("")),
+  buyer_place:  z.string().trim().max(200).optional().or(z.literal("")),
+  lines:        z.array(CounterLineSchema).min(1, "Add at least one item"),
+});
+export type CounterMemoInput = z.input<typeof CounterSchema>;
+
+/**
+ * Earliest-expiry-first batches holding saleable stock of a product at a location, enough for `qty`.
+ * Returns the allocation, or the shortage.
+ */
+async function pickBatchesFefo(orgId: string, productId: string, locationId: string, qty: number):
+  Promise<{ alloc: { batch_id: string | null; batch_number: string | null; expiry_date: string | null; qty: number }[] } | { short: number }> {
+  const supabase = createClient();
+  const { data: bal, error } = await supabase.from("stock_balance").select("batch_id, balance_qty")
+    .eq("organisation_id", orgId).eq("product_id", productId).eq("location_id", locationId).gt("balance_qty", 0);
+  if (error) throw new Error(error.message);
+  const ids = (bal ?? []).map((b) => b.batch_id).filter(Boolean) as string[];
+  const { data: bats, error: bErr } = ids.length
+    ? await supabase.from("batch_register").select("id, batch_number, expiry_date, status").in("id", ids)
+    : { data: [] as { id: string; batch_number: string; expiry_date: string | null; status: string }[], error: null };
+  if (bErr) throw new Error(bErr.message);
+  const today = new Date().toISOString().slice(0, 10);
+  const meta = new Map((bats ?? []).map((b) => [b.id, b]));
+  const rows = (bal ?? [])
+    .map((b) => ({ batch_id: b.batch_id as string | null, qty: Number(b.balance_qty), m: b.batch_id ? meta.get(b.batch_id) : undefined }))
+    .filter((r) => !r.batch_id || (r.m && !["QUARANTINE", "EXPIRED", "RECALLED"].includes(r.m.status) && (!r.m.expiry_date || r.m.expiry_date >= today)))
+    .sort((a, b) => (a.m?.expiry_date ?? "9999-12-31").localeCompare(b.m?.expiry_date ?? "9999-12-31"));
+  const alloc: { batch_id: string | null; batch_number: string | null; expiry_date: string | null; qty: number }[] = [];
+  let left = qty;
+  for (const r of rows) {
+    if (left <= 1e-9) break;
+    const take = Math.min(left, r.qty);
+    alloc.push({ batch_id: r.batch_id, batch_number: r.m?.batch_number ?? null, expiry_date: r.m?.expiry_date ?? null,
+                 qty: Math.round(take * 1000) / 1000 });
+    left -= take;
+  }
+  return left > 1e-9 ? { short: Math.round(left * 1000) / 1000 } : { alloc };
+}
+
+/** Saves and posts a counter memo in one go: walk-in cash sale, batches picked earliest-expiry first. */
+export async function createCounterMemo(input: CounterMemoInput): Promise<SIFormState> {
+  try {
+    const supabase = createClient();
+    const ctx = await getUserContext();
+    const parsed = CounterSchema.safeParse(input);
+    if (!parsed.success) return { error: parsed.error.issues[0]?.message ?? "Check the memo" };
+    const m = parsed.data;
+
+    // product facts come from the product master, never from the browser
+    const { data: prods, error: pErr } = await supabase.from("products")
+      .select("id, name, hsn_code, unit_of_measure, gst_rate, mrp, category")
+      .eq("organisation_id", ctx.organisationId).in("id", Array.from(new Set(m.lines.map((l) => l.product_id))));
+    if (pErr) throw new Error(pErr.message);
+    const byId = new Map((prods ?? []).map((p) => [p.id, p]));
+
+    const lines: InvLine[] = [];
+    for (const l of m.lines) {
+      const p = byId.get(l.product_id);
+      if (!p) return { error: "Unknown product" };
+      if (p.category === "FERTILIZER") return { error: `${p.name}: fertilizer is sold to farmers through Farmer Sales (PoS), not on a counter memo` };
+      const pick = await pickBatchesFefo(ctx.organisationId, l.product_id, m.location_id, l.qty);
+      if ("short" in pick) return { error: `${p.name}: not enough saleable stock at the counter (short by ${pick.short})` };
+      for (const a of pick.alloc) {
+        lines.push({
+          product_id: l.product_id, so_line_id: "", description: p.name, hsn_code: p.hsn_code ?? "",
+          batch_id: a.batch_id ?? "", batch_number: a.batch_number ?? "", expiry_date: a.expiry_date ?? "",
+          qty: a.qty, unit_of_measure: p.unit_of_measure, unit_price: l.unit_price, mrp: p.mrp == null ? undefined : Number(p.mrp),
+          discount_percent: l.discount_percent, gst_rate: Number(p.gst_rate ?? 0), location_id: "",
+        });
+      }
+    }
+
+    // a walk-in buyer at our own counter: supply is within the state
+    const companyState = await getCompanyStateCode();
+    const header: InvHeader = {
+      invoice_date: new Date().toISOString().slice(0, 10), sale_type: "CASH", so_id: "",
+      customer_id: "", customer_name: m.buyer_name || "Counter sale", customer_gstin: "", customer_phone: m.buyer_phone || "",
+      customer_address: m.buyer_place || "", customer_state_code: "", from_location: m.location_id,
+      ship_to_customer_id: "", ship_to_address: "", cf_delivery_order_ref: "", cf_withdrawal_req_no: "", eway_bill_number: "",
+      reinvoice_of_request_id: "", place_of_supply: companyState ?? "", is_interstate: false, is_reverse_charge: false,
+      payment_terms_days: 0, other_charges: 0, round_off: 0, narration: "Retail counter memo", mfms_dd_number: "",
+    };
+    const saved = await saveDraftInvoice(ctx, header, lines, true);
+    if ("error" in saved) return saved;
+
+    const { error: postErr } = await supabase.rpc("post_sales_invoice", { p_invoice_id: saved.id });
+    if (postErr) {
+      revalidatePath("/sales/invoices");
+      return { error: `Memo ${saved.number} was saved as a draft but not posted: ${postErr.message}`, invoiceId: saved.id, invoiceNumber: saved.number };
+    }
+    await writeAuditLog({ ctx, action: "POST", tableName: "sales_invoices", recordId: saved.id, newValues: { status: "POSTED", counter_memo: true } });
+    revalidatePath("/sales/invoices");
+    revalidatePath("/sales/counter");
+    return { success: true, invoiceId: saved.id, invoiceNumber: saved.number };
+  } catch (err: unknown) {
+    return { error: err instanceof Error ? err.message : "Failed to save the counter memo." };
+  }
+}
+
+// ─── Printable invoice / memo ─────────────────────────────────
+export type InvoicePrint = {
+  company: { name: string; tradeName: string | null; gstin: string | null; address: string; stateCode: string | null;
+             fertLicence: string | null; dealerId: string | null };
+  invoice: Record<string, unknown> & { invoice_number: string; invoice_date: string; is_counter_memo: boolean; status: string };
+  customer: { name: string; gstin: string | null; address: string | null; phone: string | null; mfmsId: string | null } | null;
+  lines: { line_no: number; product: string; hsn_code: string; batch_number: string | null; expiry_date: string | null;
+           location: string | null; qty: number; free_qty: number; unit_of_measure: string; unit_price: number; mrp: number | null;
+           discount_amount: number; taxable_amount: number; gst_rate: number; cgst_amount: number; sgst_amount: number;
+           igst_amount: number; line_total: number }[];
+};
+
+export async function getInvoiceForPrint(invoiceId: string): Promise<InvoicePrint | null> {
+  if (!z.string().uuid().safeParse(invoiceId).success) return null;   // a mistyped print link is "not found", not a crash
+  const supabase = createClient();
+  const ctx = await getUserContext();
+  const [{ data: inv, error }, { data: org, error: oErr }] = await Promise.all([
+    supabase.from("sales_invoices").select(`*, locations(name),
+        parties!sales_invoices_customer_id_fkey(name, display_name, gstin, address, addr_village, post_office, police_station, district, pincode, phone, mfms_id),
+        sales_invoice_lines(line_no, hsn_code, batch_number, expiry_date, qty, free_qty, unit_of_measure, unit_price, mrp,
+                            discount_amount, taxable_amount, gst_rate, cgst_amount, sgst_amount, igst_amount, line_total,
+                            products(name), locations(name))`)
+      .eq("id", invoiceId).eq("tenant_id", ctx.tenantId).maybeSingle(),
+    supabase.from("organisations").select("legal_name, trade_name, gstin, address, state_code, fertilizer_licence_no, fms_dealer_id")
+      .eq("id", ctx.organisationId).maybeSingle(),
+  ]);
+  if (error) throw new Error(error.message);
+  if (oErr) throw new Error(oErr.message);
+  if (!inv) return null;
+  /* eslint-disable @typescript-eslint/no-explicit-any */
+  const i = inv as any;
+  const addr = org?.address && typeof org.address === "object"
+    ? Object.values(org.address as Record<string, unknown>).filter((v) => typeof v === "string" && v.trim()).join(", ")
+    : String(org?.address ?? "");
+  const p = i.parties;
+  const partyAddr = p ? [p.address, p.addr_village && `AT ${p.addr_village}`, p.post_office && `PO ${p.post_office}`,
+                         p.police_station && `PS ${p.police_station}`, p.district, p.pincode].filter(Boolean).join(", ") : null;
+  return {
+    company: { name: org?.legal_name ?? "", tradeName: org?.trade_name ?? null, gstin: org?.gstin ?? null, address: addr,
+               stateCode: org?.state_code ?? null, fertLicence: org?.fertilizer_licence_no ?? null, dealerId: org?.fms_dealer_id ?? null },
+    invoice: i,
+    customer: p ? { name: p.display_name ?? p.name, gstin: i.customer_gstin ?? p.gstin ?? null, address: partyAddr || i.customer_address,
+                    phone: i.customer_phone ?? p.phone ?? null, mfmsId: p.mfms_id ?? null }
+              : (i.customer_name ? { name: i.customer_name, gstin: i.customer_gstin, address: i.customer_address, phone: i.customer_phone, mfmsId: null } : null),
+    lines: ((i.sales_invoice_lines ?? []) as any[]).sort((a, b) => a.line_no - b.line_no).map((l) => ({
+      line_no: l.line_no, product: l.products?.name ?? "", hsn_code: l.hsn_code, batch_number: l.batch_number, expiry_date: l.expiry_date,
+      location: l.locations?.name ?? i.locations?.name ?? null, qty: Number(l.qty), free_qty: Number(l.free_qty ?? 0),
+      unit_of_measure: l.unit_of_measure, unit_price: Number(l.unit_price), mrp: l.mrp == null ? null : Number(l.mrp),
+      discount_amount: Number(l.discount_amount ?? 0), taxable_amount: Number(l.taxable_amount), gst_rate: Number(l.gst_rate),
+      cgst_amount: Number(l.cgst_amount ?? 0), sgst_amount: Number(l.sgst_amount ?? 0), igst_amount: Number(l.igst_amount ?? 0),
+      line_total: Number(l.line_total),
+    })),
+  };
+  /* eslint-enable @typescript-eslint/no-explicit-any */
 }

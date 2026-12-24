@@ -22,7 +22,10 @@ const LocationSchema = z.object({
   contact_phone:              z.string().max(15).optional().or(z.literal("")),
   capacity_sqft:              z.number().min(0).optional().nullable(),
   stock_confirmation_freq_days: z.number().int().min(1).max(365).default(30),
+  is_retail_counter:          z.boolean().default(false),
 });
+
+const truthy = (v: FormDataEntryValue | null) => ["on", "true", "yes", "y", "1"].includes(String(v ?? "").trim().toLowerCase());
 
 export type LocationFormState = {
   success?: boolean;
@@ -55,6 +58,7 @@ export async function addLocation(
       contact_phone:              (formData.get("contact_phone") as string) || "",
       capacity_sqft:              formData.get("capacity_sqft") ? Number(formData.get("capacity_sqft")) : null,
       stock_confirmation_freq_days: Number(formData.get("stock_confirmation_freq_days") || 30),
+      is_retail_counter:          truthy(formData.get("is_retail_counter")),
     };
 
     const parsed = LocationSchema.safeParse(raw);
@@ -82,6 +86,7 @@ export async function addLocation(
       contact_phone:              d.contact_phone || null,
       capacity_sqft:              d.capacity_sqft,
       stock_confirmation_freq_days: d.stock_confirmation_freq_days,
+      is_retail_counter:          d.is_retail_counter,
       created_by:                 ctx.userId,
     };
 
@@ -124,6 +129,7 @@ export async function updateLocation(
       contact_phone:              (formData.get("contact_phone") as string) || "",
       capacity_sqft:              formData.get("capacity_sqft") ? Number(formData.get("capacity_sqft")) : null,
       stock_confirmation_freq_days: Number(formData.get("stock_confirmation_freq_days") || 30),
+      is_retail_counter:          truthy(formData.get("is_retail_counter")),
     };
 
     const parsed = LocationSchema.safeParse(raw);
@@ -140,6 +146,7 @@ export async function updateLocation(
       licence_no: d.licence_no || null, contact_person: d.contact_person || null,
       contact_phone: d.contact_phone || null, capacity_sqft: d.capacity_sqft,
       stock_confirmation_freq_days: d.stock_confirmation_freq_days,
+      is_retail_counter: d.is_retail_counter,
       updated_by: ctx.userId, updated_at: new Date().toISOString(),
     };
 
@@ -181,7 +188,7 @@ export async function getLocations(includeArchived = false) {
 
     let query = supabase
       .from("locations")
-      .select("id,name,code,location_type,ownership,state,contact_person,contact_phone,capacity_sqft,is_active,created_at")
+      .select("id,name,code,location_type,ownership,state,contact_person,contact_phone,capacity_sqft,is_retail_counter,is_active,created_at")
       .eq("tenant_id", ctx.tenantId)
       .order("name", { ascending: true });
 

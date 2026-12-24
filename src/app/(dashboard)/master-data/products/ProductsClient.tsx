@@ -33,6 +33,7 @@ type Product = {
   cess_rate?: number | null;
   pack_size?: number | null;
   pack_uom?: string | null;
+  units_per_case?: number | null;
   reorder_level?: number | null;
   fms_product_code?: string | null;
   fertilizer_ext?: { fertilizer_grade?: string; is_subsidised?: boolean } | null;
@@ -340,7 +341,7 @@ function ProductSlideOver({
             </div>
 
             {/* Pack */}
-            <div className="grid grid-cols-2 gap-3">
+            <div className="grid grid-cols-3 gap-3">
               <div>
                 <label className="form-label" htmlFor="pr-pack_size">Pack Size</label>
                 <input id="pr-pack_size" name="pack_size" type="number" min={0} step={0.001} defaultValue={editItem?.pack_size ?? ""} className="input w-full" placeholder="50" />
@@ -348,6 +349,12 @@ function ProductSlideOver({
               <div>
                 <label className="form-label" htmlFor="pr-pack_uom">Pack UoM</label>
                 <input id="pr-pack_uom" name="pack_uom" defaultValue={editItem?.pack_uom ?? ""} className="input w-full" placeholder="KG" />
+              </div>
+              <div>
+                <label className="form-label" htmlFor="pr-units_per_case">Units per case</label>
+                <input id="pr-units_per_case" name="units_per_case" type="number" min={1} step={1} defaultValue={editItem?.units_per_case ?? ""}
+                  className="input w-full" placeholder="e.g. 20" aria-describedby="pr-upc-help" />
+                <p id="pr-upc-help" className="mt-0.5 text-[11px] text-ink-faint">Bottles / packets in a carton. Blank if sold loose only.</p>
               </div>
             </div>
 

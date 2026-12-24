@@ -1,6 +1,8 @@
 "use client";
 
-import { useState, useTransition } from "react";
+import { Fragment, useEffect, useState, useTransition } from "react";
+import { useRouter } from "next/navigation";
+import Link from "next/link";
 import {
   Plus,
   Search,
@@ -9,6 +11,12 @@ import {
   CheckCircle,
   XCircle,
   ShoppingCart,
+  ChevronDown,
+  ChevronRight,
+  Lock,
+  Unlock,
+  Split,
+  ReceiptText,
 } from "lucide-react";
 import { formatDate, formatCurrency } from "@/lib/utils";
 import type { FormLookups } from "@/actions/lookups";
@@ -17,8 +25,13 @@ import { toast } from "sonner";
 import {
   createSalesOrder,
   confirmSalesOrder,
+  reserveSalesOrder,
+  releaseSalesOrderReservation,
   cancelSalesOrder,
+  closeSalesOrder,
+  type ReservationResult,
 } from "@/actions/sales-orders";
+import { describeSplit, needsSplit, splitLine } from "@/lib/case-split";
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -42,8 +55,9 @@ interface SO {
   customer_name: string;
   customer_gstin: string | null;
   customer_phone: string | null;
-  parties: { name: string } | null;
+  parties: { name: string; display_name: string | null } | null;
   from_location: string | null;
+  sales_order_lines: SOLine[] | null;
   is_credit_sale: boolean;
   advance_received: number;
   payment_terms_days: number | null;
@@ -53,7 +67,16 @@ interface SO {
   created_at: string;
 }
 
+interface SOLine {
+  id: string; line_no: number; product_id: string; description: string | null;
+  ordered_qty: number; invoiced_qty: number; pending_qty: number; reserved_qty: number;
+  unit_of_measure: string; location_id: string | null; is_closed: boolean;
+  products: { name: string; units_per_case: number | null } | null;
+  locations: { name: string } | null;
+}
+
 interface LineItem {
+  location_id: string;
   product_id: string;
   description: string;
   ordered_qty: number | "";
@@ -64,6 +87,7 @@ interface LineItem {
 }
 
 const EMPTY_LINE: LineItem = {
+  location_id: "",
   product_id: "",
   description: "",
   ordered_qty: "",
@@ -153,7 +177,12 @@ export default function SalesOrdersClient({
   initialOrders: SO[];
   lookups: FormLookups;
 }) {
+  const router = useRouter();
   const [orders, setOrders] = useState<SO[]>(initialOrders);
+  useEffect(() => setOrders(initialOrders), [initialOrders]);
+  const [expanded, setExpanded] = useState<string | null>(null);
+  const [lastResult, setLastResult] = useState<ReservationResult | null>(null);
+  const counter = lookups.locations.find((l) => l.isRetailCounter) ?? null;
   const [activeFilter, setActiveFilter] = useState<SOStatus | "ALL">("ALL");
   const [search, setSearch] = useState("");
   const [slideOpen, setSlideOpen] = useState(false);
@@ -183,7 +212,7 @@ export default function SalesOrdersClient({
     const matchSearch =
       !q ||
       o.order_number.toLowerCase().includes(q) ||
-      o.customer_name.toLowerCase().includes(q);
+      (o.parties?.display_name ?? o.customer_name ?? "").toLowerCase().includes(q);
     return matchStatus && matchSearch;
   });
 
@@ -204,6 +233,20 @@ export default function SalesOrdersClient({
     if (c) { setCustomerName(c.name); setCustomerGstin(c.gstin ?? ""); }
   };
   const addLine = () => setLines((prev) => [...prev, { ...EMPTY_LINE }]);
+  // full cases stay at the line's (godown) location, the loose units go to the retail counter
+  const splitAt = (idx: number) => {
+    const l = lines[idx];
+    const p = lookups.products.find((x) => x.id === l.product_id);
+    if (!counter || !p) return;
+    const parts = splitLine({ ...l, qty: Number(l.ordered_qty) || 0, locationId: l.location_id || fromLocation },
+                            p.unitsPerCase, counter.id);
+    if (parts.length < 2) return;
+    setLines((prev) => [
+      ...prev.slice(0, idx),
+      ...parts.map(({ qty, locationId, ...rest }) => ({ ...rest, ordered_qty: qty, location_id: locationId === fromLocation ? "" : locationId })),
+      ...prev.slice(idx + 1),
+    ]);
+  };
   const removeLine = (idx: number) =>
     setLines((prev) => prev.filter((_, i) => i !== idx));
 
@@ -242,49 +285,54 @@ export default function SalesOrdersClient({
     fd.append("advance_received", String(advanceReceived));
     fd.append("reference_no", referenceNo);
     fd.append("narration", narration);
-    fd.append("line_items", JSON.stringify(lines));
+    fd.append("lines", JSON.stringify(lines.map((l) => ({
+      ...l,
+      ordered_qty: Number(l.ordered_qty) || 0,
+      unit_price: Number(l.unit_price) || 0,
+      discount_percent: Number(l.discount_percent) || 0,
+      gst_rate: Number(l.gst_rate) || 0,
+    }))));
 
     startTransition(async () => {
       const result = await createSalesOrder(undefined as never, fd);
       if (result?.error) {
         toast.error(result.error);
       } else {
-        toast.success(`Sales order ${result.soNumber ?? ""} created.`);
+        toast.success(`Sales order ${result.soNumber ?? ""} saved as a draft. Confirm it to hold the stock.`);
         setSlideOpen(false);
         resetForm();
+        router.refresh();
       }
     });
   };
 
-  // ── Confirm order ──
-  const handleConfirm = (id: string) => {
+  // ── Confirm / reserve again: show what could be held ──
+  const handleReserve = (id: string, confirmFirst: boolean) => {
     startTransition(async () => {
-      const result = await confirmSalesOrder(id);
-      if (result?.error) {
-        toast.error(result.error);
-      } else {
-        toast.success("Order confirmed");
-        setOrders((prev) =>
-          prev.map((o) => (o.id === id ? { ...o, status: "CONFIRMED" } : o))
-        );
-      }
+      const res = confirmFirst ? await confirmSalesOrder(id) : await reserveSalesOrder(id);
+      if (!res.success) { toast.error(res.error); return; }
+      setLastResult(res.result);
+      setExpanded(id);
+      if (res.result.fully_reserved) toast.success(`${res.result.order_number}: all stock reserved`);
+      else toast.warning(`${res.result.order_number}: some stock is short. See the lines below.`);
+      router.refresh();
     });
   };
 
-  // ── Cancel order ──
-  const handleCancel = (id: string) => {
+  const runAndRefresh = (fn: () => Promise<{ success?: boolean; error?: string }>, ok: string, ask?: string) => {
+    if (ask && !confirm(ask)) return;
     startTransition(async () => {
-      const result = await cancelSalesOrder(id);
-      if (result?.error) {
-        toast.error(result.error);
-      } else {
-        toast.success("Order cancelled");
-        setOrders((prev) =>
-          prev.map((o) => (o.id === id ? { ...o, status: "CANCELLED" } : o))
-        );
-      }
+      const result = await fn();
+      if (result?.error) toast.error(result.error);
+      else { toast.success(ok); router.refresh(); }
     });
   };
+  const handleRelease = (o: SO) => runAndRefresh(() => releaseSalesOrderReservation(o.id), `${o.order_number}: reservation released`,
+    `Release the stock held for ${o.order_number}? Other sales can then use it.`);
+  const handleCancel = (o: SO) => runAndRefresh(() => cancelSalesOrder(o.id), `${o.order_number} cancelled`,
+    `Cancel ${o.order_number}? Its reserved stock is released.`);
+  const handleClose = (o: SO) => runAndRefresh(() => closeSalesOrder(o.id), `${o.order_number} closed`,
+    `Close ${o.order_number}? Nothing more will be invoiced against it and its reserved stock is released.`);
 
   // ─────────────────────────────────────────────────────────────────────────────
   return (
@@ -357,17 +405,29 @@ export default function SalesOrdersClient({
                 </tr>
               </thead>
               <tbody className="divide-y divide-surface-border">
-                {filtered.map((order) => (
-                  <tr key={order.id} className="hover:bg-surface-subtle transition-colors">
+                {filtered.map((order) => {
+                  const sol = [...(order.sales_order_lines ?? [])].sort((a, b) => a.line_no - b.line_no);
+                  const reserved = sol.reduce((t, l) => t + Number(l.reserved_qty), 0);
+                  const pending = sol.filter((l) => !l.is_closed).reduce((t, l) => t + Number(l.pending_qty), 0);
+                  const open = order.status === "CONFIRMED" || order.status === "PARTIALLY_INVOICED";
+                  const isOpen = expanded === order.id;
+                  const result = lastResult && lastResult.order_number === order.order_number ? lastResult : null;
+                  return (
+                  <Fragment key={order.id}>
+                  <tr className="hover:bg-surface-subtle transition-colors">
                     <td className="px-4 py-3 font-mono text-xs text-leaf-700">
-                      {order.order_number}
+                      <button type="button" onClick={() => setExpanded(isOpen ? null : order.id)} className="inline-flex items-center gap-1"
+                        aria-expanded={isOpen} aria-label={`Show lines of ${order.order_number}`}>
+                        {isOpen ? <ChevronDown className="h-3.5 w-3.5" /> : <ChevronRight className="h-3.5 w-3.5" />}
+                        {order.order_number}
+                      </button>
                     </td>
                     <td className="px-4 py-3 text-ink-muted">{formatDate(order.order_date)}</td>
                     <td className="px-4 py-3 text-ink-muted">
                       {order.delivery_date ? formatDate(order.delivery_date) : "—"}
                     </td>
                     <td className="px-4 py-3">
-                      <div className="font-medium text-ink-muted">{order.customer_name}</div>
+                      <div className="font-medium text-ink-muted">{order.parties?.display_name ?? order.customer_name}</div>
                       {order.customer_phone && (
                         <div className="text-xs text-ink-faint">{order.customer_phone}</div>
                       )}
@@ -389,23 +449,48 @@ export default function SalesOrdersClient({
                       <span className={statusBadgeClass(order.status)}>
                         {STATUS_LABELS[order.status]}
                       </span>
+                      {open && (
+                        <div className={`mt-1 text-[11px] ${reserved + 1e-9 < pending ? "text-amber-700" : "text-leaf-700"}`}>
+                          {reserved.toLocaleString("en-IN")} of {pending.toLocaleString("en-IN")} held
+                        </div>
+                      )}
                     </td>
                     <td className="px-4 py-3">
                       <div className="flex items-center justify-center gap-2">
                         {order.status === "DRAFT" && (
                           <button
-                            onClick={() => handleConfirm(order.id)}
+                            onClick={() => handleReserve(order.id, true)}
                             disabled={isPending}
-                            title="Confirm Order"
+                            title="Confirm the order and reserve its stock"
                             className="flex items-center gap-1 rounded px-2 py-1 text-xs font-medium text-leaf-700 hover:bg-leaf-50 border border-leaf-200 transition-colors disabled:opacity-50"
                           >
                             <CheckCircle className="h-3.5 w-3.5" />
-                            Confirm
+                            Confirm &amp; reserve
                           </button>
+                        )}
+                        {open && (
+                          <>
+                            <Link href={`/sales/invoices?order=${order.id}`} title="Make a tax invoice from this order"
+                              className="flex items-center gap-1 rounded px-2 py-1 text-xs font-medium text-navy-950 hover:bg-surface-subtle border border-surface-border">
+                              <ReceiptText className="h-3.5 w-3.5" /> Invoice
+                            </Link>
+                            {reserved + 1e-9 < pending && (
+                              <button onClick={() => handleReserve(order.id, false)} disabled={isPending} title="Reserve what is short, if stock has come in"
+                                className="flex items-center gap-1 rounded px-2 py-1 text-xs font-medium text-leaf-700 hover:bg-leaf-50 border border-leaf-200 disabled:opacity-50">
+                                <Lock className="h-3.5 w-3.5" /> Reserve
+                              </button>
+                            )}
+                            {reserved > 0 && (
+                              <button onClick={() => handleRelease(order)} disabled={isPending} title="Let other sales use the held stock"
+                                className="flex items-center gap-1 rounded px-2 py-1 text-xs font-medium text-ink-muted hover:bg-surface-subtle border border-surface-border disabled:opacity-50">
+                                <Unlock className="h-3.5 w-3.5" /> Release
+                              </button>
+                            )}
+                          </>
                         )}
                         {(order.status === "DRAFT" || order.status === "CONFIRMED") && (
                           <button
-                            onClick={() => handleCancel(order.id)}
+                            onClick={() => handleCancel(order)}
                             disabled={isPending}
                             title="Cancel Order"
                             className="flex items-center gap-1 rounded px-2 py-1 text-xs font-medium text-red-600 hover:bg-red-50 border border-red-200 transition-colors disabled:opacity-50"
@@ -414,13 +499,68 @@ export default function SalesOrdersClient({
                             Cancel
                           </button>
                         )}
-                        {order.status !== "DRAFT" && order.status !== "CONFIRMED" && (
-                          <span className="text-xs text-ink-faint">—</span>
+                        {order.status === "PARTIALLY_INVOICED" && (
+                          <button onClick={() => handleClose(order)} disabled={isPending} title="No more invoices against this order"
+                            className="flex items-center gap-1 rounded px-2 py-1 text-xs font-medium text-red-600 hover:bg-red-50 border border-red-200 disabled:opacity-50">
+                            <XCircle className="h-3.5 w-3.5" /> Close
+                          </button>
                         )}
                       </div>
                     </td>
                   </tr>
-                ))}
+                  {isOpen && (
+                    <tr className="bg-surface-subtle/60">
+                      <td colSpan={9} className="px-6 py-3">
+                        <table className="w-full text-xs">
+                          <thead>
+                            <tr className="text-ink-faint">
+                              <th className="py-1 text-left font-medium">#</th>
+                              <th className="py-1 text-left font-medium">Product</th>
+                              <th className="py-1 text-left font-medium">From</th>
+                              <th className="py-1 text-right font-medium">Ordered</th>
+                              <th className="py-1 text-right font-medium">Invoiced</th>
+                              <th className="py-1 text-right font-medium">Pending</th>
+                              <th className="py-1 text-right font-medium">Reserved</th>
+                              <th className="py-1 text-right font-medium">Short</th>
+                            </tr>
+                          </thead>
+                          <tbody>
+                            {sol.map((l) => {
+                              const short = open && !l.is_closed ? Math.max(0, Number(l.pending_qty) - Number(l.reserved_qty)) : 0;
+                              const loc = l.locations?.name ?? lookups.locations.find((x) => x.id === order.from_location)?.name ?? "—";
+                              return (
+                                <tr key={l.id} className="border-t border-surface-border">
+                                  <td className="py-1">{l.line_no}</td>
+                                  <td className="py-1">{l.products?.name ?? l.description}
+                                    {l.products?.units_per_case && (
+                                      <span className="ml-1 text-ink-faint">({describeSplit(Number(l.ordered_qty), l.products.units_per_case)})</span>
+                                    )}
+                                  </td>
+                                  <td className="py-1">{loc}</td>
+                                  <td className="py-1 text-right tabular-nums">{Number(l.ordered_qty).toLocaleString("en-IN")} {l.unit_of_measure}</td>
+                                  <td className="py-1 text-right tabular-nums">{Number(l.invoiced_qty).toLocaleString("en-IN")}</td>
+                                  <td className="py-1 text-right tabular-nums">{Number(l.pending_qty).toLocaleString("en-IN")}</td>
+                                  <td className="py-1 text-right tabular-nums text-leaf-700">{Number(l.reserved_qty).toLocaleString("en-IN")}</td>
+                                  <td className={`py-1 text-right tabular-nums ${short > 0 ? "font-semibold text-amber-700" : "text-ink-faint"}`}>
+                                    {short > 0 ? short.toLocaleString("en-IN") : "—"}
+                                  </td>
+                                </tr>
+                              );
+                            })}
+                          </tbody>
+                        </table>
+                        {result && !result.fully_reserved && (
+                          <p className="mt-2 text-xs text-amber-800">
+                            Not enough free stock for every line. Bring stock in (purchase or transfer from another branch), then press Reserve;
+                            or invoice what is held and close the order.
+                          </p>
+                        )}
+                      </td>
+                    </tr>
+                  )}
+                  </Fragment>
+                  );
+                })}
               </tbody>
             </table>
           </div>
@@ -631,7 +771,7 @@ export default function SalesOrdersClient({
                       key={idx}
                       className="rounded-lg border border-surface-border bg-surface-subtle p-3"
                     >
-                      <div className="mb-2 grid grid-cols-2 gap-2">
+                      <div className="mb-2 grid grid-cols-3 gap-2">
                         <div>
                           <label className="form-label text-[10px]">Product *</label>
                           <LookupSelect required value={line.product_id} onChange={(v) => pickProduct(idx, v)}
@@ -647,6 +787,12 @@ export default function SalesOrdersClient({
                             onChange={(e) => updateLine(idx, { description: e.target.value })}
                             className="mt-0.5 w-full rounded border border-surface-border bg-white px-2 py-1.5 text-xs focus:outline-none focus:ring-1 focus:ring-navy-950/20"
                           />
+                        </div>
+                        <div>
+                          <label className="form-label text-[10px]">Stock from</label>
+                          <LookupSelect value={line.location_id} onChange={(v) => updateLine(idx, { location_id: v })}
+                            options={locationOptions(lookups.locations)} placeholder="Same as the order"
+                            className="mt-0.5 w-full rounded border border-surface-border bg-white px-2 py-1.5 text-xs" />
                         </div>
                       </div>
                       <div className="grid grid-cols-5 gap-2">
@@ -725,7 +871,25 @@ export default function SalesOrdersClient({
                         </div>
                       </div>
                       <div className="mt-2 flex items-center justify-between">
-                        <div className="flex gap-4 text-[11px] text-ink-faint">
+                        <div className="flex flex-wrap items-center gap-4 text-[11px] text-ink-faint">
+                          {(() => {
+                            const p = lookups.products.find((x) => x.id === line.product_id);
+                            const q = Number(line.ordered_qty) || 0;
+                            const hint = p ? describeSplit(q, p.unitsPerCase) : null;
+                            if (!hint) return null;
+                            return (
+                              <span className="flex items-center gap-1">
+                                {hint}
+                                {counter && p && needsSplit(q, p.unitsPerCase) && (
+                                  <button type="button" onClick={() => splitAt(idx)}
+                                    title={`Full cases from the line's location, loose units from ${counter.name}`}
+                                    className="inline-flex items-center gap-0.5 rounded border border-leaf-200 px-1.5 py-0.5 font-medium text-leaf-700 hover:bg-leaf-50">
+                                    <Split className="h-3 w-3" /> Loose from counter
+                                  </button>
+                                )}
+                              </span>
+                            );
+                          })()}
                           <span>Taxable: <span className="font-medium text-ink-muted">{formatCurrency(taxable)}</span></span>
                           <span>GST: <span className="font-medium text-ink-muted">{formatCurrency(gstAmt)}</span></span>
                           <span>Line Total: <span className="font-semibold text-leaf-700">{formatCurrency(total)}</span></span>

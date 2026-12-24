@@ -26,6 +26,8 @@ beforeAll(async () => {
   for (const u of ["admin", "sales", "viewer"] as const) await signInAs(u);
   actAs("admin");
   tid = await tenantId();
+  // the test GSTIN is fixed (it must be valid); free it from parties left by an earlier run on the same database
+  await admin.from("parties").update({ gstin: null }).eq("tenant_id", tid).eq("gstin", "19AAACM1234B1Z5");
 });
 
 describe("party master (071)", () => {

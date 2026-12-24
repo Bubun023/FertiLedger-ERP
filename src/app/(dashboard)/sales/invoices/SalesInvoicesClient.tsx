@@ -1,9 +1,15 @@
 "use client";
 
-import { useState, useTransition, useMemo, useEffect } from "react";
-import { ReceiptText, Plus, CheckCircle, AlertTriangle, Users, X, Trash2 } from "lucide-react";
+import { useState, useTransition, useMemo, useEffect, useRef } from "react";
+import { useRouter } from "next/navigation";
+import Link from "next/link";
+import { ReceiptText, Plus, CheckCircle, AlertTriangle, Users, X, Trash2, Printer, Split, ClipboardList } from "lucide-react";
 import { toast } from "sonner";
-import { createSalesInvoice, postSalesInvoice, recordSaleComplianceOverride } from "@/actions/sales-invoices";
+import {
+  createSalesInvoice, postSalesInvoice, recordSaleComplianceOverride, setInvoiceMfmsDd,
+  type MfmsDdPending, type OrderToInvoice,
+} from "@/actions/sales-invoices";
+import { describeSplit, needsSplit, splitLine } from "@/lib/case-split";
 import { getStockBalance } from "@/actions/stock-ledger";
 import { approveReinvoiceOverride } from "@/actions/sales-returns";
 import { formatCurrency, formatDate, cn } from "@/lib/utils";
@@ -15,10 +21,11 @@ export type InvoiceFormOptions = {
                stateCode: string | null }[];
   /** company's GST state code (organisation state code or GSTIN), null when not set up */
   companyState: string | null;
-  locations: { id: string; name: string; code: string | null; isCf: boolean }[];
-  products: { id: string; name: string; code: string | null; hsn: string; uom: string; gstRate: number; price: number; category: string }[];
+  locations: { id: string; name: string; code: string | null; isCf: boolean; isRetailCounter: boolean }[];
+  products: { id: string; name: string; code: string | null; hsn: string; uom: string; gstRate: number; price: number; category: string;
+              unitsPerCase: number | null }[];
 };
-type StockRow = { product_id: string; batch_id: string | null; balance_qty: number;
+type StockRow = { product_id: string; location_id: string; batch_id: string | null; balance_qty: number;
                   batch_register: { batch_number: string; expiry_date: string | null } | null };
 type Invoice = {
   id: string; invoice_number: string; invoice_date: string;
@@ -32,6 +39,7 @@ type Invoice = {
   other_charges: number; net_receivable: number;
   amount_received: number | null; outstanding_amount: number | null;
   due_date: string | null; created_at: string; posted_at: string | null;
+  so_id: string | null; is_counter_memo: boolean | null; mfms_dd_number: string | null;
 };
 type Receivable = {
   customer_id: string; customer_name: string; customer_gstin: string | null;
@@ -39,7 +47,9 @@ type Receivable = {
   total_outstanding: number; earliest_due_date: string | null;
 };
 type LineItem = {
-  id: number; product_id: string; description: string; hsn_code: string;
+  id: number; product_id: string;
+  /** "" = the dispatch location of the invoice */
+  location_id: string; so_line_id: string; description: string; hsn_code: string;
   batch_id: string; batch_number: string; expiry_date: string;
   qty: string; unit_of_measure: string; unit_price: string;
   mrp: string; discount_percent: string; gst_rate: string;
@@ -57,19 +67,27 @@ const GST_RATES = ["0","5","12","18","28"];
 const UOM_LIST = ["BAG","KG","LTR","ML","NOS","BOX","TON","MT","QTL","PKT","SET"];
 
 function blankLine(id: number): LineItem {
-  return { id, product_id:"", description:"", hsn_code:"", batch_id:"", batch_number:"",
+  return { id, product_id:"", location_id:"", so_line_id:"", description:"", hsn_code:"", batch_id:"", batch_number:"",
     expiry_date:"", qty:"", unit_of_measure:"BAG", unit_price:"", mrp:"", discount_percent:"0", gst_rate:"0" };
 }
 
 export default function SalesInvoicesClient({
-  initialInvoices, customerReceivables, options,
+  initialInvoices, customerReceivables, options, orders, mfmsPending, initialOrderId,
 }: {
   initialInvoices: Invoice[];
   customerReceivables: Receivable[];
   options: InvoiceFormOptions;
+  orders: OrderToInvoice[];
+  mfmsPending: MfmsDdPending[];
+  /** ?order=<id>: open the form with this sales order loaded */
+  initialOrderId?: string;
 }) {
+  const router = useRouter();
   const [invoices, setInvoices] = useState(initialInvoices);
-  const [tab, setTab] = useState<"invoices"|"receivables">("invoices");
+  useEffect(() => setInvoices(initialInvoices), [initialInvoices]);
+  const [tab, setTab] = useState<"invoices"|"receivables"|"mfms">("invoices");
+  const [soId, setSoId] = useState("");
+  const counter = options.locations.find((l) => l.isRetailCounter) ?? null;
   const [statusFilter, setStatusFilter] = useState("ALL");
   const [typeFilter, setTypeFilter] = useState("ALL");
   const [search, setSearch] = useState("");
@@ -88,8 +106,19 @@ export default function SalesInvoicesClient({
   const expected = expectedInterstate(options.companyState, effectivePos);
   const supplyMismatch = supplyTypeMismatch(options.companyState, effectivePos, isInterstate);
   useEffect(() => { if (expected !== null) setIsInterstate(expected); }, [expected]);
-  const [stock, setStock] = useState<StockRow[]>([]);
+  // saleable stock per location, fetched when a location is first used (dispatch location or a line's own)
+  const [stock, setStock] = useState<Record<string, StockRow[]>>({});
+  const asked = useRef(new Set<string>());
   const location = options.locations.find((l) => l.id === fromLocation);
+  function ensureStock(locId: string) {
+    if (!locId || asked.current.has(locId)) return;
+    asked.current.add(locId);
+    startTransition(async () => {
+      const rows = await getStockBalance(undefined, locId);
+      setStock((m) => ({ ...m, [locId]: rows as unknown as StockRow[] }));
+    });
+  }
+  const lineLoc = (l: LineItem) => l.location_id || fromLocation;
 
   function pickCustomer(id: string) {
     const c = options.customers.find((x) => x.id === id);
@@ -99,14 +128,60 @@ export default function SalesInvoicesClient({
   }
   function pickLocation(id: string) {
     setFromLocation(id);
-    setStock([]);
-    setLines((ls) => ls.map((l) => ({ ...l, batch_id: "", batch_number: "", expiry_date: "" })));
-    if (!id) return;
-    startTransition(async () => {
-      const rows = await getStockBalance(undefined, id);
-      setStock(rows as unknown as StockRow[]);
-    });
+    const cf = options.locations.find((l) => l.id === id)?.isCf;
+    // a C&F depot dispatches every line itself; lines that followed the old dispatch location lose their batch
+    setLines((ls) => ls.map((l) => (l.location_id && !cf) ? l
+      : { ...l, location_id: "", batch_id: "", batch_number: "", expiry_date: "" }));
+    ensureStock(id);
   }
+  function pickLineLocation(lineId: number, locId: string) {
+    setLines((ls) => ls.map((l) => l.id !== lineId ? l
+      : { ...l, location_id: locId === fromLocation ? "" : locId, batch_id: "", batch_number: "", expiry_date: "" }));
+    ensureStock(locId || fromLocation);
+  }
+  function splitAt(lineId: number) {
+    const l = lines.find((x) => x.id === lineId);
+    const p = l && options.products.find((x) => x.id === l.product_id);
+    if (!l || !p || !counter) return;
+    const parts = splitLine({ ...l, qty: parseFloat(l.qty) || 0, locationId: lineLoc(l) }, p.unitsPerCase, counter.id);
+    if (parts.length < 2) return;
+    ensureStock(counter.id);
+    const next = Math.max(...lines.map((x) => x.id)) + 1;
+    setLines((ls) => ls.flatMap((x) => x.id !== lineId ? [x] : parts.map(({ qty, locationId, ...rest }, i) => ({
+      ...rest, id: i === 0 ? x.id : next + i, qty: String(qty),
+      location_id: locationId === fromLocation ? "" : locationId,
+      ...(locationId !== lineLoc(x) ? { batch_id: "", batch_number: "", expiry_date: "" } : {}),
+    }))));
+  }
+  function loadOrder(id: string) {
+    const o = orders.find((x) => x.id === id);
+    setSoId(o ? o.id : "");
+    if (!o) return;
+    if (o.customer_id) pickCustomer(o.customer_id);
+    else { setCust({ id: "", name: o.customer_name ?? "", gstin: "", phone: "", address: "" }); setCustState(""); }
+    const head = o.from_location ?? o.lines.find((l) => l.location_id)?.location_id ?? "";
+    setFromLocation(head);
+    ensureStock(head);
+    for (const l of o.lines) if (l.location_id) ensureStock(l.location_id);
+    setLines(o.lines.map((l, i) => {
+      const p = options.products.find((x) => x.id === l.product_id);
+      return {
+        ...blankLine(i + 1), product_id: l.product_id, so_line_id: l.id, description: l.description ?? "",
+        location_id: l.location_id && l.location_id !== head ? l.location_id : "",
+        hsn_code: p?.hsn ?? "", qty: String(l.pending_qty), unit_of_measure: l.unit_of_measure,
+        unit_price: String(l.unit_price), discount_percent: String(l.discount_percent), gst_rate: String(l.gst_rate),
+      };
+    }));
+  }
+  // arriving from the order screen with ?order=<id>
+  const loadedInitial = useRef(false);
+  useEffect(() => {
+    if (loadedInitial.current || !initialOrderId) return;
+    loadedInitial.current = true;
+    if (orders.some((o) => o.id === initialOrderId)) { setShowPanel(true); loadOrder(initialOrderId); }
+    else toast.error("That sales order has nothing left to invoice.");
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [initialOrderId]);
   function pickProduct(lineId: number, productId: string) {
     const p = options.products.find((x) => x.id === productId);
     setLines((ls) => ls.map((l) => l.id !== lineId ? l : {
@@ -116,7 +191,8 @@ export default function SalesInvoicesClient({
     }));
   }
   function pickBatch(lineId: number, batchId: string) {
-    const s = stock.find((x) => x.batch_id === batchId);
+    const l0 = lines.find((x) => x.id === lineId);
+    const s = (stock[l0 ? lineLoc(l0) : fromLocation] ?? []).find((x) => x.batch_id === batchId);
     setLines((ls) => ls.map((l) => l.id !== lineId ? l : {
       ...l, batch_id: batchId, batch_number: s?.batch_register?.batch_number ?? "", expiry_date: s?.batch_register?.expiry_date ?? "",
     }));
@@ -163,6 +239,27 @@ export default function SalesInvoicesClient({
   /* ── add/remove lines ── */
   const addLine = () => setLines(ls => [...ls, blankLine(ls.length + 1)]);
   const removeLine = (id: number) => setLines(ls => ls.filter(l => l.id !== id));
+  const resetForm = () => {
+    setLines([blankLine(1)]);
+    setCust({ id: "", name: "", gstin: "", phone: "", address: "" });
+    setFromLocation(""); setShipToId(""); setPos(""); setCustState(""); setSoId("");
+  };
+
+  /* ── MFMS DD number (after the sale is entered on the MFMS portal) ── */
+  function handleMfmsDd(id: string, num: string, current: string | null) {
+    const dd = window.prompt(`${current ? `Change the MFMS DD number of ${num} (now ${current})` : `MFMS DD number for ${num}`}:`, current ?? "")?.trim();
+    if (!dd || dd.toUpperCase() === (current ?? "").toUpperCase()) return;
+    let reason: string | undefined;
+    if (current) {
+      reason = window.prompt("Reason for changing it (kept in the invoice history):")?.trim();
+      if (!reason) { toast.error("A reason is needed to change an MFMS DD number."); return; }
+    }
+    startTransition(async () => {
+      const res = await setInvoiceMfmsDd(id, dd, reason);
+      if (res.success) { toast.success(`${num}: MFMS DD ${dd.toUpperCase()} recorded`); router.refresh(); }
+      else toast.error(res.error ?? "Could not record the MFMS DD number.");
+    });
+  }
   const updateLine = (id: number, key: keyof LineItem, val: string) =>
     setLines(ls => ls.map(l => l.id === id ? { ...l, [key]: val } : l));
 
@@ -205,6 +302,7 @@ export default function SalesInvoicesClient({
       if (res.success) {
         toast.success(`Invoice ${num} posted. Stock updated.`);
         setInvoices(prev => prev.map(i => i.id === id ? { ...i, status: "POSTED" } : i));
+        router.refresh();
       } else toast.error(res.error ?? "Failed to post.");
     });
   }
@@ -220,8 +318,10 @@ export default function SalesInvoicesClient({
       toast.error("Dispatch from a C&F depot needs the company delivery order and the C&F withdrawal request number");
       return;
     }
+    if (soId) fd.set("so_id", soId);
     fd.set("lines", JSON.stringify(lines.map(l => ({
-      product_id: l.product_id, description: l.description, hsn_code: l.hsn_code,
+      product_id: l.product_id, location_id: l.location_id || undefined, so_line_id: l.so_line_id || undefined,
+      description: l.description, hsn_code: l.hsn_code,
       batch_id: l.batch_id || undefined, batch_number: l.batch_number, expiry_date: l.expiry_date,
       qty: parseFloat(l.qty) || 0, unit_of_measure: l.unit_of_measure,
       unit_price: parseFloat(l.unit_price) || 0, mrp: parseFloat(l.mrp) || undefined,
@@ -233,9 +333,8 @@ export default function SalesInvoicesClient({
       if (res.success) {
         toast.success(`Invoice ${res.invoiceNumber} created.`);
         setShowPanel(false);
-        setLines([blankLine(1)]);
-        setCust({ id: "", name: "", gstin: "", phone: "", address: "" });
-        setFromLocation(""); setShipToId(""); setStock([]); setPos(""); setCustState("");
+        resetForm();
+        router.refresh();
       } else {
         toast.error(res.error ?? "Failed to create invoice.");
       }
@@ -250,9 +349,14 @@ export default function SalesInvoicesClient({
           <h1 className="page-title">Tax Invoices</h1>
           <p className="page-subtitle">GST B2B and B2C statutory invoices — tax computed from HSN × customer GST status</p>
         </div>
-        <button onClick={() => setShowPanel(true)} className="btn btn-primary flex items-center gap-2">
-          <Plus className="w-4 h-4" /> New Invoice
-        </button>
+        <div className="flex gap-2">
+          <Link href="/sales/counter" className="btn border border-surface-border text-ink-muted hover:bg-surface-subtle flex items-center gap-2">
+            <ReceiptText className="w-4 h-4" /> Counter Sale
+          </Link>
+          <button onClick={() => setShowPanel(true)} className="btn btn-primary flex items-center gap-2">
+            <Plus className="w-4 h-4" /> New Invoice
+          </button>
+        </div>
       </div>
 
       {/* Stats */}
@@ -281,12 +385,13 @@ export default function SalesInvoicesClient({
 
       {/* Tabs */}
       <div className="flex gap-1 border-b border-surface-border">
-        {(["invoices","receivables"] as const).map(t => (
+        {(["invoices","receivables","mfms"] as const).map(t => (
           <button key={t} onClick={() => setTab(t)}
             className={cn("px-4 py-2 text-sm font-medium border-b-2 -mb-px transition-colors", tab === t
               ? "border-leaf-700 text-leaf-700"
               : "border-transparent text-ink-muted hover:text-ink")}>
-            {t === "invoices" ? `Invoices (${invoices.length})` : `Receivables (${customerReceivables.length})`}
+            {t === "invoices" ? `Invoices (${invoices.length})` : t === "receivables" ? `Receivables (${customerReceivables.length})`
+              : <span className={mfmsPending.length ? "text-amber-700" : ""}>MFMS DD pending ({mfmsPending.length})</span>}
           </button>
         ))}
       </div>
@@ -332,7 +437,7 @@ export default function SalesInvoicesClient({
                   <tr>
                     <th>Invoice No</th><th>Date</th><th>Type</th><th>Customer</th><th>GSTIN</th>
                     <th>Location</th><th>Taxable</th><th>GST</th><th>Net Receivable</th>
-                    <th>Outstanding</th><th>Due</th><th>Status</th><th>Action</th>
+                    <th>Outstanding</th><th>Due</th><th>MFMS DD</th><th>Status</th><th>Action</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -344,7 +449,10 @@ export default function SalesInvoicesClient({
                       inv.due_date && inv.due_date < new Date().toISOString().split("T")[0];
                     return (
                       <tr key={inv.id}>
-                        <td className="font-mono text-leaf-700 text-xs">{inv.invoice_number}</td>
+                        <td className="font-mono text-leaf-700 text-xs whitespace-nowrap">
+                          {inv.invoice_number}
+                          {inv.is_counter_memo && <span className="badge ml-1 text-[10px]" title="Retail counter memo">CM</span>}
+                        </td>
                         <td>{formatDate(inv.invoice_date)}</td>
                         <td><span className={cn("badge text-xs", TYPE_CLASS[inv.invoice_type] ?? "badge")}>{inv.invoice_type}</span></td>
                         <td className="max-w-[160px] truncate">{inv.parties?.name ?? inv.customer_name ?? "—"}</td>
@@ -359,14 +467,27 @@ export default function SalesInvoicesClient({
                         <td className={cn("text-xs", isOverdue ? "text-red-600 font-medium" : "text-ink-muted")}>
                           {inv.due_date ? formatDate(inv.due_date) : "—"}
                         </td>
+                        <td className="text-xs">
+                          {inv.is_counter_memo || inv.status === "CANCELLED" ? <span className="text-ink-faint">—</span> : (
+                            <button onClick={() => handleMfmsDd(inv.id, inv.invoice_number, inv.mfms_dd_number)} disabled={isPending}
+                              title={inv.mfms_dd_number ? "Change the MFMS DD number" : "Record the MFMS DD number"}
+                              className={cn("font-mono hover:underline disabled:opacity-50", inv.mfms_dd_number ? "text-ink" : "text-leaf-700")}>
+                              {inv.mfms_dd_number ?? "+ Add"}
+                            </button>
+                          )}
+                        </td>
                         <td><span className={cn("badge text-xs", STATUS_CLASS[inv.status] ?? "badge")}>{inv.status}</span></td>
-                        <td>
+                        <td className="whitespace-nowrap">
                           {inv.status === "DRAFT" && (
                             <button onClick={() => handlePost(inv.id, inv.invoice_number)} disabled={isPending}
                               className="text-xs px-2 py-1 bg-leaf-700 text-white rounded hover:bg-leaf-700/90 disabled:opacity-50">
                               Post
                             </button>
                           )}
+                          <Link href={`/sales/invoices/${inv.id}/print`} target="_blank" title="Print" aria-label={`Print ${inv.invoice_number}`}
+                            className="ml-1 inline-flex items-center rounded p-1 text-ink-muted hover:bg-surface-subtle hover:text-ink">
+                            <Printer className="w-4 h-4" />
+                          </Link>
                         </td>
                       </tr>
                     );
@@ -418,6 +539,39 @@ export default function SalesInvoicesClient({
         </div>
       )}
 
+      {tab === "mfms" && (
+        <div className="card overflow-x-auto">
+          <p className="px-4 pt-4 text-xs text-ink-muted">
+            Posted fertilizer invoices whose sale has not yet been entered on the MFMS portal (no DD number recorded). Oldest first.
+          </p>
+          {mfmsPending.length === 0 ? (
+            <div className="p-12 text-center text-sm text-ink-muted">Every posted fertilizer invoice has its MFMS DD number.</div>
+          ) : (
+            <table className="data-table w-full text-sm">
+              <thead><tr><th>Invoice No</th><th>Date</th><th>Customer</th><th>Fertilizer qty</th><th>Net Receivable</th><th>Days pending</th><th></th></tr></thead>
+              <tbody>
+                {mfmsPending.map((r) => (
+                  <tr key={r.id}>
+                    <td className="font-mono text-xs text-leaf-700">{r.invoice_number}</td>
+                    <td>{formatDate(r.invoice_date)}</td>
+                    <td className="max-w-[220px] truncate">{r.customer_name ?? "—"}</td>
+                    <td className="text-right">{Number(r.fertilizer_qty).toLocaleString("en-IN")}</td>
+                    <td className="text-right">{formatCurrency(r.net_receivable)}</td>
+                    <td className={cn("text-right", r.days_pending > 1 ? "font-semibold text-red-600" : "")}>{r.days_pending}</td>
+                    <td>
+                      <button onClick={() => handleMfmsDd(r.id, r.invoice_number, null)} disabled={isPending}
+                        className="text-xs px-2 py-1 border border-leaf-700 text-leaf-700 rounded hover:bg-leaf-700/10 disabled:opacity-50">
+                        Add DD no
+                      </button>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          )}
+        </div>
+      )}
+
       {/* ── New Invoice Slide-over ── */}
       {showPanel && (
         <>
@@ -434,6 +588,19 @@ export default function SalesInvoicesClient({
             </div>
 
             <form onSubmit={handleCreate} className="flex-1 overflow-y-auto px-6 py-4 space-y-5">
+              {orders.length > 0 && (
+                <div className="flex items-center gap-3 p-3 rounded-lg border border-surface-border">
+                  <ClipboardList className="w-4 h-4 text-ink-muted shrink-0" />
+                  <label htmlFor="inv-order" className="text-sm font-medium text-ink whitespace-nowrap">Invoice a sales order</label>
+                  <select id="inv-order" value={soId} onChange={e => { if (e.target.value) loadOrder(e.target.value); else { setSoId(""); resetForm(); } }}
+                    className="flex-1 border border-surface-border rounded-lg px-3 py-1.5 text-sm">
+                    <option value="">None (direct invoice)</option>
+                    {orders.map(o => (
+                      <option key={o.id} value={o.id}>{o.order_number} · {o.customer_name ?? ""} · {o.lines.length} line{o.lines.length === 1 ? "" : "s"} pending</option>
+                    ))}
+                  </select>
+                </div>
+              )}
               {/* Interstate toggle */}
               <div className="flex items-center gap-3 p-3 bg-surface-subtle rounded-lg">
                 <input type="checkbox" id="is_interstate" checked={isInterstate}
@@ -500,6 +667,11 @@ export default function SalesInvoicesClient({
                     onChange={e => setPos(e.target.value.replace(/\D/g, ""))}
                     placeholder={effectivePos ? `${effectivePos} (from customer)` : "e.g. 07"}
                     className="w-full border border-surface-border rounded-lg px-3 py-2 text-sm font-mono focus:outline-none focus:ring-2 focus:ring-leaf-600" />
+                </div>
+                <div>
+                  <label className="form-label" htmlFor="inv-mfms-dd">MFMS DD number</label>
+                  <input id="inv-mfms-dd" name="mfms_dd_number" maxLength={30} placeholder="Can be added after posting"
+                    className="w-full border border-surface-border rounded-lg px-3 py-2 text-sm font-mono uppercase focus:outline-none focus:ring-2 focus:ring-leaf-600" />
                 </div>
                 <input type="hidden" name="customer_address" value={cust.address} />
                 <input type="hidden" name="customer_state_code" value={custState} />
@@ -596,12 +768,24 @@ export default function SalesInvoicesClient({
                           <input value={l.hsn_code} onChange={e => updateLine(l.id, "hsn_code", e.target.value)} required
                             className="w-full border border-surface-border rounded px-2 py-1.5 text-xs font-mono focus:outline-none focus:ring-1 focus:ring-leaf-600" />
                         </div>
-                        <div className="col-span-3">
-                          <label className="form-label text-xs">Batch (stock at the dispatch location)</label>
-                          <select value={l.batch_id} onChange={e => pickBatch(l.id, e.target.value)} disabled={!fromLocation || !l.product_id}
+                        <div>
+                          <label className="form-label text-xs">Stock from</label>
+                          <select value={l.location_id || fromLocation} onChange={e => pickLineLocation(l.id, e.target.value)}
+                            disabled={!fromLocation || !!location?.isCf}
+                            title={location?.isCf ? "A C&F direct dispatch sends every line from the depot" : undefined}
                             className="w-full border border-surface-border rounded px-2 py-1.5 text-xs focus:outline-none focus:ring-1 focus:ring-leaf-600 disabled:opacity-60">
-                            <option value="">{!fromLocation ? "Choose the dispatch location first" : "No batch / choose…"}</option>
-                            {stock.filter(s => s.product_id === l.product_id && s.batch_id).map(s => (
+                            {!fromLocation && <option value="">Dispatch location first</option>}
+                            {options.locations.filter(x => location?.isCf ? x.id === fromLocation : !x.isCf).map(x => (
+                              <option key={x.id} value={x.id}>{x.name}{x.isRetailCounter ? " (counter)" : ""}</option>
+                            ))}
+                          </select>
+                        </div>
+                        <div className="col-span-2">
+                          <label className="form-label text-xs">Batch (stock at that location)</label>
+                          <select value={l.batch_id} onChange={e => pickBatch(l.id, e.target.value)} disabled={!lineLoc(l) || !l.product_id}
+                            className="w-full border border-surface-border rounded px-2 py-1.5 text-xs focus:outline-none focus:ring-1 focus:ring-leaf-600 disabled:opacity-60">
+                            <option value="">{!lineLoc(l) ? "Choose the dispatch location first" : "No batch / choose…"}</option>
+                            {(stock[lineLoc(l)] ?? []).filter(s => s.product_id === l.product_id && s.batch_id).map(s => (
                               <option key={s.batch_id!} value={s.batch_id!}>
                                 {s.batch_register?.batch_number ?? "batch"} · {Number(s.balance_qty).toLocaleString("en-IN")} available
                                 {s.batch_register?.expiry_date ? ` · exp ${formatDate(s.batch_register.expiry_date)}` : ""}
@@ -651,8 +835,24 @@ export default function SalesInvoicesClient({
                             ))}
                           </div>
                         </div>
+                        {(() => {
+                          const p = options.products.find(x => x.id === l.product_id);
+                          const q = parseFloat(l.qty) || 0;
+                          const hint = p ? describeSplit(q, p.unitsPerCase) : null;
+                          return hint ? (
+                            <span className="flex items-center gap-1 text-[11px] text-ink-faint">
+                              {hint}
+                              {counter && !location?.isCf && p && needsSplit(q, p.unitsPerCase) && lineLoc(l) !== counter.id && (
+                                <button type="button" onClick={() => splitAt(l.id)} title={`Full cases from this line's location, loose units from ${counter.name}`}
+                                  className="inline-flex items-center gap-0.5 rounded border border-leaf-200 px-1.5 py-0.5 font-medium text-leaf-700 hover:bg-leaf-50">
+                                  <Split className="h-3 w-3" /> Loose from counter
+                                </button>
+                              )}
+                            </span>
+                          ) : null;
+                        })()}
                         {lines.length > 1 && (
-                          <button type="button" onClick={() => removeLine(l.id)} className="text-red-500 hover:text-red-700">
+                          <button type="button" onClick={() => removeLine(l.id)} className="text-red-500 hover:text-red-700" aria-label="Remove line">
                             <Trash2 className="w-4 h-4" />
                           </button>
                         )}

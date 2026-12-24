@@ -25,6 +25,7 @@ type Location = {
   contact_person: string | null;
   contact_phone: string | null;
   capacity_sqft: number | null;
+  is_retail_counter?: boolean | null;
   is_active: boolean;
   created_at: string;
 };
@@ -231,6 +232,13 @@ function LocationSlideOver({
                   className="input w-full"
                 />
               </div>
+              <label className="col-span-2 flex items-start gap-2 text-sm">
+                <input type="checkbox" name="is_retail_counter" defaultChecked={!!editItem?.is_retail_counter} className="mt-0.5 h-4 w-4 accent-leaf-700" />
+                <span>
+                  <span className="font-medium text-ink">Retail counter</span>
+                  <span className="block text-xs text-ink-muted">Loose units on orders are taken from here, and Counter Sale memos sell from here.</span>
+                </span>
+              </label>
             </div>
 
             <div className="pt-2">
