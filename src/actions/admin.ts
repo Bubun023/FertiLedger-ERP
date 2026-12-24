@@ -186,7 +186,7 @@ export async function createInvitation(email: string, roleName: string) {
     newValues: { email, role_name: roleName },
   });
 
-  // Email the link when Resend is set up; a failed email never undoes the invitation (the link can still be copied).
+  // Email the link when Gmail or Resend is set up; a failed email never undoes the invitation (the link can still be copied).
   let emailed = false; let emailError: string | undefined;
   if (emailConfigured()) {
     const r = await emailInvitationRow(supabase, ctx, data as UserInvitation);
@@ -196,7 +196,7 @@ export async function createInvitation(email: string, roleName: string) {
   return { data, emailed, emailError };
 }
 
-/** Whether invitation emails can be sent (RESEND_API_KEY and EMAIL_FROM are set on the server). */
+/** Whether invitation emails can be sent (Gmail or Resend variables are set on the server). */
 export async function getInvitationEmailStatus(): Promise<{ configured: boolean }> {
   return { configured: emailConfigured() };
 }

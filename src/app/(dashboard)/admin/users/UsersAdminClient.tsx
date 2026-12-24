@@ -7,7 +7,7 @@ import type { OrgUser, UserInvitation } from '@/actions/admin';
 type Props = {
   initialUsers:       OrgUser[];
   initialInvitations: UserInvitation[];
-  /** RESEND_API_KEY + EMAIL_FROM set on the server: invitations are emailed by the app. */
+  /** Gmail (GMAIL_USER + GMAIL_APP_PASSWORD) or Resend set on the server: invitations are emailed by the app. */
   emailConfigured:    boolean;
 };
 
