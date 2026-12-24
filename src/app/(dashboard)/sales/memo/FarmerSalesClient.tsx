@@ -1,9 +1,10 @@
 "use client";
 
-import { useState, useTransition, useMemo } from "react";
+import { useState, useTransition, useMemo, useEffect } from "react";
 import { Sprout, Plus, X, ShieldAlert, CheckCircle } from "lucide-react";
 import { toast } from "sonner";
 import { createFarmerSale, postFarmerSale } from "@/actions/farmer-sales";
+import { approveAcrOverride, checkAcr, type AcrStatus } from "@/actions/acr";
 import { formatCurrency, formatDate, cn } from "@/lib/utils";
 import type { FormLookups } from "@/actions/lookups";
 import LookupSelect, { locationOptions, productOptions } from "@/components/forms/LookupSelect";
@@ -46,9 +47,23 @@ export default function FarmerSalesClient({ initialSales, lookups }: { initialSa
   const [subsidyPerUnit, setSubsidyPerUnit] = useState("0");
   const [gstRate, setGstRate] = useState("0");
   const [hsn, setHsn] = useState("");
+  const [farmerId, setFarmerId] = useState("");
+  const [productId, setProductId] = useState("");
+  const [saleDate, setSaleDate] = useState(new Date().toISOString().split("T")[0]);
+  const [acr, setAcr] = useState<AcrStatus | null>(null);
+  // what this farmer has already bought of the product this season, against its ACR limit
+  useEffect(() => {
+    if (!farmerId || !productId || !saleDate) { setAcr(null); return; }
+    let live = true;
+    const t = setTimeout(() => {
+      checkAcr(farmerId, productId, saleDate, parseFloat(qty) || 0).then((r) => { if (live) setAcr(r); }).catch(() => { if (live) setAcr(null); });
+    }, 300);
+    return () => { live = false; clearTimeout(t); };
+  }, [farmerId, productId, saleDate, qty]);
   const farmerOpts = useMemo(() => lookups.farmers.map((f) => ({ value: f.id, label: f.name,
     hint: [f.code, f.village, f.phone ? `…${f.phone.slice(-4)}` : null].filter(Boolean).join(" · ") })), [lookups.farmers]);
   const pickProduct = (id: string) => {
+    setProductId(id);
     const p = lookups.products.find((x) => x.id === id);
     if (!p) return;
     setHsn(p.hsn); setGstRate(String(p.gstRate));
@@ -93,7 +108,18 @@ export default function FarmerSalesClient({ initialSales, lookups }: { initialSa
   function handlePost(id: string, num: string) {
     if (!confirm(`Post farmer sale ${num}? This will deduct stock and cannot be undone.`)) return;
     startTransition(async () => {
-      const res = await postFarmerSale(id);
+      let res = await postFarmerSale(id);
+      // over a blocking ACR limit: a Super Admin / Branch Admin may approve an exception for this one sale
+      if (!res.success && res.error?.startsWith("ACR limit")) {
+        const reason = window.prompt(`${res.error}\n\nAdmins only: written reason for the exception (at least 10 characters):`)?.trim();
+        if (!reason) { toast.error("Not posted: the sale is over its ACR limit."); return; }
+        if (reason.length < 10) { toast.error("Not posted: the reason must be at least 10 characters."); return; }
+        const ref = window.prompt("Reference of the written approval (letter / order number):")?.trim();
+        if (!ref) { toast.error("Not posted: the approval reference is required."); return; }
+        const ov = await approveAcrOverride(id, reason, ref);
+        if (!ov.success) { toast.error(ov.error); return; }
+        res = await postFarmerSale(id);
+      }
       if (res.success) {
         toast.success(`Farmer sale ${num} posted. Stock updated.`);
         setSales(prev => prev.map(s => s.id === id ? { ...s, status: "POSTED" } : s));
@@ -111,6 +137,7 @@ export default function FarmerSalesClient({ initialSales, lookups }: { initialSa
         toast.success(`Farmer sale ${res.saleNumber} recorded.`);
         setShowPanel(false);
         setQty(""); setSellingPrice(""); setSubsidyPerUnit("0"); setGstRate("0"); setHsn(""); setCashReceived("0");
+        setFarmerId(""); setProductId(""); setAcr(null);
       } else toast.error(res.error ?? "Failed to record sale.");
     });
   }
@@ -250,11 +277,11 @@ export default function FarmerSalesClient({ initialSales, lookups }: { initialSa
               <div className="grid grid-cols-2 gap-4">
                 <div>
                   <label className="form-label">Farmer *</label>
-                  <LookupSelect name="farmer_id" required options={farmerOpts} placeholder="Choose farmer…" />
+                  <LookupSelect name="farmer_id" required value={farmerId} onChange={setFarmerId} options={farmerOpts} placeholder="Choose farmer…" />
                 </div>
                 <div>
                   <label className="form-label">Product *</label>
-                  <LookupSelect name="product_id" required onChange={pickProduct} options={productOptions(lookups.products)} placeholder="Choose product…" />
+                  <LookupSelect name="product_id" required value={productId} onChange={pickProduct} options={productOptions(lookups.products)} placeholder="Choose product…" />
                 </div>
                 <div>
                   <label className="form-label">HSN Code *</label>
@@ -266,12 +293,12 @@ export default function FarmerSalesClient({ initialSales, lookups }: { initialSa
                 </div>
                 <div>
                   <label className="form-label">Sale Date *</label>
-                  <input name="sale_date" type="date" required defaultValue={new Date().toISOString().split("T")[0]}
+                  <input name="sale_date" type="date" required value={saleDate} onChange={(e) => setSaleDate(e.target.value)}
                     className="w-full border border-surface-border rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-leaf-600" />
                 </div>
                 <div>
                   <label className="form-label">Season</label>
-                  <input name="season" placeholder="e.g. Kharif 2026"
+                  <input name="season" placeholder={acr?.season ?? "e.g. Kharif 2026"} key={acr?.season ?? "none"} defaultValue={acr?.season ?? ""}
                     className="w-full border border-surface-border rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-leaf-600" />
                 </div>
                 <div>
@@ -285,6 +312,23 @@ export default function FarmerSalesClient({ initialSales, lookups }: { initialSa
                     className="w-full border border-surface-border rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-leaf-600" />
                 </div>
               </div>
+
+              {/* ACR: this farmer's purchases of the product this season */}
+              {acr && acr.status !== "NO_SEASON" && acr.status !== "NO_LIMIT" && (
+                <div role="status" className={cn("rounded-lg border p-3 text-sm",
+                  acr.status === "WITHIN" ? "border-leaf-200 bg-leaf-50 text-ink" : acr.enforcement === "BLOCK" ? "border-red-300 bg-red-50 text-red-900" : "border-amber-300 bg-amber-50 text-amber-900")}>
+                  <p className="font-medium">
+                    ACR {acr.season}: {acr.status === "NO_LAND"
+                      ? "the limit is per acre and this farmer has no cultivated area recorded"
+                      : `bought ${acr.used} of ${acr.limit}${acr.basis === "PER_ACRE" ? ` (${acr.acres} acres)` : ""}; ${acr.status === "OVER" ? "this sale goes over the limit" : `${acr.remaining_after} left after this sale`}`}
+                  </p>
+                  {acr.status !== "WITHIN" && (
+                    <p className="text-xs mt-0.5">
+                      {acr.enforcement === "BLOCK" ? "Posting will be refused unless a Super Admin or Branch Admin approves an exception." : "The sale can be posted; it will show on the ACR report."}
+                    </p>
+                  )}
+                </div>
+              )}
 
               {/* Quantities & pricing */}
               <div className="grid grid-cols-2 gap-4">

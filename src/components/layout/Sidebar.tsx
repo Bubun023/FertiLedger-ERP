@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { cn } from "@/lib/utils";
-import { LayoutDashboard, Users, Package, Warehouse, FileCheck, ShoppingCart, Truck, ReceiptText, FileText, ArrowLeftRight, ClipboardList, BookOpen, CreditCard, Building2, PiggyBank, BarChart3, ScrollText, RefreshCcw, Settings, Shield, FileSearch, ChevronDown, ChevronRight, Sprout, Boxes, FilePlus2, Banknote, Calculator, AlertCircle, Upload, PackageCheck, CalendarCheck, AlertOctagon, Network, Undo2, Fingerprint, Store } from "lucide-react";
+import { LayoutDashboard, Users, Package, Warehouse, FileCheck, ShoppingCart, Truck, ReceiptText, FileText, ArrowLeftRight, ClipboardList, BookOpen, CreditCard, Building2, PiggyBank, BarChart3, ScrollText, RefreshCcw, Settings, Shield, FileSearch, ChevronDown, ChevronRight, Sprout, Boxes, FilePlus2, Banknote, Calculator, AlertCircle, Upload, PackageCheck, CalendarCheck, AlertOctagon, Network, Undo2, Fingerprint, Store, Gauge } from "lucide-react";
 import { useState } from "react";
 
 // ─── Nav structure ─────────────────────────────────────────────────────────
@@ -120,6 +120,7 @@ const NAV_GROUPS: NavGroup[] = [
       { label: "Reconciliation",    href: "/fms/reconciliation",    icon: RefreshCcw },
       { label: "Cancel & Reissue",  href: "/fms/reissue",           icon: AlertCircle },
       { label: "Subsidy Claims",    href: "/fms/subsidy",           icon: Banknote },
+      { label: "ACR Limits",        href: "/fms/acr",               icon: Gauge },
     ],
   },
   {

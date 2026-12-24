@@ -95,9 +95,9 @@ SELECT t_eq('every tenant table has the read-only guard (missing = 0)', (
      AND NOT EXISTS (SELECT 1 FROM pg_trigger g WHERE g.tgrelid = ('public.' || quote_ident(c.table_name))::regclass AND g.tgname = 'a_readonly_guard')), 0);
 
 -- 2. EVERY POSTING / APPROVAL FUNCTION CHECKS A PERMISSION --------------------------------------
--- 54 since migration 072 (confirm / reserve / release a sales order, MFMS DD number)
-SELECT t_eq('all 54 posting/approval functions carry require_permission', (
-  SELECT COUNT(*) FROM pg_proc WHERE pronamespace = 'public'::regnamespace AND prosrc LIKE '%require_permission(%' AND proname <> 'require_permission'), 54);
+-- 54 since migration 072 (confirm / reserve / release a sales order, MFMS DD number); 56 since 074 (ACR seasons and limits)
+SELECT t_eq('all 56 posting/approval functions carry require_permission', (
+  SELECT COUNT(*) FROM pg_proc WHERE pronamespace = 'public'::regnamespace AND prosrc LIKE '%require_permission(%' AND proname <> 'require_permission'), 56);
 
 -- 3. THE MATRIX (has_permission as each role) ----------------------------------------------------
 SET ROLE authenticated;
