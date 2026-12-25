@@ -10,7 +10,8 @@ import { getBalanceSheet, getAccountLedger, getPartyStatement, getStockValuation
 
 const ids = {} as Record<string, string>;
 let stock: Awaited<ReturnType<typeof seedStock>>;
-const tomorrow = new Date(Date.now() + 86400000).toISOString().slice(0, 10);
+// two days ahead: between midnight and 05:30 in India, UTC tomorrow is already today there
+const tomorrow = new Date(Date.now() + 2 * 86400000).toISOString().slice(0, 10);
 const r2 = (n: number) => Math.round(n * 100) / 100;
 
 function ok<T extends object>(r: T | { error: string }): T {

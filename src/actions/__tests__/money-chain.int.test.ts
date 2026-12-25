@@ -161,9 +161,12 @@ describe("purchase -> sale -> receipt -> credit note", () => {
     // ...less customer receipts not yet allocated to an invoice (advances also reduce Debtors)
     const rc = await admin.from("payment_receipts").select("id, amount").eq("tenant_id", ids.tenant).eq("status", "POSTED").eq("receipt_type", "RECEIPT");
     const al = await admin.from("receipt_allocations").select("allocated_amount").eq("tenant_id", ids.tenant).eq("invoice_type", "SALES_INVOICE");
-    const advances = (rc.data ?? []).reduce((a, r) => a + Number(r.amount), 0) - (al.data ?? []).reduce((a, r) => a + Number(r.allocated_amount), 0);
-    // ...plus customer balances brought forward at go-live (carried on the party ledger, not on any invoice)
-    const ob = await admin.from("journal_vouchers").select("id").eq("tenant_id", ids.tenant).eq("reference_type", "OPENING_BALANCE");
+    // a bounced / given back cheque brought no money (its receipt stays posted, reversed by another voucher)
+    const dead = await admin.from("cheque_diary").select("receipt_id").eq("tenant_id", ids.tenant).in("status", ["BOUNCED", "GIVEN_BACK"]);
+    const deadIds = new Set((dead.data ?? []).map((d) => d.receipt_id));
+    const advances = (rc.data ?? []).filter((r) => !deadIds.has(r.id)).reduce((a, r) => a + Number(r.amount), 0) - (al.data ?? []).reduce((a, r) => a + Number(r.allocated_amount), 0);
+    // ...plus what sits on the party ledger but on no invoice: balances brought forward at go-live, bank charges of returned cheques
+    const ob = await admin.from("journal_vouchers").select("id").eq("tenant_id", ids.tenant).in("reference_type", ["OPENING_BALANCE", "CHEQUE_CHARGES"]);
     const debtorAcct = (await admin.from("chart_of_accounts").select("id").eq("tenant_id", ids.tenant).eq("account_code", "1010").single()).data!.id;
     const obLines = (ob.data ?? []).length === 0 ? [] : (await admin.from("journal_voucher_lines").select("debit_amount, credit_amount")
       .eq("tenant_id", ids.tenant).eq("account_id", debtorAcct).in("voucher_id", (ob.data ?? []).map((v) => v.id))).data ?? [];

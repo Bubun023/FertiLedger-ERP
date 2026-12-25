@@ -1,6 +1,7 @@
 "use server";
 
 import { createClient } from "@/lib/supabase/server";
+import { selectInChunks } from "@/lib/in-chunks";
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import { getUserContext } from "./context";
@@ -120,13 +121,12 @@ export async function getStockBalance(productId?: string, locationId?: string) {
 
     const uniq = (xs: (string | null)[]) => Array.from(new Set(xs.filter((x): x is string => !!x)));
     const [prods, locs, batches] = await Promise.all([
-      supabase.from("products").select("id, name, product_code, unit_of_measure").in("id", uniq(rows.map((r) => r.product_id))),
-      supabase.from("locations").select("id, name, code").in("id", uniq(rows.map((r) => r.location_id))),
-      supabase.from("batch_register").select("id, batch_number, expiry_date").in("id", uniq(rows.map((r) => r.batch_id))),
+      selectInChunks(uniq(rows.map((r) => r.product_id)), (part) => supabase.from("products").select("id, name, product_code, unit_of_measure").in("id", part)),
+      selectInChunks(uniq(rows.map((r) => r.location_id)), (part) => supabase.from("locations").select("id, name, code").in("id", part)),
+      selectInChunks(uniq(rows.map((r) => r.batch_id)), (part) => supabase.from("batch_register").select("id, batch_number, expiry_date").in("id", part)),
     ]);
-    for (const r of [prods, locs, batches]) if (r.error) throw new Error(r.error.message);
     const byId = <T extends { id: string }>(xs: T[] | null) => new Map((xs ?? []).map((x) => [x.id, x]));
-    const P = byId(prods.data), L = byId(locs.data), B = byId(batches.data);
+    const P = byId(prods), L = byId(locs), B = byId(batches);
 
     return rows.map((r) => ({
       ...r,

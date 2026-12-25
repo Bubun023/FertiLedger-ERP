@@ -43,7 +43,7 @@ export default function AllocateDialog({ receiptId, onClose, onSaved }: { receip
       const rows = Object.entries(amounts).map(([invoiceId, v]) => ({ invoiceId, amount: Number(v) || 0 }));
       const r = await saveReceiptAllocations(receiptId, rows);
       if (r.error) { toast.error(r.error); return; }
-      toast.success(rows.some((x) => x.amount > 0) ? 'Allocation saved.' : 'Allocation cleared - will settle oldest-first on posting.');
+      toast.success(info?.receipt?.posted ? 'Set against the invoices.' : rows.some((x) => x.amount > 0) ? 'Allocation saved.' : 'Allocation cleared - will settle oldest-first on posting.');
       onSaved(total);
     });
   }
@@ -54,7 +54,7 @@ export default function AllocateDialog({ receiptId, onClose, onSaved }: { receip
         <div className="flex items-center justify-between border-b px-5 py-3">
           <div>
             <div className="font-semibold">Allocate {info?.receipt?.receipt_no ?? ''}</div>
-            {info?.receipt && <div className="text-xs text-slate-500">{info.receipt.party_name} · {info.receipt.type === 'RECEIPT' ? 'received' : 'paid'} {formatCurrency(receiptAmount)}</div>}
+            {info?.receipt && <div className="text-xs text-slate-500">{info.receipt.party_name} · {info.receipt.posted ? 'unused' : info.receipt.type === 'RECEIPT' ? 'received' : 'paid'} {formatCurrency(receiptAmount)}</div>}
           </div>
           <button onClick={onClose} aria-label="Close"><X size={18} /></button>
         </div>
@@ -94,7 +94,7 @@ export default function AllocateDialog({ receiptId, onClose, onSaved }: { receip
                   {left < 0 ? `Over by ${formatCurrency(-left)}` : left > 0 ? `${formatCurrency(left)} will stay on account as an advance` : 'Fully allocated'}
                 </span>
               </div>
-              <p className="text-xs text-slate-500">If you save nothing, posting settles the oldest invoices first automatically.</p>
+              <p className="text-xs text-slate-500">{info.receipt?.posted ? 'Once saved, an amount set against an invoice stays there.' : 'If you save nothing, posting settles the oldest invoices first automatically.'}</p>
             </>
           )}
         </div>

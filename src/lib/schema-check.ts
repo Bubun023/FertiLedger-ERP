@@ -21,6 +21,8 @@ export const SCHEMA_PROBES: SchemaProbe[] = [
   { migration: "075", what: "Daily work and tasks",                      table: "work_tasks",                 column: "id" },
   { migration: "076", what: "Party approval and GST names",              table: "parties",                    column: "approval_status" },
   { migration: "076", what: "Party documents",                           table: "party_documents",            column: "id" },
+  { migration: "077", what: "Receipt series and paper MR numbers",       table: "payment_receipts",           column: "receipt_purpose" },
+  { migration: "077", what: "Cheque diary",                              table: "cheque_diary",               column: "id" },
 ];
 
 export type ProbeStatus = "OK" | "MISSING" | "ERROR";

@@ -73,12 +73,13 @@ describe("manual receipt allocation", () => {
     expect((await outstanding(ids.older)) + (await outstanding(ids.newer))).toBe(3150 + 1150 - 1000);
   });
 
-  it("a posted receipt can no longer be allocated, and a viewer cannot allocate", async () => {
+  it("a posted receipt cannot be allocated beyond its unused amount, and a viewer cannot allocate", async () => {
     const rc = await receipt(100, "5");
     actAs("viewer");
     expect((await saveReceiptAllocations(rc, [{ invoiceId: ids.older, amount: 100 }])).error ?? "").toBeTruthy();
     actAs("admin");
     mustSucceed(await postPaymentReceipt(rc), "post");
-    expect((await saveReceiptAllocations(rc, [{ invoiceId: ids.older, amount: 100 }])).error ?? "").toMatch(/draft/i);
+    // posting settled the whole 100 already (an unused part could still be set against invoices, migration 077)
+    expect((await saveReceiptAllocations(rc, [{ invoiceId: ids.older, amount: 100 }])).error ?? "").toMatch(/more than/i);
   });
 });

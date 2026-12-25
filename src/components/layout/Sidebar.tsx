@@ -97,6 +97,7 @@ const NAV_GROUPS: NavGroup[] = [
       { label: "Chart of Accounts",  href: "/accounting/accounts",    icon: BookOpen },
       { label: "Vouchers",           href: "/accounting/vouchers",    icon: ScrollText },
       { label: "Receipts",           href: "/accounting/receipts",    icon: CreditCard },
+      { label: "Cheque Diary",       href: "/accounting/cheques",     icon: ScrollText },
       { label: "Scheme Settlements", href: "/accounting/settlements", icon: Banknote },
       { label: "AR — Receivables",   href: "/accounting/ar",          icon: Building2 },
       { label: "AP — Payables",      href: "/accounting/ap",          icon: PiggyBank },

@@ -1,6 +1,7 @@
 "use server";
 
 import { createClient } from "@/lib/supabase/server";
+import { selectInChunks } from "@/lib/in-chunks";
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import { getUserContext, writeAuditLog } from "./context";
@@ -56,11 +57,10 @@ export async function getJournalLookups() {
 
   const batchIds = Array.from(new Set((bal.data ?? []).map((b) => b.batch_id as string)));
   const batches = new Map<string, { batch_number: string; unit_cost: number; expiry_date: string | null }>();
-  if (batchIds.length) {
-    const { data, error } = await supabase.from("batch_register")
-      .select("id, batch_number, landing_cost_per_unit, purchase_rate, expiry_date").in("id", batchIds);
-    if (error) throw new Error(error.message);
-    for (const b of data ?? []) batches.set(b.id, { batch_number: b.batch_number, unit_cost: Number(b.landing_cost_per_unit ?? b.purchase_rate ?? 0), expiry_date: b.expiry_date });
+  {
+    const data = await selectInChunks(batchIds, (part) => supabase.from("batch_register")
+      .select("id, batch_number, landing_cost_per_unit, purchase_rate, expiry_date").in("id", part));
+    for (const b of data) batches.set(b.id, { batch_number: b.batch_number, unit_cost: Number(b.landing_cost_per_unit ?? b.purchase_rate ?? 0), expiry_date: b.expiry_date });
   }
   const names = new Map((prods.data ?? []).map((p) => [p.id, p.name as string]));
   const stock: JournalStockBatch[] = (bal.data ?? []).flatMap((r) => {

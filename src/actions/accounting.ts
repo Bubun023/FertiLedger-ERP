@@ -4,6 +4,8 @@ import { z } from 'zod';
 import { revalidatePath } from 'next/cache';
 import { createClient } from '@/lib/supabase/server';
 import { getUserContext, writeAuditLog } from '@/actions/context';
+import { dbErrorMessage } from '@/lib/db-error';
+import { isChequeMode } from '@/lib/receipts';
 
 // ============================================================================
 // SCHEMAS
@@ -46,10 +48,14 @@ const createJVSchema = z.object({
 }, { message: 'Voucher does not balance — total debit must equal total credit' });
 
 const receiptSchema = z.object({
-  receipt_no:      z.string().min(2, 'Receipt number is required'),
+  receipt_no:      z.string().max(30).optional().nullable(),   // left empty: the database gives the next number of the series
   receipt_date:    z.string().min(1, 'Receipt date is required'),
   receipt_type:    z.enum(['RECEIPT', 'PAYMENT']),
-  party_id:        z.string().uuid('Select a party'),
+  receipt_purpose: z.enum(['INVOICE', 'ADVANCE', 'UNIDENTIFIED']).optional().default('INVOICE'),
+  mr_no:           z.string().max(30).optional().nullable(),
+  bank_branch:     z.string().max(100).optional().nullable(),
+  sales_order_id:  z.string().uuid().optional().nullable().or(z.literal('')),
+  party_id:        z.string().uuid('Select a party').optional().nullable().or(z.literal('')),
   bank_account_id: z.string().uuid().optional().nullable().or(z.literal('')),
   payment_mode:    z.enum(['CASH', 'CHEQUE', 'NEFT', 'RTGS', 'IMPS', 'UPI', 'DD', 'OTHER']),
   amount:          z.coerce.number().positive('Amount must be greater than 0'),
@@ -58,11 +64,20 @@ const receiptSchema = z.object({
   bank_name:       z.string().optional().nullable(),
   utr_no:          z.string().optional().nullable(),
   narration:       z.string().optional().nullable(),
+}).superRefine((d, c) => {
+  const bad = (message: string) => c.addIssue({ code: z.ZodIssueCode.custom, message });
+  if (d.receipt_purpose === 'UNIDENTIFIED') { if (d.party_id) bad('Unidentified money has no party'); }
+  else if (!d.party_id) bad('Select a party');
+  if (d.receipt_type === 'RECEIPT' && isChequeMode(d.payment_mode)) {
+    if (!/^\d{6}$/.test((d.cheque_no ?? '').replace(/\s/g, ''))) bad('Enter the 6-digit cheque / DD number');
+    else if (!d.cheque_date) bad('Enter the date written on the cheque / DD');
+    else if (!d.bank_name?.trim()) bad('Enter the bank the cheque / DD is drawn on');
+  }
 });
 
 export type CreateAccountInput  = z.infer<typeof accountSchema>;
 export type CreateJVInput       = z.infer<typeof createJVSchema>;
-export type CreateReceiptInput  = z.infer<typeof receiptSchema>;
+export type CreateReceiptInput  = z.input<typeof receiptSchema>;
 
 // ============================================================================
 // CHART OF ACCOUNTS
@@ -161,6 +176,7 @@ export async function seedSystemAccounts() {
     // Assets
     { code: '1001', name: 'Cash in Hand',           type: 'ASSET',     group: 'Current Assets',  ctrl: 'CASH'     },
     { code: '1002', name: 'Bank Account',            type: 'ASSET',     group: 'Current Assets',  ctrl: 'BANK'     },
+    { code: '1003', name: 'Cheques in Hand',         type: 'ASSET',     group: 'Current Assets',  ctrl: null       },
     { code: '1010', name: 'Sundry Debtors',          type: 'ASSET',     group: 'Current Assets',  ctrl: 'DEBTOR'   },
     { code: '1020', name: 'Stock in Hand',           type: 'ASSET',     group: 'Current Assets',  ctrl: 'STOCK'    },
     { code: '1030', name: 'Advance to Suppliers',    type: 'ASSET',     group: 'Current Assets',  ctrl: null       },
@@ -174,6 +190,7 @@ export async function seedSystemAccounts() {
     { code: '2011', name: 'GST Payable (SGST)',      type: 'LIABILITY', group: 'Tax Liabilities',  ctrl: 'TAX'     },
     { code: '2012', name: 'GST Payable (IGST)',      type: 'LIABILITY', group: 'Tax Liabilities',  ctrl: 'TAX'     },
     { code: '2020', name: 'Advance from Customers',  type: 'LIABILITY', group: 'Current Liabilities', ctrl: null  },
+    { code: '2025', name: 'Unidentified Receipts',   type: 'LIABILITY', group: 'Current Liabilities', ctrl: null  },
     { code: '2100', name: 'Capital Account',         type: 'EQUITY',    group: 'Equity',           ctrl: null      },
     { code: '2110', name: 'Retained Earnings',       type: 'EQUITY',    group: 'Equity',           ctrl: null      },
     // Income
@@ -191,6 +208,7 @@ export async function seedSystemAccounts() {
     { code: '4020', name: 'Salaries & Wages',        type: 'EXPENSE',   group: 'Indirect Expenses',ctrl: null      },
     { code: '4030', name: 'Rent & Rates',            type: 'EXPENSE',   group: 'Indirect Expenses',ctrl: null      },
     { code: '4050', name: 'Transit Loss / Stock Shortage', type: 'EXPENSE', group: 'Indirect Expenses', ctrl: null },
+    { code: '4060', name: 'Bank Charges',            type: 'EXPENSE',   group: 'Indirect Expenses',ctrl: null      },
     { code: '4040', name: 'GST Input Credit (CGST)', type: 'ASSET',     group: 'Tax Assets',       ctrl: 'TAX'     },
     { code: '4041', name: 'GST Input Credit (SGST)', type: 'ASSET',     group: 'Tax Assets',       ctrl: 'TAX'     },
     { code: '4042', name: 'GST Input Credit (IGST)', type: 'ASSET',     group: 'Tax Assets',       ctrl: 'TAX'     },
@@ -328,12 +346,16 @@ export async function getPaymentReceipts() {
     .from('payment_receipts')
     .select(`
       *,
-      party:parties(id, name, gstin, party_type),
+      party:parties(id, name, display_name, gstin, party_type),
+      sales_order:sales_orders(id, order_number),
+      cheque:cheque_diary(status),
       bank_account:chart_of_accounts!payment_receipts_bank_account_id_fkey(id, account_code, account_name),
       allocations:receipt_allocations(id, invoice_type, invoice_id, allocated_amount)
     `)
     .eq('tenant_id', ctx.tenantId)
-    .order('receipt_date', { ascending: false });
+    .eq('organisation_id', ctx.organisationId)
+    .order('receipt_date', { ascending: false })
+    .order('created_at', { ascending: false });
 
   if (error) throw new Error(error.message);
   return data ?? [];
@@ -353,10 +375,14 @@ export async function createPaymentReceipt(input: CreateReceiptInput) {
       tenant_id:       ctx.tenantId,
       organisation_id: ctx.organisationId,
       branch_id:       ctx.branchId,
-      receipt_no:      d.receipt_no.trim().toUpperCase(),
+      receipt_no:      d.receipt_no?.trim().toUpperCase() || null,
+      receipt_purpose: d.receipt_purpose,
+      mr_no:           d.mr_no || null,
+      bank_branch:     d.bank_branch || null,
+      sales_order_id:  d.sales_order_id || null,
       receipt_date:    d.receipt_date,
       receipt_type:    d.receipt_type,
-      party_id:        d.party_id,
+      party_id:        d.party_id || null,
       bank_account_id: d.bank_account_id || null,
       payment_mode:    d.payment_mode,
       amount:          d.amount,
@@ -372,7 +398,7 @@ export async function createPaymentReceipt(input: CreateReceiptInput) {
     .select()
     .single();
 
-  if (error) return { success: false, error: error.message };
+  if (error) return { success: false, error: dbErrorMessage(new Error(error.message), 'Could not save') };
 
   await writeAuditLog({ ctx, action: 'INSERT', tableName: 'payment_receipts', recordId: data.id, newValues: { receipt_no: data.receipt_no } });
   revalidatePath('/accounting/receipts');
@@ -381,7 +407,9 @@ export async function createPaymentReceipt(input: CreateReceiptInput) {
 
 /**
  * Posts a DRAFT receipt/payment. If no allocations were recorded, the amount is
- * automatically allocated oldest-due-first to the party's outstanding invoices.
+ * automatically allocated oldest-due-first to the party's outstanding invoices
+ * (not for an advance or for unidentified money: those are allocated later).
+ * A cheque / DD received is debited to Cheques in Hand by the database, not to the bank.
  * Everything else (journal, invoice outstanding update) happens atomically in
  * rpc_post_payment_receipt (migrations 030/037).
  */
@@ -391,7 +419,7 @@ export async function postPaymentReceipt(receiptId: string) {
 
   const { data: rc, error: rcErr } = await supabase
     .from('payment_receipts')
-    .select('id, receipt_type, party_id, amount, payment_mode, bank_account_id, status')
+    .select('id, receipt_type, receipt_purpose, party_id, amount, payment_mode, bank_account_id, status')
     .eq('id', receiptId)
     .eq('tenant_id', ctx.tenantId)
     .single();
@@ -415,7 +443,7 @@ export async function postPaymentReceipt(receiptId: string) {
     .from('receipt_allocations')
     .select('id', { count: 'exact', head: true })
     .eq('receipt_id', receiptId);
-  if (!count) {
+  if (!count && rc.receipt_purpose === 'INVOICE') {
     const isReceipt = rc.receipt_type === 'RECEIPT';
     const { data: invs } = await supabase
       .from(isReceipt ? 'sales_invoices' : 'purchase_invoices')
@@ -459,6 +487,50 @@ export async function postPaymentReceipt(receiptId: string) {
   revalidatePath('/accounting/ar');
   revalidatePath('/accounting/ap');
   revalidatePath('/accounting/trial-balance');
+  return { success: true };
+}
+
+/** A draft entered by mistake: the number stays on file as cancelled. */
+export async function cancelDraftReceipt(receiptId: string): Promise<{ success: boolean; error?: string }> {
+  const ctx = await getUserContext();
+  const { data, error } = await createClient().from('payment_receipts').update({ status: 'CANCELLED', updated_by: ctx.userId })
+    .eq('id', receiptId).eq('tenant_id', ctx.tenantId).eq('status', 'DRAFT').select('id');
+  if (error) return { success: false, error: error.message };
+  if (!data?.length) return { success: false, error: 'Only a draft can be cancelled.' };
+  await writeAuditLog({ ctx, action: 'CANCEL', tableName: 'payment_receipts', recordId: receiptId, newValues: { status: 'CANCELLED' } });
+  revalidatePath('/accounting/receipts');
+  return { success: true };
+}
+
+/** Books unidentified money to the party who paid it (DR 2025 / CR debtors). */
+export async function identifyReceipt(receiptId: string, input: { party_id: string; date: string; note: string }): Promise<{ success: boolean; error?: string }> {
+  const p = z.object({ party_id: z.string().uuid('Choose the party who paid'), date: z.string().min(1, 'Enter the date'),
+    note: z.string().trim().min(10, 'Write the proof seen (at least 10 characters)').max(500) }).safeParse(input);
+  if (!p.success) return { success: false, error: p.error.issues[0]?.message };
+  const ctx = await getUserContext();
+  const { error } = await createClient().rpc('identify_receipt', { p_receipt: receiptId, p_party: p.data.party_id, p_date: p.data.date, p_note: p.data.note });
+  if (error) return { success: false, error: dbErrorMessage(new Error(error.message), 'Could not save') };
+  await writeAuditLog({ ctx, action: 'POST', tableName: 'payment_receipts', recordId: receiptId, newValues: { identified_party: p.data.party_id }, reason: p.data.note });
+  for (const path of ['/accounting/receipts', '/accounting/ar', '/daily']) revalidatePath(path);
+  return { success: true };
+}
+
+/** Sales orders of a party that an advance can be linked to. */
+export async function loadPartyOrders(partyId: string): Promise<{ id: string; order_number: string; order_date: string }[]> {
+  const ctx = await getUserContext();
+  const { data, error } = await createClient().from('sales_orders').select('id, order_number, order_date')
+    .eq('tenant_id', ctx.tenantId).eq('organisation_id', ctx.organisationId).eq('customer_id', partyId).neq('status', 'CANCELLED')
+    .order('order_date', { ascending: false }).limit(50);
+  if (error) throw new Error(error.message);
+  return data ?? [];
+}
+
+export async function linkReceiptOrder(receiptId: string, orderId: string | null): Promise<{ success: boolean; error?: string }> {
+  const ctx = await getUserContext();
+  const { error } = await createClient().rpc('link_receipt_order', { p_receipt: receiptId, p_order: orderId || null });
+  if (error) return { success: false, error: dbErrorMessage(new Error(error.message), 'Could not save') };
+  await writeAuditLog({ ctx, action: 'UPDATE', tableName: 'payment_receipts', recordId: receiptId, newValues: { sales_order_id: orderId } });
+  revalidatePath('/accounting/receipts');
   return { success: true };
 }
 
