@@ -20,6 +20,7 @@ import {
 } from "lucide-react";
 import { formatDate, formatCurrency } from "@/lib/utils";
 import type { FormLookups } from "@/actions/lookups";
+import CreditNotice from "@/components/sales/CreditNotice";
 import LookupSelect, { partyOptions, locationOptions, productOptions } from "@/components/forms/LookupSelect";
 import { toast } from "sonner";
 import {
@@ -608,6 +609,7 @@ export default function SalesOrdersClient({
                   <LookupSelect required value={customerId} onChange={pickCustomer}
                     options={partyOptions(lookups.parties.filter((p) => p.isCustomer))} placeholder="Choose customer…" />
                 </div>
+                {customerId && <div className="col-span-2"><CreditNotice partyId={customerId} amount={totals.total} what="order" /></div>}
                 <div>
                   <label className="form-label">Customer Name</label>
                   <input

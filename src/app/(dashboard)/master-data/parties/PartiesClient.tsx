@@ -476,7 +476,7 @@ function PartySlideOver({ isOpen, editItem, onClose, canVerify }: {
                 <Field id="p-email" label="Email" error={fe.email} className="col-span-2">
                   <input id="p-email" name="email" type="email" defaultValue={editItem?.email ?? ""} className="input w-full" />
                 </Field>
-                <Field id="p-credit_limit" label="Credit limit (₹)" error={fe.credit_limit}>
+                <Field id="p-credit_limit" label="Credit limit (₹)" hint="0 = no limit set, sales are not checked" error={fe.credit_limit}>
                   <input id="p-credit_limit" name="credit_limit" type="number" min={0} step={100}
                          defaultValue={editItem?.credit_limit ?? 0} className="input w-full" />
                 </Field>
@@ -484,6 +484,10 @@ function PartySlideOver({ isOpen, editItem, onClose, canVerify }: {
                   <input id="p-credit_days" name="credit_days" type="number" min={0} max={365}
                          defaultValue={editItem?.credit_days ?? 0} className="input w-full" />
                 </Field>
+                <label className="col-span-2 flex items-center gap-2 text-sm cursor-pointer select-none">
+                  <input type="checkbox" name="credit_cash_only" value="true" defaultChecked={editItem?.credit_cash_only ?? false} className="h-4 w-4 rounded border-surface-border text-leaf-600" />
+                  Cash only: no credit for this party (the limit is ignored)
+                </label>
               </div>
             </Section>
 

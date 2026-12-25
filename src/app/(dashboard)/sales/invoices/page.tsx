@@ -13,14 +13,15 @@ const CF_TYPES = ["CF_DEPOT", "THIRD_PARTY", "COMPANY_DEPOT"];
 const UNSALEABLE = ["DAMAGED", "EXPIRED", "QUARANTINE", "IN_TRANSIT"];
 
 export default async function SalesInvoicesPage({ searchParams }: { searchParams?: { order?: string } }) {
-  try { await getUserContext(); } catch { redirect("/login"); }
+  let role: string | null;
+  try { role = (await getUserContext()).roleName; } catch { redirect("/login"); }
   const [invoices, receivables, parties, locations, products, companyState, orders, mfmsPending] = await Promise.all([
     getSalesInvoices(), getCustomerReceivables(), getParties(), getLocations(), getProducts(), getCompanyStateCode(),
     getOrdersToInvoice(), getMfmsDdPending(),
   ]);
 
   type P = { id: string; name: string; display_name: string | null; party_type: string; is_customer: boolean | null; gstin: string | null; phone: string | null;
-             address: string | null; fert_authorization: string | null; state_code: string | null };
+             address: string | null; fert_authorization: string | null; state_code: string | null; credit_days: number | null };
   type L = { id: string; name: string; code: string | null; location_type: string; ownership: string | null; is_retail_counter: boolean | null };
   type Pr = { id: string; name: string; product_code: string | null; hsn_code: string | null; unit_of_measure: string;
               gst_rate: number | null; selling_price: number | null; mrp: number | null; category: string; units_per_case: number | null };
@@ -29,7 +30,7 @@ export default async function SalesInvoicesPage({ searchParams }: { searchParams
     customers: (parties as P[])
       .filter((p) => p.is_customer || ["CUSTOMER", "BOTH"].includes(p.party_type))
       .map((p) => ({ id: p.id, name: p.display_name ?? p.name, gstin: p.gstin, phone: p.phone, address: p.address, fertAuthorization: p.fert_authorization,
-                     stateCode: p.state_code })),
+                     stateCode: p.state_code, creditDays: p.credit_days ?? 0 })),
     companyState,
     locations: (locations as L[])
       .filter((l) => !UNSALEABLE.includes(l.location_type))
@@ -49,5 +50,6 @@ export default async function SalesInvoicesPage({ searchParams }: { searchParams
     orders={orders}
     mfmsPending={mfmsPending}
     initialOrderId={searchParams?.order}
+    isAdmin={role === "SUPER_ADMIN" || role === "BRANCH_ADMIN"}
   />;
 }

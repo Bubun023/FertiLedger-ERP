@@ -250,4 +250,5 @@ SELECT set_config('request.jwt.claim.sub', :VW, false);
 SELECT t_eq('viewer reads the diary', (SELECT count(*) FROM vw_cheque_diary), 3);
 SELECT t_fails('viewer cannot deposit', format('SELECT deposit_cheque(%L, %L, CURRENT_DATE)', :'q3', :'bank'), 'permission');
 RESET ROLE;
+DROP FUNCTION public.t_eq(text,numeric,numeric), public.t_fails(text,text,text), public.t_bal(text);
 SELECT 'e2e_receipts: ALL PASSED' AS result;

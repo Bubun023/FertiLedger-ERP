@@ -42,6 +42,7 @@ function buildBreadcrumbs(pathname: string): string[] {
     "vouchers":      "Vouchers",
     "receipts":      "Receipts",
     cheques: "Cheque Diary",
+    credit: "Credit Control",
     "settlements":   "Settlements",
     "ar":            "AR — Receivables",
     "ap":            "AP — Payables",

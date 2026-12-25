@@ -73,6 +73,7 @@ const PartySchema = z.object({
   // Credit terms
   credit_limit:           z.number().min(0).default(0),
   credit_days:            z.number().int().min(0).max(365).default(0),
+  credit_cash_only:       z.boolean().default(false),
   payment_terms_text:     opt(200),
 
   // MFMS / FMS identifiers
@@ -97,7 +98,7 @@ const TEXT_FIELDS = [
   "trade_licence_no",
 ] as const;
 const FLAG_FIELDS = [
-  "is_customer", "is_supplier", "is_cf_agent", "is_transporter", "is_wholesaler_licensed", "is_retailer_licensed", "is_institutional",
+  "is_customer", "is_supplier", "is_cf_agent", "is_transporter", "is_wholesaler_licensed", "is_retailer_licensed", "is_institutional", "credit_cash_only",
 ] as const;
 
 type Parsed = { row: Record<string, unknown>; loaApplicable: boolean; loas: LoaInput[]; loaPending: boolean };
@@ -148,7 +149,7 @@ function readPartyForm(fd: FormData): { fieldErrors: Record<string, string[]> } 
       phone: nz(d.phone), alt_phone: nz(d.alt_phone), email: nz(d.email), website: nz(d.website),
       addr_village: nz(d.addr_village), post_office: nz(d.post_office), police_station: nz(d.police_station),
       sub_division: nz(d.sub_division), address: nz(d.address), state: nz(d.state), district: nz(d.district), pincode: nz(d.pincode),
-      credit_limit: d.credit_limit, credit_days: d.credit_days, payment_terms_text: nz(d.payment_terms_text),
+      credit_limit: d.credit_limit, credit_days: d.credit_days, credit_cash_only: d.credit_cash_only, payment_terms_text: nz(d.payment_terms_text),
       mfms_id: nz(d.mfms_id), fms_dealer_id: nz(d.fms_dealer_id), fms_retailer_id: nz(d.fms_retailer_id),
       loa_applicable: loa.applicable,
       place_of_business: nz(d.place_of_business), phone_contact: nz(d.phone_contact), alt_phone_contact: nz(d.alt_phone_contact),
@@ -348,7 +349,7 @@ export type PartyRecord = {
   phone: string | null; alt_phone: string | null; email: string | null; website: string | null;
   addr_village: string | null; post_office: string | null; police_station: string | null; sub_division: string | null;
   address: string | null; state: string | null; district: string | null; pincode: string | null;
-  credit_limit: number; credit_days: number; payment_terms_text: string | null;
+  credit_limit: number; credit_days: number; credit_cash_only: boolean; payment_terms_text: string | null;
   mfms_id: string | null; fms_dealer_id: string | null; fms_retailer_id: string | null;
   loa_applicable: boolean; is_active: boolean; created_at: string;
   place_of_business: string | null; phone_contact: string | null; alt_phone_contact: string | null; gst_name: string | null;
@@ -366,7 +367,7 @@ export async function getParties(includeArchived = false): Promise<PartyRecord[]
 
     let query = supabase
       .from("parties")
-      .select("id,name,display_name,proprietor_name,code,alias,party_type,is_customer,is_supplier,is_cf_agent,is_transporter,is_wholesaler_licensed,is_retailer_licensed,fert_authorization,gstin,gst_status,pan,state_code,place_of_supply,gst_concern_name,gst_proprietor_name,gst_address,phone,alt_phone,email,website,addr_village,post_office,police_station,sub_division,address,state,district,pincode,credit_limit,credit_days,payment_terms_text,mfms_id,fms_dealer_id,fms_retailer_id,loa_applicable,is_active,created_at,place_of_business,phone_contact,alt_phone_contact,gst_name,verification_mode,trade_licence_no,approval_status,approval_note,approved_at," +
+      .select("id,name,display_name,proprietor_name,code,alias,party_type,is_customer,is_supplier,is_cf_agent,is_transporter,is_wholesaler_licensed,is_retailer_licensed,fert_authorization,gstin,gst_status,pan,state_code,place_of_supply,gst_concern_name,gst_proprietor_name,gst_address,phone,alt_phone,email,website,addr_village,post_office,police_station,sub_division,address,state,district,pincode,credit_limit,credit_days,credit_cash_only,payment_terms_text,mfms_id,fms_dealer_id,fms_retailer_id,loa_applicable,is_active,created_at,place_of_business,phone_contact,alt_phone_contact,gst_name,verification_mode,trade_licence_no,approval_status,approval_note,approved_at," +
         "licences!licences_party_id_fkey(id,licence_type,licence_number,valid_from,valid_to,renewal_date,verification_status,status,is_loa,is_active)")
       .eq("tenant_id", ctx.tenantId)
       .order("display_name", { ascending: true });

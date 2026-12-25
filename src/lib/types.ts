@@ -102,6 +102,7 @@ export interface Party {
   pincode: string | null;
   credit_limit: number;
   credit_days: number;
+  credit_cash_only?: boolean;
   fms_dealer_id: string | null;
   fms_retailer_id: string | null;
   is_active: boolean;

@@ -66,6 +66,7 @@ const NAV_GROUPS: NavGroup[] = [
       { label: "Quotations / Pro Forma", href: "/sales/quotations",       icon: ClipboardList },
       { label: "Sales Orders",           href: "/sales/orders",           icon: ShoppingCart },
       { label: "Tax Invoices",           href: "/sales/invoices",         icon: ReceiptText },
+      { label: "Credit Control",         href: "/sales/credit",           icon: Banknote },
       { label: "Counter Sale",           href: "/sales/counter",          icon: Store },
       { label: "Memo Sales",             href: "/sales/memo",             icon: FilePlus2 },
       { label: "Delivery Challans",      href: "/sales/delivery-challans",icon: Truck },

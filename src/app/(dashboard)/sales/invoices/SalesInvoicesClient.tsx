@@ -13,13 +13,16 @@ import { setInvoiceMfmsReceipt } from "@/actions/daily-work";
 import { describeSplit, needsSplit, splitLine } from "@/lib/case-split";
 import { getStockBalance } from "@/actions/stock-ledger";
 import { approveReinvoiceOverride } from "@/actions/sales-returns";
+import { approveCreditOverride } from "@/actions/credit";
+import { isCreditBlock } from "@/lib/credit";
+import CreditNotice from "@/components/sales/CreditNotice";
 import { formatCurrency, formatDate, cn } from "@/lib/utils";
 import { resolvePlaceOfSupply, expectedInterstate, supplyTypeMismatch } from "@/lib/gst";
 
 /* ── types ── */
 export type InvoiceFormOptions = {
   customers: { id: string; name: string; gstin: string | null; phone: string | null; address: string | null; fertAuthorization: string | null;
-               stateCode: string | null }[];
+               stateCode: string | null; creditDays: number }[];
   /** company's GST state code (organisation state code or GSTIN), null when not set up */
   companyState: string | null;
   locations: { id: string; name: string; code: string | null; isCf: boolean; isRetailCounter: boolean }[];
@@ -73,7 +76,7 @@ function blankLine(id: number): LineItem {
 }
 
 export default function SalesInvoicesClient({
-  initialInvoices, customerReceivables, options, orders, mfmsPending, initialOrderId,
+  initialInvoices, customerReceivables, options, orders, mfmsPending, initialOrderId, isAdmin,
 }: {
   initialInvoices: Invoice[];
   customerReceivables: Receivable[];
@@ -82,12 +85,15 @@ export default function SalesInvoicesClient({
   mfmsPending: MfmsDdPending[];
   /** ?order=<id>: open the form with this sales order loaded */
   initialOrderId?: string;
+  isAdmin: boolean;
 }) {
   const router = useRouter();
   const [invoices, setInvoices] = useState(initialInvoices);
   useEffect(() => setInvoices(initialInvoices), [initialInvoices]);
   const [tab, setTab] = useState<"invoices"|"receivables"|"mfms">("invoices");
   const [soId, setSoId] = useState("");
+  const [saleType, setSaleType] = useState<string>(SALE_TYPES[0]);
+  const [terms, setTerms] = useState("0");
   const counter = options.locations.find((l) => l.isRetailCounter) ?? null;
   const [statusFilter, setStatusFilter] = useState("ALL");
   const [typeFilter, setTypeFilter] = useState("ALL");
@@ -126,6 +132,9 @@ export default function SalesInvoicesClient({
     setCust(c ? { id: c.id, name: c.name, gstin: c.gstin ?? "", phone: c.phone ?? "", address: c.address ?? "" }
               : { id: "", name: "", gstin: "", phone: "", address: "" });
     setCustState(c?.stateCode ?? "");
+    // a party of the master normally buys on credit; CASH books money into the cash account and skips the credit check
+    setSaleType(c ? "CREDIT" : "CASH");
+    setTerms(String(c?.creditDays ?? 0));   // the due date, and so "past due", follows from this
   }
   function pickLocation(id: string) {
     setFromLocation(id);
@@ -243,7 +252,7 @@ export default function SalesInvoicesClient({
   const resetForm = () => {
     setLines([blankLine(1)]);
     setCust({ id: "", name: "", gstin: "", phone: "", address: "" });
-    setFromLocation(""); setShipToId(""); setPos(""); setCustState(""); setSoId("");
+    setFromLocation(""); setShipToId(""); setPos(""); setCustState(""); setSoId(""); setSaleType(SALE_TYPES[0]); setTerms("0");
   };
 
   /* ── MFMS DD number (after the sale is entered on the MFMS portal) ── */
@@ -279,6 +288,15 @@ export default function SalesInvoicesClient({
     setLines(ls => ls.map(l => l.id === id ? { ...l, [key]: val } : l));
 
   /* ── post invoice ── */
+  /** Over the credit limit: an admin may approve here with a reason, anyone else is told whom to ask. Null = not approved. */
+  async function approveCredit(id: string, message: string) {
+    if (!isAdmin) { toast.error(`${message} It is listed under Sales, Credit Control.`, { duration: 12000 }); return null; }
+    const reason = window.prompt(`${message}\n\nTo approve it, enter the reason (at least 10 characters):`);
+    if (!reason || reason.trim().length < 10) { toast.error("Not posted: a reason of at least 10 characters is required."); return null; }
+    const ok = await approveCreditOverride(id, reason);
+    if (!ok.success) { toast.error(ok.error ?? "Could not record the approval."); return null; }
+    return postSalesInvoice(id);
+  }
   function handlePost(id: string, num: string) {
     if (!confirm(`Post invoice ${num}? This will update stock ledger and cannot be undone.`)) return;
     startTransition(async () => {
@@ -313,6 +331,11 @@ export default function SalesInvoicesClient({
         const ov = await approveReinvoiceOverride(id, reason, approvalRef);
         if (!ov.success) { toast.error(ov.error); return; }
         res = await postSalesInvoice(id);
+      }
+      if (!res.success && isCreditBlock(res.error)) {
+        const again = await approveCredit(id, res.error!);
+        if (!again) return;
+        res = again;
       }
       if (res.success) {
         toast.success(`Invoice ${num} posted. Stock updated.`);
@@ -652,7 +675,7 @@ export default function SalesInvoicesClient({
                 </div>
                 <div>
                   <label className="form-label">Sale Type</label>
-                  <select name="sale_type" className="w-full border border-surface-border rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-leaf-600">
+                  <select name="sale_type" value={saleType} onChange={e => setSaleType(e.target.value)} className="w-full border border-surface-border rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-leaf-600">
                     {SALE_TYPES.map(t => <option key={t}>{t}</option>)}
                   </select>
                 </div>
@@ -666,6 +689,7 @@ export default function SalesInvoicesClient({
                     ))}
                   </select>
                 </div>
+                {cust.id && <div className="col-span-2"><CreditNotice partyId={cust.id} amount={totals.total} saleType={saleType} what="invoice" /></div>}
                 <div>
                   <label className="form-label">Customer Name</label>
                   <input name="customer_name" value={cust.name} onChange={e => setCust({ ...cust, name: e.target.value })}
@@ -743,7 +767,7 @@ export default function SalesInvoicesClient({
                 </div>
                 <div>
                   <label className="form-label">Payment Terms (days)</label>
-                  <input name="payment_terms_days" type="number" min={0} defaultValue={0}
+                  <input name="payment_terms_days" type="number" min={0} value={terms} onChange={e => setTerms(e.target.value)}
                     className="w-full border border-surface-border rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-leaf-600" />
                 </div>
                 <div>

@@ -48,6 +48,7 @@ export const CHECKLIST: { item: string; label: string; href: string; tab?: "mfms
   { item: "DRAFT_FARMER_SALES", label: "Farmer sales from earlier days still in draft",        href: "/sales/memo" },
   { item: "DRAFT_PURCHASES",    label: "Purchase invoices from earlier days still in draft",   href: "/purchases/invoices" },
   { item: "DRAFT_RECEIPTS",     label: "Receipts and payments from earlier days still in draft", href: "/accounting/receipts" },
+  { item: "CREDIT_HOLDS",       label: "Draft invoices over the credit limit, to approve",     href: "/sales/credit", urgent: true },
   { item: "CHEQUES_TO_DEPOSIT", label: "Cheques in hand to deposit",                         href: "/accounting/cheques", urgent: true },
   { item: "CHEQUES_UNCLEARED",  label: "Deposited cheques not marked cleared or returned",    href: "/accounting/cheques?tab=deposited" },
   { item: "RECEIPTS_UNIDENTIFIED", label: "Money received from a payer not known yet",         href: "/accounting/receipts?show=unidentified" },
