@@ -45,7 +45,7 @@ export const IMPORT_ENTITIES: ImportEntityDef[] = [
   },
   {
     key: "parties", label: "Customers & suppliers", atomic: false,
-    description: "Parties with GSTIN, credit terms, role flags (true/false or yes/no), address and LOAs. PAN is taken from the GSTIN when there is one. An LOA is fertilizer F + 5 digits, pesticide P..., seed S...; a fertilizer LOA needs the MFMS ID. LOAs come in unverified: an admin verifies them.",
+    description: "Parties with GSTIN, credit terms, role flags (true/false or yes/no), address and LOAs. PAN is taken from the GSTIN when there is one. An LOA is fertilizer F + 5 digits, pesticide P..., seed S...; a fertilizer LOA needs the MFMS ID. LOAs come in unverified: an admin verifies them. Imported parties wait for approval: on the Parties page choose Waiting for approval, then Approve.",
     columns: [
       { name: "name", required: true, note: "concern name as on the LOA" }, { name: "proprietor_name" }, { name: "code" }, { name: "alias" },
       { name: "party_type", required: true, kind: "enum", values: ["CUSTOMER", "SUPPLIER", "CF_AGENT", "BOTH"] },
@@ -65,10 +65,14 @@ export const IMPORT_ENTITIES: ImportEntityDef[] = [
         { name: `loa_${t}_number` }, { name: `loa_${t}_issue_date`, kind: "date" as const },
         { name: `loa_${t}_renewal_date`, kind: "date" as const }, { name: `loa_${t}_expiry_date`, kind: "date" as const },
       ]),
+      { name: "place_of_business", note: "if not the same as the village" }, { name: "phone_contact", note: "whose number it is" },
+      { name: "alt_phone" }, { name: "alt_phone_contact" },
+      { name: "verification_mode", kind: "enum", values: ["LOA", "TRADE_LICENCE_PAN", "AADHAAR_PAN"], note: "for a party without an LOA" }, { name: "trade_licence_no" },
     ],
     example: ["Green Valley Retail", "Ramesh Ghosh", "GVR", "", "CUSTOMER", "yes", "no", "no", "27AAACG2222B1Z2", "REGULAR", "", "27", "9876543210", "", "Main Road", "Maharashtra", "411001", "200000", "30", "", "", "Pune", "RETAILER",
               "Wadgaon", "Wadgaon", "Haveli", "Haveli", "1234567", "Green Valley Retail", "Ramesh Ghosh", "Main Road, Wadgaon, Pune 411001", "yes",
-              "F05189", "2024-04-01", "", "2027-03-31", "", "", "", "", "", "", "", ""],
+              "F05189", "2024-04-01", "", "2027-03-31", "", "", "", "", "", "", "", "",
+              "", "Ramesh Ghosh", "9876500000", "Shop", "", ""],
   },
   {
     key: "products", label: "Products", atomic: false,

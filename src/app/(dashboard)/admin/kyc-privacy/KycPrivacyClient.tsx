@@ -50,7 +50,7 @@ export default function KycPrivacyClient({ rights, log }: { rights: KycRights; l
   function exportLog() {
     downloadCsv(`kyc-access-log-${new Date().toISOString().slice(0, 10)}.csv`, ["When", "User", "Action", "Farmer", "Purpose", "Rows"],
       shown.map((r) => [r.created_at, r.user_name ?? r.user_id, ACTION_LABEL[r.action] ?? r.action,
-        r.farmers ? `${r.farmers.farmer_code ?? ""} ${r.farmers.first_name} ${r.farmers.last_name ?? ""}`.trim() : "", r.purpose, r.row_count]));
+        r.farmers ? `${r.farmers.farmer_code ?? ""} ${r.farmers.first_name} ${r.farmers.last_name ?? ""}`.trim() : r.parties?.display_name ?? "", r.purpose, r.row_count]));
   }
 
   return (
@@ -119,7 +119,7 @@ export default function KycPrivacyClient({ rights, log }: { rights: KycRights; l
                   <td className="text-xs whitespace-nowrap">{formatDateTime(r.created_at)}</td>
                   <td>{r.user_name ?? "—"}</td>
                   <td><span className={`badge text-xs ${ACTION_CLASS[r.action] ?? ""}`}>{ACTION_LABEL[r.action] ?? r.action}</span></td>
-                  <td className="text-xs">{r.farmers ? <><span className="font-mono">{r.farmers.farmer_code}</span> {r.farmers.first_name} {r.farmers.last_name ?? ""}</> : "—"}</td>
+                  <td className="text-xs">{r.farmers ? <><span className="font-mono">{r.farmers.farmer_code}</span> {r.farmers.first_name} {r.farmers.last_name ?? ""}</> : r.parties?.display_name ?? "—"}</td>
                   <td className="text-xs text-ink-muted max-w-[360px]">{r.purpose ?? "—"}</td>
                   <td className="text-right">{r.row_count ?? ""}</td>
                 </tr>

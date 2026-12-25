@@ -50,6 +50,8 @@ const PartySchema = z.object({
   // Contact
   phone:                  opt(15),
   alt_phone:              opt(15),
+  phone_contact:          opt(80),
+  alt_phone_contact:      opt(80),
   email:                  z.string().email("Invalid email").optional().or(z.literal("")),
   website:                z.string().url("Invalid URL").optional().or(z.literal("")),
 
@@ -62,6 +64,11 @@ const PartySchema = z.object({
   state:                  opt(50),
   district:               opt(60),
   pincode:                z.string().trim().regex(/^\d{6}$/, "PIN must be 6 digits").optional().or(z.literal("")),
+  place_of_business:      opt(150),
+
+  // How a party without an LOA was verified
+  verification_mode:      z.enum(["LOA", "TRADE_LICENCE_PAN", "AADHAAR_PAN"]).optional().or(z.literal("")),
+  trade_licence_no:       opt(60),
 
   // Credit terms
   credit_limit:           z.number().min(0).default(0),
@@ -77,6 +84,8 @@ const PartySchema = z.object({
 export type PartyFormState = {
   success?: boolean;
   error?: string;
+  /** saved, but something still needs attention (e.g. not approved because details are missing) */
+  warning?: string;
   fieldErrors?: Record<string, string[]>;
 };
 
@@ -84,7 +93,8 @@ const TEXT_FIELDS = [
   "name", "proprietor_name", "code", "alias", "fert_authorization", "gstin", "pan", "state_code", "place_of_supply",
   "gst_concern_name", "gst_proprietor_name", "gst_address", "phone", "alt_phone", "email", "website", "addr_village",
   "post_office", "police_station", "sub_division", "address", "state", "district", "pincode", "payment_terms_text",
-  "mfms_id", "fms_dealer_id", "fms_retailer_id",
+  "mfms_id", "fms_dealer_id", "fms_retailer_id", "place_of_business", "phone_contact", "alt_phone_contact", "verification_mode",
+  "trade_licence_no",
 ] as const;
 const FLAG_FIELDS = [
   "is_customer", "is_supplier", "is_cf_agent", "is_transporter", "is_wholesaler_licensed", "is_retailer_licensed", "is_institutional",
@@ -105,6 +115,7 @@ function readPartyForm(fd: FormData): { fieldErrors: Record<string, string[]> } 
   for (const k of FLAG_FIELDS) raw[k] = get(k) === "true";
   raw.gstin = String(raw.gstin).toUpperCase();
   raw.pan = String(raw.pan).toUpperCase();
+  raw.verification_mode = String(raw.verification_mode).toUpperCase();
   // PAN comes from the GSTIN (chars 3-12); the typed PAN is used only without a GSTIN
   const derived = panFromGstin(String(raw.gstin));
   if (derived) raw.pan = derived;
@@ -140,6 +151,8 @@ function readPartyForm(fd: FormData): { fieldErrors: Record<string, string[]> } 
       credit_limit: d.credit_limit, credit_days: d.credit_days, payment_terms_text: nz(d.payment_terms_text),
       mfms_id: nz(d.mfms_id), fms_dealer_id: nz(d.fms_dealer_id), fms_retailer_id: nz(d.fms_retailer_id),
       loa_applicable: loa.applicable,
+      place_of_business: nz(d.place_of_business), phone_contact: nz(d.phone_contact), alt_phone_contact: nz(d.alt_phone_contact),
+      verification_mode: nz(d.verification_mode), trade_licence_no: nz(d.trade_licence_no),
     },
   };
 }
@@ -149,6 +162,65 @@ async function saveLoas(partyId: string, p: Parsed) {
   const supabase = createClient();
   const { error } = await supabase.rpc("save_party_loas", { p_party: partyId, p_applicable: p.loaApplicable, p_loas: p.loas });
   if (error) throw new Error(error.message);
+}
+
+/** An admin may approve in the same step (form tick "approve_now"); what is missing comes back as a warning. */
+async function approveOnSave(partyId: string, fd: FormData): Promise<string | undefined> {
+  if (fd.get("approve_now") !== "true") return undefined;
+  const r = await approveParties([partyId], String(fd.get("approval_note") ?? ""));
+  if (!r.success) return `Saved, but not approved: ${r.error}`;
+  return r.skipped.length ? `Saved, still waiting for approval. Missing or to check: ${r.skipped[0].issues.join(", ")}` : undefined;
+}
+
+// ─── Approval (migration 076) ─────────────────────────────────
+export type ApprovalResult =
+  | { success: true; approved: number; skipped: { id: string; name: string; issues: string[] }[] }
+  | { success: false; error: string };
+
+/** Approves complete parties; with a note (10+ characters) also those with something missing. Admins only (checked in the database). */
+export async function approveParties(ids: string[], note: string): Promise<ApprovalResult> {
+  try {
+    if (!z.array(z.string().uuid()).min(1).max(1000).safeParse(ids).success) return { success: false, error: "Choose the parties to approve" };
+    const ctx = await getUserContext();
+    const { data, error } = await createClient().rpc("approve_parties", { p_ids: ids, p_note: note.trim() || null });
+    if (error) throw new Error(error.message);
+    const r = data as { approved: number; skipped: { id: string; name: string; issues: string[] }[] };
+    await writeAuditLog({ ctx, action: "APPROVE", tableName: "parties", recordId: ids.length === 1 ? ids[0] : undefined,
+                          newValues: { approved: r.approved, skipped: r.skipped.length }, reason: note.trim() || undefined });
+    revalidatePath("/master-data/parties");
+    return { success: true, ...r };
+  } catch (err: unknown) {
+    return { success: false, error: dbErrorMessage(err, "Could not approve.") };
+  }
+}
+
+export async function rejectParty(id: string, reason: string): Promise<PartyFormState> {
+  try {
+    const ctx = await getUserContext();
+    const { error } = await createClient().rpc("reject_party", { p_party: id, p_reason: reason });
+    if (error) throw new Error(error.message);
+    await writeAuditLog({ ctx, action: "REJECT", tableName: "parties", recordId: id, reason });
+    revalidatePath("/master-data/parties");
+    return { success: true };
+  } catch (err: unknown) {
+    return { error: dbErrorMessage(err, "Could not reject the party.") };
+  }
+}
+
+export type PartyChange = { id: string; changes: Record<string, [unknown, unknown]>; note: string | null; changed_at: string; user_name: string | null };
+
+export async function getPartyHistory(partyId: string): Promise<PartyChange[]> {
+  if (!z.string().uuid().safeParse(partyId).success) throw new Error("Party not found");
+  const ctx = await getUserContext();
+  const supabase = createClient();
+  const { data, error } = await supabase.from("party_change_log").select("id,changes,note,changed_at,changed_by")
+    .eq("tenant_id", ctx.tenantId).eq("party_id", partyId).order("changed_at", { ascending: false }).limit(200);
+  if (error) throw new Error(dbErrorMessage(error, "Could not load the history."));
+  const ids = Array.from(new Set((data ?? []).map((r) => r.changed_by as string | null).filter((x): x is string => !!x)));
+  const { data: users } = ids.length ? await supabase.from("user_profiles").select("id,full_name").in("id", ids) : { data: [] };
+  const names = new Map((users ?? []).map((u) => [u.id as string, u.full_name as string | null]));
+  return (data ?? []).map((r) => ({ id: r.id, changes: r.changes, note: r.note, changed_at: r.changed_at,
+                                    user_name: r.changed_by ? names.get(r.changed_by) ?? null : null }));
 }
 
 // ─── Add Party ────────────────────────────────────────────────
@@ -173,8 +245,9 @@ export async function addParty(
     }
 
     await writeAuditLog({ ctx, action: "INSERT", tableName: "parties", recordId: inserted?.id, newValues: { ...data, loas: p.loas } });
+    const warning = await approveOnSave(inserted.id, formData);
     revalidatePath("/master-data/parties");
-    return { success: true };
+    return { success: true, warning };
   } catch (err: unknown) {
     return { error: dbErrorMessage(err, "Failed to add party.") };
   }
@@ -205,8 +278,9 @@ export async function updateParty(
     await saveLoas(id, p);
 
     await writeAuditLog({ ctx, action: "UPDATE", tableName: "parties", recordId: id, newValues: { ...data, loas: p.loas } });
+    const warning = await approveOnSave(id, formData);
     revalidatePath("/master-data/parties");
-    return { success: true };
+    return { success: true, warning };
   } catch (err: unknown) {
     return { error: dbErrorMessage(err, "Failed to update party.") };
   }
@@ -277,6 +351,11 @@ export type PartyRecord = {
   credit_limit: number; credit_days: number; payment_terms_text: string | null;
   mfms_id: string | null; fms_dealer_id: string | null; fms_retailer_id: string | null;
   loa_applicable: boolean; is_active: boolean; created_at: string;
+  place_of_business: string | null; phone_contact: string | null; alt_phone_contact: string | null; gst_name: string | null;
+  verification_mode: string | null; trade_licence_no: string | null;
+  approval_status: "PENDING" | "APPROVED" | "REJECTED"; approval_note: string | null; approved_at: string | null;
+  /** what is still missing or to check, for a party that is not approved */
+  issues: string[];
   loas: PartyLoa[];
 };
 
@@ -287,19 +366,22 @@ export async function getParties(includeArchived = false): Promise<PartyRecord[]
 
     let query = supabase
       .from("parties")
-      .select("id,name,display_name,proprietor_name,code,alias,party_type,is_customer,is_supplier,is_cf_agent,is_transporter,is_wholesaler_licensed,is_retailer_licensed,fert_authorization,gstin,gst_status,pan,state_code,place_of_supply,gst_concern_name,gst_proprietor_name,gst_address,phone,alt_phone,email,website,addr_village,post_office,police_station,sub_division,address,state,district,pincode,credit_limit,credit_days,payment_terms_text,mfms_id,fms_dealer_id,fms_retailer_id,loa_applicable,is_active,created_at," +
+      .select("id,name,display_name,proprietor_name,code,alias,party_type,is_customer,is_supplier,is_cf_agent,is_transporter,is_wholesaler_licensed,is_retailer_licensed,fert_authorization,gstin,gst_status,pan,state_code,place_of_supply,gst_concern_name,gst_proprietor_name,gst_address,phone,alt_phone,email,website,addr_village,post_office,police_station,sub_division,address,state,district,pincode,credit_limit,credit_days,payment_terms_text,mfms_id,fms_dealer_id,fms_retailer_id,loa_applicable,is_active,created_at,place_of_business,phone_contact,alt_phone_contact,gst_name,verification_mode,trade_licence_no,approval_status,approval_note,approved_at," +
         "licences!licences_party_id_fkey(id,licence_type,licence_number,valid_from,valid_to,renewal_date,verification_status,status,is_loa,is_active)")
       .eq("tenant_id", ctx.tenantId)
       .order("display_name", { ascending: true });
 
     if (!includeArchived) query = query.eq("is_active", true);
 
-    const { data, error } = await query;
+    const [{ data, error }, { data: approvals, error: aErr }] = await Promise.all([query, supabase.rpc("rpt_party_approvals")]);
     if (error) throw new Error(error.message);
+    if (aErr) throw new Error(aErr.message);
+    const issues = new Map(((approvals ?? []) as { party_id: string; issues: string[] }[]).map((a) => [a.party_id, a.issues]));
     // only the active LOAs travel with the party (other licences stay on the Licences screen)
     const rows = (data ?? []) as unknown as (Record<string, unknown> & { licences?: PartyLoa[] })[];
     return rows.map(({ licences, ...p }) => ({
       ...p,
+      issues: issues.get(p.id as string) ?? [],
       loas: (licences ?? []).filter((l) => l.is_loa && l.is_active),
     })) as unknown as PartyRecord[];
   } catch (err) {

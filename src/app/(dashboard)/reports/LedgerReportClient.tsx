@@ -4,7 +4,7 @@ import { useMemo, useState, useTransition } from "react";
 import { getAccountLedger, getPartyStatement, type LedgerRow } from "@/actions/statements";
 import { ErrorBox, Field, ReportBar, RunButton, inputCls, inr, dmy } from "@/components/reports/ReportBits";
 
-type Option = { id: string; label: string };
+type Option = { id: string; label: string; sub?: string };
 
 /** Shared by the Account Ledger and the Party Statement: pick one, pick a period, see every entry with a running balance. */
 export default function LedgerReportClient({ mode, options, defaultFrom, today }: { mode: "account" | "party"; options: Option[]; defaultFrom: string; today: string }) {
@@ -13,16 +13,18 @@ export default function LedgerReportClient({ mode, options, defaultFrom, today }
   const [to, setTo] = useState(today);
   const [filter, setFilter] = useState("");
   const [rows, setRows] = useState<LedgerRow[] | null>(null);
-  const [shown, setShown] = useState<{ label: string; from: string; to: string } | null>(null);
+  const [shown, setShown] = useState<{ label: string; sub?: string; from: string; to: string } | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [pending, start] = useTransition();
   const noun = mode === "account" ? "account" : "party";
-  const visible = useMemo(() => options.filter((o) => o.label.toLowerCase().includes(filter.toLowerCase())).slice(0, 200), [options, filter]);
+  const visible = useMemo(() => options.filter((o) => `${o.label} ${o.sub ?? ""}`.toLowerCase().includes(filter.toLowerCase())).slice(0, 200), [options, filter]);
 
   const run = () => start(async () => {
     const r = mode === "account" ? await getAccountLedger(id, from, to) : await getPartyStatement(id, from, to);
     if ("error" in r) { setError(r.error); setRows(null); return; }
-    setError(null); setRows(r.rows); setShown({ label: options.find((o) => o.id === id)?.label ?? "", from, to });
+    setError(null); setRows(r.rows);
+    const o = options.find((x) => x.id === id);
+    setShown({ label: o?.label ?? "", sub: o?.sub, from, to });
   });
 
   const totals = rows ? rows.filter((r) => r.particulars !== "Brought forward").reduce((t, r) => ({ dr: t.dr + r.debit, cr: t.cr + r.credit }), { dr: 0, cr: 0 }) : null;
@@ -53,6 +55,7 @@ export default function LedgerReportClient({ mode, options, defaultFrom, today }
         <div className="rounded-lg border border-slate-200 bg-white">
           <div className="border-b border-slate-200 px-4 py-3">
             <div className="font-semibold text-slate-900">{shown.label}</div>
+            {shown.sub && <div className="text-sm text-slate-700">{shown.sub}</div>}
             <div className="text-sm text-slate-500">{dmy(shown.from)} to {dmy(shown.to)}{mode === "party" ? " · positive (Dr) = the party owes you, Cr = you owe the party" : ""}</div>
           </div>
           <div className="overflow-x-auto">

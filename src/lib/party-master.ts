@@ -63,6 +63,31 @@ export function partyDisplayName(p: {
   return village ? `${head} - ${village}` : head;
 }
 
+/** Same rule as public._party_gst_name: the name an invoice is billed to. null = no GST details, the LOA name is used. */
+export function partyGstName(p: {
+  name: string; proprietor_name?: string | null; gstin?: string | null; gst_concern_name?: string | null;
+  gst_proprietor_name?: string | null; mfms_id?: string | null;
+}): string | null {
+  const t = (v: string | null | undefined) => (v ?? "").trim();
+  if (!t(p.gstin) && !t(p.gst_concern_name) && !t(p.gst_proprietor_name)) return null;
+  const prop = t(p.gst_proprietor_name) || t(p.proprietor_name);
+  return `${t(p.gst_concern_name) || t(p.name)}${prop ? `(${prop})` : ""}${t(p.mfms_id) ? `-${t(p.mfms_id)}` : ""}`;
+}
+
+/** Everything a party can be searched by: names, codes, LOA / MFMS / GST / PAN numbers, place of business, address, phones. */
+export function partySearchText(p: { [k: string]: unknown; loas?: { licence_number: string }[] }): string {
+  const r: Record<string, unknown> = p;
+  return ["display_name", "name", "proprietor_name", "alias", "code", "gst_name", "gst_concern_name", "gst_proprietor_name", "gst_address",
+          "gstin", "pan", "mfms_id", "trade_licence_no", "place_of_business", "addr_village", "post_office", "police_station",
+          "sub_division", "district", "state", "pincode", "address", "phone", "phone_contact", "alt_phone", "alt_phone_contact", "email"]
+    .map((k) => r[k]).concat((p.loas ?? []).map((l) => l.licence_number))
+    .filter((v) => typeof v === "string" && v).join(" | ").toLowerCase();
+}
+
+/** Every word typed must be found somewhere ("kalna ghosh"). */
+export const matchesSearch = (haystack: string, query: string) =>
+  query.trim().toLowerCase().split(/\s+/).every((w) => haystack.includes(w));
+
 const truthy = (v: string | null | undefined) => ["true", "yes", "y", "1", "on"].includes((v ?? "").trim().toLowerCase());
 
 /**

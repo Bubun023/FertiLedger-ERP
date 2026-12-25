@@ -37,7 +37,7 @@ const args = (name: string): unknown[] | "skip" => {
     case "getFormLookups": return [["parties", "locations", "products", "batches", "accounts", "transporters", "farmers"]];
     // need an id of a record that does not exist in a fresh database
     case "getFmsImportDetail": case "getIfmsStatementLines": case "getReconDetail": case "getCfMonthlyLines": case "getGstr2bItems": case "getPurchaseOrderById": case "getSubsidyClaimDetail":
-    case "getReturnRequestDetail": case "getReturnableLines": case "getPurchaseReturnableLines": case "getFarmerConsents": case "getFarmerDocuments": case "getSchemeSettlements": return "skip";
+    case "getReturnRequestDetail": case "getReturnableLines": case "getPurchaseReturnableLines": case "getFarmerConsents": case "getFarmerDocuments": case "getPartyDocuments": case "getPartyHistory": case "getSchemeSettlements": return "skip";
     default: return [];
   }
 };

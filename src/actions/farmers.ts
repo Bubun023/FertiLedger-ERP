@@ -449,13 +449,14 @@ export interface KycLogRow {
   id: string; action: string; purpose: string | null; row_count: number | null; created_at: string; user_id: string | null;
   user_name: string | null;
   farmers: { farmer_code: string | null; first_name: string; last_name: string | null } | null;
+  parties: { code: string | null; display_name: string | null } | null;
 }
 
 export async function getKycAccessLog(): Promise<KycLogRow[]> {
   const ctx = await getUserContext();
   const supabase = createClient();
   const { data, error } = await supabase.from("kyc_access_log")
-    .select("id,action,purpose,row_count,created_at,user_id,farmers(farmer_code,first_name,last_name)")
+    .select("id,action,purpose,row_count,created_at,user_id,farmers(farmer_code,first_name,last_name),parties(code,display_name)")
     .eq("tenant_id", ctx.tenantId).order("created_at", { ascending: false }).limit(500);
   if (error) throw new Error(`KYC log error: ${error.message}`);
   const rows = (data ?? []) as unknown as Omit<KycLogRow, "user_name">[];

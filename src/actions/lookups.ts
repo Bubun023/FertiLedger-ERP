@@ -5,10 +5,15 @@
 
 import { createClient } from "@/lib/supabase/server";
 import { getUserContext } from "./context";
+import { partySearchText } from "@/lib/party-master";
 
 export interface LookupParty {
   id: string; name: string; code: string | null; gstin: string | null;
   isCustomer: boolean; isSupplier: boolean; isCfAgent: boolean; isTransporter: boolean;
+  /** only an APPROVED party can be billed by everybody (migration 076) */
+  approval: "PENDING" | "APPROVED" | "REJECTED";
+  /** extra words the picker's filter box finds the party by */
+  search: string;
 }
 export interface LookupLocation { id: string; name: string; code: string | null; type: string; ownership: string | null; isRetailCounter: boolean }
 export interface LookupProduct {
@@ -39,7 +44,7 @@ export async function getFormLookups(need: Need[] = ["parties", "locations", "pr
 
   const [pa, lo, pr, ba, ac, tr, fa] = await Promise.all([
     want.has("parties") ? supabase.from("parties")
-      .select("id, name, display_name, code, gstin, party_type, is_customer, is_supplier, is_cf_agent, is_transporter")
+      .select("id, name, display_name, code, gstin, party_type, is_customer, is_supplier, is_cf_agent, is_transporter, approval_status, gst_name, proprietor_name, pan, mfms_id, place_of_business, addr_village, post_office, police_station, sub_division, district, phone, alt_phone, licences!licences_party_id_fkey(licence_number)")
       .eq("tenant_id", ctx.tenantId).eq("organisation_id", ctx.organisationId).eq("is_active", true).order("display_name").limit(5000) : skip,
     want.has("locations") ? supabase.from("locations")
       .select("id, name, code, location_type, ownership, is_retail_counter")
@@ -75,6 +80,7 @@ export async function getFormLookups(need: Need[] = ["parties", "locations", "pr
       isSupplier: !!p.is_supplier || ["SUPPLIER", "BOTH"].includes(p.party_type),
       isCfAgent: !!p.is_cf_agent || p.party_type === "CF_AGENT",
       isTransporter: !!p.is_transporter,
+      approval: p.approval_status ?? "APPROVED", search: partySearchText({ ...p, loas: p.licences }),
     })),
     locations: (lo.data as any[]).map((l) => ({ id: l.id, name: l.name, code: l.code ?? null, type: l.location_type, ownership: l.ownership ?? null,
                                                isRetailCounter: !!l.is_retail_counter })),

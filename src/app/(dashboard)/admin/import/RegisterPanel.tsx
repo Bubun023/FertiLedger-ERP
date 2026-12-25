@@ -102,7 +102,7 @@ export default function RegisterPanel() {
               <p><b>{count("ADDED")}</b> added, <b>{count("LOA_UPDATED")}</b> given newer LOA dates, <b>{count("UNCHANGED")}</b> already up to date, <b>{failed.length}</b> not imported.
                 {outcomes.length < chosen.length && " The import stopped early: import the same file again to continue."}</p>
               {failed.length > 0 && <ul className="mt-2 list-disc pl-5">{failed.map((f) => <li key={f.loa}><span className="font-mono">{f.loa}</span>: {f.message}</li>)}</ul>}
-              {count("ADDED") > 0 && <p className="mt-2">The LOAs are unverified. An admin opens each party and ticks &ldquo;Verified&rdquo; after checking the original. The register has no GSTINs: add them on the party before invoicing registered dealers.</p>}
+              {count("ADDED") > 0 && <p className="mt-2">New dealers wait for approval: on the Parties page choose &ldquo;Waiting for approval&rdquo; and approve them. The LOAs are unverified. An admin opens each party and ticks &ldquo;Verified&rdquo; after checking the original. The register has no GSTINs: add them on the party before invoicing registered dealers.</p>}
             </div>
           )}
 

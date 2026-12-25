@@ -20,7 +20,7 @@ export default async function InvoicePrintPage({ params, searchParams }: { param
   try { await getUserContext(); } catch { redirect("/login"); }
   const data = await getInvoiceForPrint(params.id);
   if (!data) notFound();
-  const { company, invoice: inv, customer, lines } = data;
+  const { company, invoice: inv, customer, shipTo, lines } = data;
   const n = (k: string) => Number(inv[k] ?? 0);
   const s = (k: string) => (inv[k] == null || inv[k] === "" ? null : String(inv[k]));
   const memo = !!inv.is_counter_memo;
@@ -92,10 +92,11 @@ export default async function InvoicePrintPage({ params, searchParams }: { param
           <div>
             {!memo && <p>Place of supply: {s("place_of_supply") ?? "—"}{interstate ? " (interstate)" : ""}</p>}
             {inv.is_reverse_charge ? <p>Tax payable on reverse charge: Yes</p> : null}
-            {s("ship_to_address") && (
+            {!memo && shipTo && (
               <>
                 <p className="mt-1 text-[10px] font-semibold uppercase text-gray-600">Ship to</p>
-                <p>{s("ship_to_address")}</p>
+                <p className="font-semibold">{shipTo.name}</p>
+                {shipTo.address && <p>{shipTo.address}</p>}
               </>
             )}
             {s("cf_delivery_order_ref") && <p>Delivery order: {s("cf_delivery_order_ref")} · withdrawal {s("cf_withdrawal_req_no")}</p>}

@@ -13,7 +13,8 @@ export default async function PartyStatementPage() {
         <h1 className="text-2xl font-bold text-slate-900">Party Statement</h1>
         <p className="text-sm text-slate-500 mt-1">A customer&apos;s or supplier&apos;s statement of account: invoices, receipts, credit notes and brought-forward balances, with a running balance. Print it or save as CSV to send to the party.</p>
       </div>
-      <LedgerReportClient mode="party" options={parties.map((p) => ({ id: p.id, label: p.code ? `${p.name} (${p.code})` : p.name }))}
+      <LedgerReportClient mode="party" options={parties.map((p) => ({ id: p.id, label: p.code ? `${p.name} (${p.code})` : p.name,
+        sub: p.gstName ? `GST name: ${p.gstName}` : undefined }))}
         defaultFrom={fyStartOf()} today={new Date().toISOString().slice(0, 10)} />
     </div>
   );

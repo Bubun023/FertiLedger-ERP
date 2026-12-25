@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { loaNumberError, mfmsIdError, panFromGstin, partyDisplayName, readLoas } from "../party-master";
+import { loaNumberError, matchesSearch, mfmsIdError, panFromGstin, partyDisplayName, partyGstName, partySearchText, readLoas } from "../party-master";
 
 describe("MFMS ID", () => {
   it("accepts 6 or 7 digits", () => {
@@ -68,5 +68,20 @@ describe("readLoas", () => {
   });
   it("applicable but nothing ticked", () => {
     expect(readLoas(form({ loa_applicable: "true" })).errors.loa_applicable).toBeDefined();
+  });
+});
+
+describe("GST name and search (076)", () => {
+  const p = { name: "KRISHI BHANDAR", proprietor_name: "ASHOKE DHARA", mfms_id: "484284", gstin: "19AAACM1234B1Z5" };
+  it("bills to CONCERN(PROPRIETOR)-MFMS, as on GST", () => {
+    expect(partyGstName(p)).toBe("KRISHI BHANDAR(ASHOKE DHARA)-484284");
+    expect(partyGstName({ ...p, gst_concern_name: "K B Traders", gst_proprietor_name: "A Dhara" })).toBe("K B Traders(A Dhara)-484284");
+    expect(partyGstName({ name: "Big Co Ltd", gstin: p.gstin })).toBe("Big Co Ltd");
+    expect(partyGstName({ ...p, gstin: "" })).toBeNull();
+  });
+  it("finds a party by any words from its names, numbers and address", () => {
+    const hay = partySearchText({ ...p, place_of_business: "Nadanghat", post_office: "Kalna", loas: [{ licence_number: "F05189" }] });
+    for (const q of ["dhara nadanghat", "f05189", "484284", "kalna KRISHI", "", "  "]) expect(matchesSearch(hay, q)).toBe(true);
+    expect(matchesSearch(hay, "dhara burdwan")).toBe(false);
   });
 });

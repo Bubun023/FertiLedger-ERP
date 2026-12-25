@@ -19,6 +19,8 @@ export const SCHEMA_PROBES: SchemaProbe[] = [
   { migration: "074", what: "ACR limits",                                table: "acr_limits",                 column: "id" },
   { migration: "075", what: "MFMS receipt on invoices",                  table: "sales_invoices",             column: "mfms_receipt_ref" },
   { migration: "075", what: "Daily work and tasks",                      table: "work_tasks",                 column: "id" },
+  { migration: "076", what: "Party approval and GST names",              table: "parties",                    column: "approval_status" },
+  { migration: "076", what: "Party documents",                           table: "party_documents",            column: "id" },
 ];
 
 export type ProbeStatus = "OK" | "MISSING" | "ERROR";

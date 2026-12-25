@@ -39,11 +39,12 @@ export async function getAccountOptions(): Promise<{ id: string; code: string; n
   return (data ?? []).map((a) => ({ id: a.id, code: a.account_code, name: a.account_name }));
 }
 
-export async function getPartyOptions(): Promise<{ id: string; name: string; code: string | null }[]> {
+export async function getPartyOptions(): Promise<{ id: string; name: string; code: string | null; gstName: string | null }[]> {
   const ctx = await getUserContext();
-  const { data } = await createClient().from("parties").select("id, name, code")
-    .eq("tenant_id", ctx.tenantId).eq("organisation_id", ctx.organisationId).order("name");
-  return (data ?? []).map((p) => ({ id: p.id, name: p.name, code: p.code }));
+  const { data, error } = await createClient().from("parties").select("id, name, display_name, gst_name, code")
+    .eq("tenant_id", ctx.tenantId).eq("organisation_id", ctx.organisationId).order("display_name");
+  if (error) throw new Error(error.message);
+  return (data ?? []).map((p) => ({ id: p.id, name: p.display_name ?? p.name, code: p.code, gstName: p.gst_name }));
 }
 
 export async function getAccountLedger(accountId: string, from: string, to: string): Promise<{ rows: LedgerRow[] } | Fail> {

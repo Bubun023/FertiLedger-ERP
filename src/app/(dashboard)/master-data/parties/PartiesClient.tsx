@@ -3,21 +3,24 @@
 // Slide-over add/edit panel (concern + proprietor, LOA block, MFMS ID, GST details, AT/PO/PS address),
 // list with display names, LOA badges and area filters.
 
-import { useState, useEffect, useCallback, useMemo, useRef } from "react";
+import { useState, useEffect, useCallback, useMemo, useRef, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { useFormState, useFormStatus } from "react-dom";
 import { toast } from "sonner";
-import { Plus, Search, X, Users, Pencil, Archive } from "lucide-react";
+import { Plus, Search, X, Users, Pencil, Archive, Check, Ban, FileText } from "lucide-react";
 import {
   addParty,
   updateParty,
   archiveParty,
+  approveParties,
+  rejectParty,
   type PartyFormState,
   type PartyRecord,
   type PartyLoa,
 } from "@/actions/parties";
 import { formatCurrency } from "@/lib/utils";
-import { LOA_TYPES, LOA_LABEL, LOA_PREFIX, panFromGstin, partyDisplayName, type LoaType } from "@/lib/party-master";
+import { LOA_TYPES, LOA_LABEL, LOA_PREFIX, matchesSearch, panFromGstin, partyDisplayName, partyGstName, partySearchText, type LoaType } from "@/lib/party-master";
+import PartyFilePanel from "./PartyFilePanel";
 
 type Party = PartyRecord;
 
@@ -45,6 +48,19 @@ function LoaBadge({ loa }: { loa: PartyLoa }) {
   const title = `${LOA_LABEL[loa.licence_type] ?? loa.licence_type} LOA, ${expired ? "expired" : (loa.verification_status ?? "UNVERIFIED").toLowerCase()}` +
     (loa.valid_to ? `, valid to ${loa.valid_to}` : "");
   return <span className={`${cls} font-mono`} title={title}>{loa.licence_number}</span>;
+}
+
+function ApprovalBadge({ party }: { party: Party }) {
+  if (party.approval_status === "APPROVED") return null;
+  return (
+    <div className="mt-1 space-y-0.5">
+      <span className={party.approval_status === "REJECTED" ? "badge badge-red" : "badge badge-gold"}>
+        {party.approval_status === "REJECTED" ? "Rejected" : "Waiting for approval"}
+      </span>
+      {party.approval_note && <p className="text-xs text-ink-muted">{party.approval_note}</p>}
+      {party.issues.length > 0 && <p className="text-xs text-ink-muted">Missing or to check: {party.issues.join(", ")}</p>}
+    </div>
+  );
 }
 
 // ─── Submit Button ─────────────────────────────────────────────
@@ -101,13 +117,15 @@ function Section({ title, children }: { title: string; children: React.ReactNode
 const INIT: PartyFormState = {};
 
 type Preview = { name: string; proprietor_name: string; addr_village: string; mfms_id: string; loa_applicable: boolean;
-                 loas: { type: string; number: string }[] };
+                 loas: { type: string; number: string }[];
+                 gstin: string; gst_concern_name: string; gst_proprietor_name: string };
 
 function previewFrom(p: Party | null): Preview {
   return {
     name: p?.name ?? "", proprietor_name: p?.proprietor_name ?? "", addr_village: p?.addr_village ?? "",
     mfms_id: p?.mfms_id ?? "", loa_applicable: p?.loa_applicable ?? false,
     loas: (p?.loas ?? []).map((l) => ({ type: l.licence_type, number: l.licence_number })),
+    gstin: p?.gstin ?? "", gst_concern_name: p?.gst_concern_name ?? "", gst_proprietor_name: p?.gst_proprietor_name ?? "",
   };
 }
 
@@ -149,7 +167,8 @@ function PartySlideOver({ isOpen, editItem, onClose, canVerify }: {
 
   useEffect(() => {
     if (state.success) {
-      toast.success(editItem ? "Party updated" : "Party added");
+      if (state.warning) toast.warning(state.warning, { duration: 12000 });
+      else toast.success(editItem ? "Party updated" : "Party added");
       router.refresh();
       onClose();
     }
@@ -171,6 +190,7 @@ function PartySlideOver({ isOpen, editItem, onClose, canVerify }: {
       name: s("name"), proprietor_name: s("proprietor_name"), addr_village: s("addr_village"), mfms_id: s("mfms_id"),
       loa_applicable: s("loa_applicable") === "true",
       loas: LOA_TYPES.map((t) => ({ type: t, number: s(`${LOA_PREFIX[t]}_number`) })),
+      gstin: s("gstin"), gst_concern_name: s("gst_concern_name"), gst_proprietor_name: s("gst_proprietor_name"),
     });
   };
   // ticking / unticking changes which inputs exist: recompute after render
@@ -178,6 +198,7 @@ function PartySlideOver({ isOpen, editItem, onClose, canVerify }: {
   useEffect(() => { refreshPreview(); }, [loaApplicable, ticked]);
 
   const displayName = partyDisplayName(preview);
+  const gstName = partyGstName(preview);
 
   return (
     <>
@@ -216,6 +237,7 @@ function PartySlideOver({ isOpen, editItem, onClose, canVerify }: {
             <div className="rounded-lg bg-surface-subtle px-3 py-2">
               <p className="text-xs text-ink-muted">Shown in lists and pickers as</p>
               <p className="font-medium text-ink break-words">{displayName || "—"}</p>
+              <p className="mt-1 text-xs text-ink-muted">Invoice: Bill to <span className="text-ink">{gstName ?? (displayName || "—")}</span></p>
             </div>
 
             <Section title="Party">
@@ -288,6 +310,22 @@ function PartySlideOver({ isOpen, editItem, onClose, canVerify }: {
                   <input id="p-mfms_id" name="mfms_id" defaultValue={editItem?.mfms_id ?? ""} className="input w-full font-mono"
                          inputMode="numeric" maxLength={7} placeholder="e.g. 1234567" />
                 </Field>
+                {!loaApplicable && (
+                  <>
+                    <Field id="p-verification_mode" label="Verified by" error={fe.verification_mode}>
+                      <select id="p-verification_mode" name="verification_mode" className="input w-full"
+                              defaultValue={editItem?.verification_mode === "LOA" ? "" : editItem?.verification_mode ?? ""}>
+                        <option value="">Not verified yet</option>
+                        <option value="TRADE_LICENCE_PAN">Trade licence + PAN</option>
+                        <option value="AADHAAR_PAN">Aadhaar + PAN</option>
+                      </select>
+                    </Field>
+                    <Field id="p-trade_licence_no" label="Trade licence number" error={fe.trade_licence_no}>
+                      <input id="p-trade_licence_no" name="trade_licence_no" defaultValue={editItem?.trade_licence_no ?? ""} className="input w-full" />
+                    </Field>
+                  </>
+                )}
+                {loaApplicable && <input type="hidden" name="trade_licence_no" defaultValue={editItem?.trade_licence_no ?? ""} />}
               </div>
               {loaApplicable && (
                 <div className="space-y-3">
@@ -370,9 +408,9 @@ function PartySlideOver({ isOpen, editItem, onClose, canVerify }: {
                 </Field>
                 <Field id="p-pan" label="PAN" error={fe.pan} hint={derivedPan ? "Taken from the GSTIN." : undefined}>
                   {derivedPan ? (
-                    <input id="p-pan" value={derivedPan} readOnly className="input w-full font-mono bg-surface-subtle" />
+                    <input key="from-gstin" id="p-pan" value={derivedPan} readOnly className="input w-full font-mono bg-surface-subtle" />
                   ) : (
-                    <input id="p-pan" name="pan" defaultValue={editItem?.pan ?? ""} className="input w-full font-mono uppercase"
+                    <input key="typed" id="p-pan" name="pan" defaultValue={editItem?.pan ?? ""} className="input w-full font-mono uppercase"
                            placeholder="AAAAA0000A" maxLength={10} />
                   )}
                 </Field>
@@ -390,6 +428,10 @@ function PartySlideOver({ isOpen, editItem, onClose, canVerify }: {
 
             <Section title="Address">
               <div className="grid grid-cols-2 gap-3">
+                <Field id="p-place_of_business" label="Place of business" error={fe.place_of_business} className="col-span-2"
+                       hint="Where the shop really is, if that differs from the village on the documents.">
+                  <input id="p-place_of_business" name="place_of_business" defaultValue={editItem?.place_of_business ?? ""} className="input w-full" />
+                </Field>
                 <Field id="p-addr_village" label="AT (village / town)" error={fe.addr_village}>
                   <input id="p-addr_village" name="addr_village" defaultValue={editItem?.addr_village ?? ""} className="input w-full" />
                 </Field>
@@ -422,8 +464,14 @@ function PartySlideOver({ isOpen, editItem, onClose, canVerify }: {
                 <Field id="p-phone" label="Phone" error={fe.phone}>
                   <input id="p-phone" name="phone" defaultValue={editItem?.phone ?? ""} className="input w-full" placeholder="9876543210" />
                 </Field>
-                <Field id="p-alt_phone" label="Alt phone" error={fe.alt_phone}>
+                <Field id="p-phone_contact" label="Whose number" error={fe.phone_contact}>
+                  <input id="p-phone_contact" name="phone_contact" defaultValue={editItem?.phone_contact ?? ""} className="input w-full" placeholder="e.g. Proprietor" />
+                </Field>
+                <Field id="p-alt_phone" label="Second phone" error={fe.alt_phone}>
                   <input id="p-alt_phone" name="alt_phone" defaultValue={editItem?.alt_phone ?? ""} className="input w-full" />
+                </Field>
+                <Field id="p-alt_phone_contact" label="Whose number" error={fe.alt_phone_contact}>
+                  <input id="p-alt_phone_contact" name="alt_phone_contact" defaultValue={editItem?.alt_phone_contact ?? ""} className="input w-full" placeholder="e.g. Shop manager" />
                 </Field>
                 <Field id="p-email" label="Email" error={fe.email} className="col-span-2">
                   <input id="p-email" name="email" type="email" defaultValue={editItem?.email ?? ""} className="input w-full" />
@@ -438,6 +486,24 @@ function PartySlideOver({ isOpen, editItem, onClose, canVerify }: {
                 </Field>
               </div>
             </Section>
+
+            {canVerify && editItem?.approval_status !== "APPROVED" && (
+              <Section title="Approval">
+                <label className="flex items-center gap-2 text-sm cursor-pointer select-none">
+                  <input type="checkbox" name="approve_now" value="true" defaultChecked={editItem?.approval_status !== "REJECTED"}
+                         className="h-4 w-4 rounded border-surface-border text-leaf-600" />
+                  Approve this party when I save
+                </label>
+                <Field id="p-approval_note" label="Note" hint="Needed only if details or documents are missing (at least 10 characters).">
+                  <input id="p-approval_note" name="approval_note" className="input w-full" placeholder="e.g. Papers seen, copies to follow" />
+                </Field>
+              </Section>
+            )}
+            {!canVerify && (
+              <p className="text-xs text-ink-muted">
+                {editItem ? "Any change except phone, email and contact names must be approved by an admin again." : "An admin approves the party before others can bill it."}
+              </p>
+            )}
 
             <div className="pt-2">
               <SubmitButton label={editItem ? "Update Party" : "Add Party"} />
@@ -455,6 +521,9 @@ export default function PartiesClient({ initialData, canVerify }: Props) {
   const [search, setSearch] = useState("");
   const [district, setDistrict] = useState("");
   const [subDivision, setSubDivision] = useState("");
+  const [approval, setApproval] = useState("");
+  const [fileOf, setFileOf] = useState<Party | null>(null);
+  const [busy, startTransition] = useTransition();
   const [isOpen, setIsOpen] = useState(false);
   const [editItem, setEditItem] = useState<Party | null>(null);
 
@@ -473,6 +542,38 @@ export default function PartiesClient({ initialData, canVerify }: Props) {
     }
   };
 
+  // complete parties are approved straight away; for the others a note is asked for and they are tried once more
+  const handleApprove = (rows: Party[]) => startTransition(async () => {
+    let approved = 0;
+    let left = rows;
+    const complete = rows.filter((p) => p.issues.length === 0);
+    if (complete.length) {
+      const r = await approveParties(complete.map((p) => p.id), "");
+      if (!r.success) { toast.error(r.error); return; }
+      approved = r.approved;
+      left = rows.filter((p) => p.issues.length > 0);
+    }
+    if (left.length) {
+      const what = left.length === 1 ? `${left[0].display_name ?? left[0].name}: ${left[0].issues.join(", ")}` : `${left.length} parties have details missing or a possible duplicate`;
+      const note = window.prompt(`${what}.\nTo approve anyway, write why (at least 10 characters):`)?.trim();
+      if (note) {
+        const r = await approveParties(left.map((p) => p.id), note);
+        if (!r.success) toast.error(r.error); else approved += r.approved;
+      }
+    }
+    if (approved) toast.success(approved === 1 ? "Party approved" : `${approved} parties approved`);
+    router.refresh();
+  });
+
+  const handleReject = (p: Party) => {
+    const reason = window.prompt(`Reject "${p.display_name ?? p.name}"? Nobody can bill it any more.\nReason (at least 10 characters):`)?.trim();
+    if (!reason) return;
+    startTransition(async () => {
+      const r = await rejectParty(p.id, reason);
+      if (r.success) { toast.success("Party rejected"); router.refresh(); } else toast.error(r.error ?? "Could not reject");
+    });
+  };
+
   const districts = useMemo(
     () => Array.from(new Set(initialData.map((p) => p.district?.trim()).filter((d): d is string => !!d))).sort(),
     [initialData],
@@ -484,17 +585,13 @@ export default function PartiesClient({ initialData, canVerify }: Props) {
     [initialData, district],
   );
 
-  const q = search.toLowerCase();
+  const haystack = useMemo(() => new Map(initialData.map((p) => [p.id, partySearchText(p)])), [initialData]);
+  const waiting = initialData.filter((p) => p.approval_status === "PENDING").length;
   const filtered = initialData.filter((p) =>
+    (!approval || p.approval_status === approval) &&
     (!district || p.district?.trim() === district) &&
     (!subDivision || p.sub_division?.trim() === subDivision) &&
-    (!q ||
-      (p.display_name ?? p.name).toLowerCase().includes(q) ||
-      p.name.toLowerCase().includes(q) ||
-      (p.gstin ?? "").toLowerCase().includes(q) ||
-      (p.code ?? "").toLowerCase().includes(q) ||
-      (p.mfms_id ?? "").includes(q) ||
-      p.loas.some((l) => l.licence_number.toLowerCase().includes(q))),
+    matchesSearch(haystack.get(p.id) ?? "", search),
   );
 
   return (
@@ -517,7 +614,7 @@ export default function PartiesClient({ initialData, canVerify }: Props) {
             type="text"
             value={search}
             onChange={(e) => setSearch(e.target.value)}
-            placeholder="Search by name, code, GSTIN, LOA or MFMS ID…"
+            placeholder="Name, place, LOA, MFMS ID, GSTIN, PAN, phone…"
             className="w-full pl-9 pr-4 py-2 bg-white border border-surface-border rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-leaf-500/20 focus:border-leaf-500 placeholder:text-ink-faint shadow-sm"
             aria-label="Search parties"
           />
@@ -532,6 +629,17 @@ export default function PartiesClient({ initialData, canVerify }: Props) {
           <option value="">All sub-divisions</option>
           {subDivisions.map((d) => <option key={d} value={d}>{d}</option>)}
         </select>
+        <select value={approval} onChange={(e) => setApproval(e.target.value)} className="input w-56" aria-label="Filter by approval">
+          <option value="">Any approval</option>
+          <option value="PENDING">Waiting for approval ({waiting})</option>
+          <option value="APPROVED">Approved</option>
+          <option value="REJECTED">Rejected</option>
+        </select>
+        {canVerify && approval === "PENDING" && filtered.length > 0 && (
+          <button onClick={() => handleApprove(filtered)} disabled={busy} className="btn-secondary">
+            <Check className="h-4 w-4" /> {busy ? "Working…" : `Approve ${filtered.length} shown`}
+          </button>
+        )}
       </div>
 
       <div className="card overflow-hidden">
@@ -557,9 +665,9 @@ export default function PartiesClient({ initialData, canVerify }: Props) {
                   <td colSpan={10} className="py-16 text-center">
                     <Users className="mx-auto mb-3 h-10 w-10 text-ink-faint" />
                     <p className="text-sm font-medium text-ink">
-                      {search || district || subDivision ? "No parties match your filters" : "No parties yet"}
+                      {search || district || subDivision || approval ? "No parties match your filters" : "No parties yet"}
                     </p>
-                    {!search && !district && !subDivision && (
+                    {!search && !district && !subDivision && !approval && (
                       <button onClick={openAdd} className="mt-3 text-xs text-leaf-600 hover:underline">
                         Add your first party
                       </button>
@@ -573,6 +681,8 @@ export default function PartiesClient({ initialData, canVerify }: Props) {
                     <td>
                       <div className="font-medium text-ink">{p.display_name ?? p.name}</div>
                       {p.alias && <div className="text-xs text-ink-muted">{p.alias}</div>}
+                      {p.gst_name && <div className="text-xs text-ink-muted">GST: {p.gst_name}</div>}
+                      <ApprovalBadge party={p} />
                     </td>
                     <td>
                       <div className="flex flex-wrap gap-1">
@@ -597,13 +707,33 @@ export default function PartiesClient({ initialData, canVerify }: Props) {
                     </td>
                     <td className="text-xs text-ink-muted">
                       {[p.sub_division, p.district].filter(Boolean).join(", ") || "—"}
+                      {p.place_of_business && <div>Shop at {p.place_of_business}</div>}
                     </td>
                     <td className="font-mono text-xs">{p.gstin ?? "—"}</td>
                     <td><GstBadge status={p.gst_status} /></td>
                     <td className="text-right tabular-nums text-ink-muted">{formatCurrency(p.credit_limit)}</td>
-                    <td className="text-ink-muted">{p.phone ?? "—"}</td>
+                    <td className="text-ink-muted">
+                      <div>{p.phone ?? "—"}{p.phone_contact && <span className="text-xs"> ({p.phone_contact})</span>}</div>
+                      {p.alt_phone && <div>{p.alt_phone}{p.alt_phone_contact && <span className="text-xs"> ({p.alt_phone_contact})</span>}</div>}
+                    </td>
                     <td>
                       <div className="flex items-center justify-end gap-1">
+                        {canVerify && p.approval_status !== "APPROVED" && (
+                          <button onClick={() => handleApprove([p])} disabled={busy} title="Approve"
+                                  className="p-1.5 rounded hover:bg-surface-subtle text-leaf-600" aria-label={`Approve ${p.name}`}>
+                            <Check className="w-4 h-4" />
+                          </button>
+                        )}
+                        {canVerify && p.approval_status !== "REJECTED" && (
+                          <button onClick={() => handleReject(p)} disabled={busy} title="Reject"
+                                  className="p-1.5 rounded hover:bg-danger-50 text-ink-muted hover:text-danger-600" aria-label={`Reject ${p.name}`}>
+                            <Ban className="w-4 h-4" />
+                          </button>
+                        )}
+                        <button onClick={() => setFileOf(p)} title="Documents and history"
+                                className="p-1.5 rounded hover:bg-surface-subtle text-ink-muted hover:text-ink" aria-label={`Documents and history of ${p.name}`}>
+                          <FileText className="w-4 h-4" />
+                        </button>
                         <button
                           onClick={() => openEdit(p)}
                           className="p-1.5 rounded hover:bg-surface-subtle text-ink-muted hover:text-ink transition-colors"
@@ -633,6 +763,7 @@ export default function PartiesClient({ initialData, canVerify }: Props) {
         )}
       </div>
 
+      {fileOf && <PartyFilePanel key={fileOf.id} party={fileOf} isAdmin={canVerify} onClose={() => setFileOf(null)} />}
       <PartySlideOver isOpen={isOpen} editItem={editItem} onClose={closePanel} canVerify={canVerify} />
     </div>
   );

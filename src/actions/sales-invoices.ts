@@ -539,6 +539,7 @@ export type InvoicePrint = {
              fertLicence: string | null; dealerId: string | null };
   invoice: Record<string, unknown> & { invoice_number: string; invoice_date: string; is_counter_memo: boolean; status: string };
   customer: { name: string; gstin: string | null; address: string | null; phone: string | null; mfmsId: string | null } | null;
+  shipTo: { name: string; address: string | null } | null;
   lines: { line_no: number; product: string; hsn_code: string; batch_number: string | null; expiry_date: string | null;
            location: string | null; qty: number; free_qty: number; unit_of_measure: string; unit_price: number; mrp: number | null;
            discount_amount: number; taxable_amount: number; gst_rate: number; cgst_amount: number; sgst_amount: number;
@@ -549,18 +550,21 @@ export async function getInvoiceForPrint(invoiceId: string): Promise<InvoicePrin
   if (!z.string().uuid().safeParse(invoiceId).success) return null;   // a mistyped print link is "not found", not a crash
   const supabase = createClient();
   const ctx = await getUserContext();
-  const [{ data: inv, error }, { data: org, error: oErr }] = await Promise.all([
+  const [{ data: inv, error }, { data: org, error: oErr }, { data: names, error: nErr }] = await Promise.all([
     supabase.from("sales_invoices").select(`*, locations(name),
-        parties!sales_invoices_customer_id_fkey(name, display_name, gstin, address, addr_village, post_office, police_station, district, pincode, phone, mfms_id),
+        parties!sales_invoices_customer_id_fkey(gstin, phone, mfms_id),
         sales_invoice_lines(line_no, hsn_code, batch_number, expiry_date, qty, free_qty, unit_of_measure, unit_price, mrp,
                             discount_amount, taxable_amount, gst_rate, cgst_amount, sgst_amount, igst_amount, line_total,
                             products(name), locations(name))`)
       .eq("id", invoiceId).eq("tenant_id", ctx.tenantId).maybeSingle(),
     supabase.from("organisations").select("legal_name, trade_name, gstin, address, state_code, fertilizer_licence_no, fms_dealer_id")
       .eq("id", ctx.organisationId).maybeSingle(),
+    // Bill to = GST name, Ship to = LOA name (migration 076); fixed on the invoice when it was posted
+    supabase.rpc("invoice_bill_ship", { p_invoice: invoiceId }),
   ]);
   if (error) throw new Error(error.message);
   if (oErr) throw new Error(oErr.message);
+  if (nErr) throw new Error(nErr.message);
   if (!inv) return null;
   /* eslint-disable @typescript-eslint/no-explicit-any */
   const i = inv as any;
@@ -568,13 +572,13 @@ export async function getInvoiceForPrint(invoiceId: string): Promise<InvoicePrin
     ? Object.values(org.address as Record<string, unknown>).filter((v) => typeof v === "string" && v.trim()).join(", ")
     : String(org?.address ?? "");
   const p = i.parties;
-  const partyAddr = p ? [p.address, p.addr_village && `AT ${p.addr_village}`, p.post_office && `PO ${p.post_office}`,
-                         p.police_station && `PS ${p.police_station}`, p.district, p.pincode].filter(Boolean).join(", ") : null;
+  const bs = (names ?? {}) as { bill_to_name?: string; bill_to_address?: string; ship_to_name?: string; ship_to_address?: string };
   return {
     company: { name: org?.legal_name ?? "", tradeName: org?.trade_name ?? null, gstin: org?.gstin ?? null, address: addr,
                stateCode: org?.state_code ?? null, fertLicence: org?.fertilizer_licence_no ?? null, dealerId: org?.fms_dealer_id ?? null },
     invoice: i,
-    customer: p ? { name: p.display_name ?? p.name, gstin: i.customer_gstin ?? p.gstin ?? null, address: partyAddr || i.customer_address,
+    shipTo: bs.ship_to_name ? { name: bs.ship_to_name, address: bs.ship_to_address ?? null } : null,
+    customer: p ? { name: bs.bill_to_name ?? "", gstin: i.customer_gstin ?? p.gstin ?? null, address: bs.bill_to_address ?? null,
                     phone: i.customer_phone ?? p.phone ?? null, mfmsId: p.mfms_id ?? null }
               : (i.customer_name ? { name: i.customer_name, gstin: i.customer_gstin, address: i.customer_address, phone: i.customer_phone, mfmsId: null } : null),
     lines: ((i.sales_invoice_lines ?? []) as any[]).sort((a, b) => a.line_no - b.line_no).map((l) => ({
