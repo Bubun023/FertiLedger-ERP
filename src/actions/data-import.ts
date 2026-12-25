@@ -31,9 +31,9 @@ function describe(r: { error?: string; fieldErrors?: Record<string, string[]> })
 /**
  * Master data import: every row goes through the same validated action as the screens (duplicate checks, audit log,
  * tenant scoping). Rows are independent - good rows are saved, bad ones are reported with their file line number so only
- * those need fixing and re-uploading.
+ * those need fixing and re-uploading. The screen sends a long file in batches; `firstRow` is the file line of rows[0].
  */
-export async function importMasterData(entity: ImportEntity, rows: Record<string, string>[]): Promise<MasterImportResult> {
+export async function importMasterData(entity: ImportEntity, rows: Record<string, string>[], firstRow = 2): Promise<MasterImportResult> {
   const empty = { imported: 0, failed: 0, results: [] as RowResult[] };
   try {
     const def = getEntity(entity);
@@ -45,9 +45,11 @@ export async function importMasterData(entity: ImportEntity, rows: Record<string
     if (!ctx.provisioned) return { ...empty, error: "Your account is not set up yet" };
 
     const results: RowResult[] = [];
+    const base = Number.isInteger(firstRow) && firstRow >= 2 ? firstRow : 2;
     for (let i = 0; i < rows.length; i++) {
+      const line = base + i;
       const { row, errors } = normaliseRow(def, rows[i]);          // never trust the browser's cleanup
-      if (errors.length) { results.push({ row: i + 2, ok: false, message: errors.join("; ") }); continue; }
+      if (errors.length) { results.push({ row: line, ok: false, message: errors.join("; ") }); continue; }
       const fd = new FormData();
       for (const [k, v] of Object.entries(row)) if (v !== "") fd.set(k, v);
       if (entity === "parties" && !fd.get("is_customer") && !fd.get("is_supplier")) {   // derive role flags from party_type when not given
@@ -58,9 +60,9 @@ export async function importMasterData(entity: ImportEntity, rows: Record<string
       }
       try {
         const r = await action({}, fd);
-        results.push(r.success ? { row: i + 2, ok: true } : { row: i + 2, ok: false, message: describe(r) });
+        results.push(r.success ? { row: line, ok: true } : { row: line, ok: false, message: describe(r) });
       } catch (e) {
-        results.push({ row: i + 2, ok: false, message: e instanceof Error ? friendly(e.message) : "Unexpected error" });
+        results.push({ row: line, ok: false, message: e instanceof Error ? friendly(e.message) : "Unexpected error" });
       }
     }
     const imported = results.filter((r) => r.ok).length;

@@ -145,6 +145,17 @@ export type RowIssue = { row: number; message: string };
 export type ParsedImport = { rows: Record<string, string>[]; issues: RowIssue[]; unknownColumns: string[]; missingColumns: string[] };
 
 export const MAX_IMPORT_ROWS = 2000;
+/** Rows sent to the server per call: each row is several database calls, and the hosting stops a call that runs too long. */
+export const IMPORT_BATCH_ROWS = 20;
+
+/** The rows that were not saved, as a CSV in the template's layout, with the reason in an extra (ignored) column. */
+export function notImportedCsv(entity: ImportEntityDef, rows: Record<string, string>[], results: { row: number; ok: boolean; message?: string }[]): string {
+  const byRow = new Map(results.map((r) => [r.row, r]));
+  const cols = entity.columns.map((c) => c.name);
+  const left = rows.map((r, i) => ({ r, res: byRow.get(i + 2) })).filter((x) => !x.res?.ok);
+  return [[...cols, "problem"], ...left.map(({ r, res }) => [...cols.map((c) => r[c] ?? ""), res?.message ?? "Not sent: the import stopped before this row"])]
+    .map((r) => r.map(csvCell).join(",")).join("\r\n") + "\r\n";
+}
 
 /** Parses the uploaded file: header mapping, unknown/missing columns, per-row cleanup and validation. `row` numbers are file line numbers. */
 export function parseImportFile(text: string, entity: ImportEntityDef): ParsedImport {

@@ -1,8 +1,21 @@
 import { describe, expect, it } from "vitest";
-import { checkOpeningRow, getEntity, IMPORT_ENTITIES, normaliseHeader, parseDate, parseImportFile, parseNumber, templateCsv } from "../data-import";
+import { checkOpeningRow, getEntity, IMPORT_ENTITIES, normaliseHeader, notImportedCsv, parseDate, parseImportFile, parseNumber, templateCsv } from "../data-import";
 
 const parties = getEntity("parties")!;
 const stock = getEntity("opening_stock")!;
+
+describe("rows not imported", () => {
+  it("come back as a file that can be corrected and uploaded again", () => {
+    const first = parseImportFile('name,party_type,address\nA,CUSTOMER,x\nB,CUSTOMER,"Road 1, Pune"\nC,SUPPLIER,z\n', parties);
+    const csv = notImportedCsv(parties, first.rows, [{ row: 2, ok: true }, { row: 3, ok: false, message: "code: already used" }]);   // row 4 was never sent
+    const again = parseImportFile(csv, parties);
+    expect(again.issues).toEqual([]);
+    expect(again.unknownColumns).toEqual(["problem"]);
+    expect(again.rows).toEqual([first.rows[1], first.rows[2]]);
+    expect(csv).toContain("code: already used");
+    expect(csv).toMatch(/stopped before this row/);
+  });
+});
 
 describe("templates", () => {
   it("every template parses back cleanly with its own example row", () => {

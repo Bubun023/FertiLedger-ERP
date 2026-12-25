@@ -29,6 +29,8 @@ describe("master data import", () => {
     expect(r.imported).toBe(2);
     expect(r.results.find((x) => x.row === 4)?.ok).toBe(false);
     const again = await importMasterData("locations", p.rows.slice(0, 2));
+    // a later batch of a long file reports the lines of the file, not of the batch
+    expect((await importMasterData("locations", p.rows.slice(0, 1), 42)).results[0]).toMatchObject({ row: 42, ok: false });
     expect(again.imported).toBe(0);                                      // duplicates are refused, not doubled
     const n = await admin.from("locations").select("id", { count: "exact", head: true }).eq("tenant_id", tid).eq("name", `Imp Godown ${tag}`);
     expect(n.count).toBe(1);

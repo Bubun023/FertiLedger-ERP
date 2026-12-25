@@ -4,7 +4,7 @@ import { useState, useTransition } from "react";
 import { toast } from "sonner";
 import RegisterPanel from "./RegisterPanel";
 import { Download, Upload, CheckCircle2, AlertTriangle, FileSpreadsheet } from "lucide-react";
-import { getEntity, parseImportFile, templateCsv, type ImportEntity, type ParsedImport } from "@/lib/data-import";
+import { getEntity, IMPORT_BATCH_ROWS, notImportedCsv, parseImportFile, templateCsv, type ImportEntity, type ParsedImport } from "@/lib/data-import";
 import { importMasterData, importOpeningBalances, type MasterImportResult, type OpeningResult } from "@/actions/data-import";
 
 const MASTER: ImportEntity[] = ["locations", "parties", "products", "farmers"];
@@ -35,11 +35,11 @@ function IssueList({ issues }: { issues: { row: number; message: string; sheet?:
   );
 }
 
-function FilePicker({ onText, label }: { onText: (name: string, text: string) => void; label: string }) {
+function FilePicker({ onText, label, disabled }: { onText: (name: string, text: string) => void; label: string; disabled?: boolean }) {
   return (
     <label className="inline-flex cursor-pointer items-center gap-2 rounded-md border border-slate-300 bg-white px-3 py-2 text-sm hover:bg-slate-50">
       <Upload size={16} /> {label}
-      <input type="file" accept=".csv,text/csv" className="hidden"
+      <input type="file" accept=".csv,text/csv" className="hidden" disabled={disabled}
         onChange={async (e) => {
           const f = e.target.files?.[0];
           if (f) onText(f.name, await f.text());
@@ -53,8 +53,33 @@ function MasterPanel({ entity }: { entity: ImportEntity }) {
   const def = getEntity(entity)!;
   const [file, setFile] = useState<{ name: string; parsed: ParsedImport } | null>(null);
   const [result, setResult] = useState<MasterImportResult | null>(null);
-  const [pending, start] = useTransition();
+  const [progress, setProgress] = useState<number | null>(null);
+  const pending = progress !== null;
   const blocking = file ? file.parsed.issues.filter((i) => i.row <= 1 && file.parsed.missingColumns.length) : [];
+
+  // in batches, so a long file never runs into the hosting time limit; what was saved is always known
+  async function run() {
+    const rows = file!.parsed.rows;
+    const all: MasterImportResult = { imported: 0, failed: 0, results: [] };
+    setResult(null);
+    for (let i = 0; i < rows.length && !all.error; i += IMPORT_BATCH_ROWS) {
+      setProgress(i);
+      const batch = rows.slice(i, i + IMPORT_BATCH_ROWS);
+      try {
+        const r = await importMasterData(entity, batch, i + 2);
+        if (r.error) { all.error = r.error; break; }
+        all.results.push(...r.results); all.imported += r.imported; all.failed += r.failed;
+      } catch {
+        all.error = `The connection was lost at lines ${i + 2} to ${i + 1 + batch.length}: some of these may have been saved, so check them in the list before uploading them again.`;
+        all.results.push(...batch.map((_, k) => ({ row: i + 2 + k, ok: false, message: "Connection lost: check whether this row was saved" })));
+      }
+    }
+    setProgress(null);
+    setResult(all);
+    if (all.error) toast.error("The import stopped before the end");
+    else if (all.failed === 0) toast.success(`${all.imported} ${def.label.toLowerCase()} imported`);
+    else toast.warning(`${all.imported} imported, ${all.failed} need attention`);
+  }
 
   return (
     <div className="space-y-3">
@@ -62,7 +87,7 @@ function MasterPanel({ entity }: { entity: ImportEntity }) {
       <div className="flex flex-wrap items-center gap-2">
         <button className="inline-flex items-center gap-2 rounded-md border border-slate-300 bg-white px-3 py-2 text-sm hover:bg-slate-50"
           onClick={() => download(`${entity}-template.csv`, templateCsv(def))}><Download size={16} /> Download template</button>
-        <FilePicker label="Choose CSV file" onText={(name, text) => { setResult(null); setFile({ name, parsed: parseImportFile(text, def) }); }} />
+        <FilePicker label="Choose CSV file" disabled={pending} onText={(name, text) => { setResult(null); setFile({ name, parsed: parseImportFile(text, def) }); }} />
       </div>
       <p className="text-xs text-slate-500">Required columns: {def.columns.filter((c) => c.required).map((c) => c.name).join(", ")}. Yes/No columns accept yes, no, true, false, 1, 0.</p>
 
@@ -74,24 +99,23 @@ function MasterPanel({ entity }: { entity: ImportEntity }) {
           <div className="mt-3 flex items-center gap-3">
             <button disabled={pending || blocking.length > 0 || file.parsed.rows.length === 0}
               className="rounded-md bg-emerald-600 px-4 py-2 text-sm font-medium text-white disabled:opacity-50"
-              onClick={() => start(async () => {
-                const r = await importMasterData(entity, file.parsed.rows);
-                setResult(r);
-                if (r.error) toast.error(r.error);
-                else if (r.failed === 0) toast.success(`${r.imported} ${def.label.toLowerCase()} imported`);
-                else toast.warning(`${r.imported} imported, ${r.failed} need attention`);
-              })}>{pending ? "Importing…" : `Import ${file.parsed.rows.length} rows`}</button>
-            <span className="text-xs text-slate-500">Valid rows are saved; rows with problems are listed so you can fix and re-upload just those.</span>
+              onClick={run}>{pending ? `Importing… ${progress} of ${file.parsed.rows.length}` : `Import ${file.parsed.rows.length} rows`}</button>
+            <span className="text-xs text-slate-500">{pending ? "Keep this page open until it finishes." : "Valid rows are saved; rows with problems are listed so you can fix and re-upload just those."}</span>
           </div>
         </div>
       )}
 
       {result && (
         <div className={`rounded-lg border p-3 text-sm ${result.failed || result.error ? "border-amber-200 bg-amber-50" : "border-emerald-200 bg-emerald-50"}`}>
-          {result.error ? <span className="text-red-700">{result.error}</span> : (
-            <div className="flex items-center gap-2">
+          {result.error && <p className="mb-2 text-red-700" role="alert">{result.error}</p>}
+          {(!result.error || result.results.length > 0) && (
+            <div className="flex flex-wrap items-center gap-2">
               {result.failed ? <AlertTriangle size={16} className="text-amber-600" /> : <CheckCircle2 size={16} className="text-emerald-600" />}
               <span><b>{result.imported}</b> imported{result.failed ? <>, <b>{result.failed}</b> not imported</> : null}</span>
+              {file && result.imported < file.parsed.rows.length && (
+                <button type="button" onClick={() => download(`${entity}-not-imported.csv`, "\ufeff" + notImportedCsv(def, file.parsed.rows, result.results))}
+                  className="inline-flex items-center gap-1 rounded border border-slate-300 bg-white px-2 py-1 text-xs hover:bg-slate-50"><Download size={14} /> Download the rows not imported</button>
+              )}
             </div>
           )}
           <IssueList issues={result.results.filter((r) => !r.ok).map((r) => ({ row: r.row, message: r.message ?? "" }))} />
