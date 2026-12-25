@@ -2,6 +2,7 @@
 
 import { useState, useTransition } from "react";
 import { toast } from "sonner";
+import RegisterPanel from "./RegisterPanel";
 import { Download, Upload, CheckCircle2, AlertTriangle, FileSpreadsheet } from "lucide-react";
 import { getEntity, parseImportFile, templateCsv, type ImportEntity, type ParsedImport } from "@/lib/data-import";
 import { importMasterData, importOpeningBalances, type MasterImportResult, type OpeningResult } from "@/actions/data-import";
@@ -180,10 +181,11 @@ function OpeningPanel() {
 }
 
 export default function ImportClient() {
-  const [tab, setTab] = useState<ImportEntity | "opening">("locations");
-  const tabs: { key: ImportEntity | "opening"; label: string; n: number }[] = [
+  const [tab, setTab] = useState<ImportEntity | "opening" | "register">("locations");
+  const tabs: { key: ImportEntity | "opening" | "register"; label: string; n: number | null }[] = [
     ...MASTER.map((k, i) => ({ key: k, label: getEntity(k)!.label, n: i + 1 })),
     { key: "opening", label: "Opening stock & balances", n: MASTER.length + 1 },
+    { key: "register", label: "Dealer register (O-form)", n: null },
   ];
   return (
     <div className="space-y-4">
@@ -195,12 +197,12 @@ export default function ImportClient() {
         {tabs.map((t) => (
           <button key={t.key} onClick={() => setTab(t.key)}
             className={`-mb-px rounded-t-md border px-3 py-2 text-sm ${tab === t.key ? "border-slate-200 border-b-white bg-white font-semibold text-emerald-700" : "border-transparent text-slate-600 hover:text-slate-900"}`}>
-            {t.n}. {t.label}
+            {t.n !== null && `${t.n}. `}{t.label}
           </button>
         ))}
       </div>
       <div className="rounded-lg border border-slate-200 bg-white p-4">
-        {tab === "opening" ? <OpeningPanel /> : <MasterPanel key={tab} entity={tab} />}
+        {tab === "opening" ? <OpeningPanel /> : tab === "register" ? <RegisterPanel /> : <MasterPanel key={tab} entity={tab} />}
       </div>
     </div>
   );

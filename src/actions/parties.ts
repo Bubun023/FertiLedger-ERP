@@ -90,7 +90,7 @@ const FLAG_FIELDS = [
   "is_customer", "is_supplier", "is_cf_agent", "is_transporter", "is_wholesaler_licensed", "is_retailer_licensed", "is_institutional",
 ] as const;
 
-type Parsed = { row: Record<string, unknown>; loaApplicable: boolean; loas: LoaInput[] };
+type Parsed = { row: Record<string, unknown>; loaApplicable: boolean; loas: LoaInput[]; loaPending: boolean };
 
 /** Reads and validates the whole party form (or CSV row), LOA block included. */
 function readPartyForm(fd: FormData): { fieldErrors: Record<string, string[]> } | Parsed {
@@ -111,6 +111,9 @@ function readPartyForm(fd: FormData): { fieldErrors: Record<string, string[]> } 
 
   const parsed = PartySchema.safeParse(raw);
   const loa = readLoas(get);
+  // an LOA dealer whose LOA papers are still to come: saved without an LOA, so fertilizer stays blocked for it
+  const loaPending = get("loa_pending") === "true" && loa.applicable && loa.loas.length === 0;
+  if (loaPending) delete loa.errors.loa_applicable;
   const fieldErrors: Record<string, string[]> = { ...(parsed.success ? {} : parsed.error.flatten().fieldErrors), ...loa.errors };
   if (parsed.success && loa.loas.some((l) => l.type === "FERTILIZER") && !parsed.data.mfms_id) {
     fieldErrors.mfms_id = ["Enter the MFMS ID (6-7 digits) for a party with a fertilizer LOA"];
@@ -122,6 +125,7 @@ function readPartyForm(fd: FormData): { fieldErrors: Record<string, string[]> } 
   return {
     loaApplicable: loa.applicable,
     loas: loa.loas,
+    loaPending,
     row: {
       name: d.name, proprietor_name: nz(d.proprietor_name), code: nz(d.code), alias: nz(d.alias),
       party_type: d.party_type,
@@ -141,6 +145,7 @@ function readPartyForm(fd: FormData): { fieldErrors: Record<string, string[]> } 
 }
 
 async function saveLoas(partyId: string, p: Parsed) {
+  if (p.loaPending) return;
   const supabase = createClient();
   const { error } = await supabase.rpc("save_party_loas", { p_party: partyId, p_applicable: p.loaApplicable, p_loas: p.loas });
   if (error) throw new Error(error.message);
@@ -186,6 +191,13 @@ export async function updateParty(
     const ctx = await getUserContext();
     const p = readPartyForm(formData);
     if ("fieldErrors" in p) return { fieldErrors: p.fieldErrors, error: firstError(p.fieldErrors) };
+
+    if (p.loaPending) {
+      const { count, error } = await supabase.from("licences").select("id", { count: "exact", head: true })
+        .eq("party_id", id).eq("tenant_id", ctx.tenantId).eq("is_loa", true).eq("is_active", true);
+      if (error) throw new Error(error.message);
+      if (count) return { error: "This party already has an LOA on file: reload the page and edit it again" };
+    }
 
     const data = { ...p.row, updated_by: ctx.userId, updated_at: new Date().toISOString() };
     const { error } = await supabase.from("parties").update(data).eq("id", id).eq("tenant_id", ctx.tenantId);

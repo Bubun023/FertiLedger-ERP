@@ -300,6 +300,12 @@ function PartySlideOver({ isOpen, editItem, onClose, canVerify }: {
                       </label>
                     ))}
                   </div>
+                  {!LOA_TYPES.some((t) => ticked[t]) && !editItem?.loas.length && (
+                    <p className="text-xs text-warning-600">
+                      <input type="hidden" name="loa_pending" value="true" />
+                      Nothing ticked: the party is saved with its LOA details missing, and fertilizer cannot be invoiced to it until they are entered.
+                    </p>
+                  )}
                   {LOA_TYPES.filter((t) => ticked[t]).map((t) => {
                     const pre = LOA_PREFIX[t];
                     const cur = loaOf(t);
@@ -582,6 +588,7 @@ export default function PartiesClient({ initialData, canVerify }: Props) {
                       {p.loa_applicable ? (
                         <div className="flex flex-wrap gap-1">
                           {p.loas.map((l) => <LoaBadge key={l.id} loa={l} />)}
+                          {p.loas.length === 0 && <span className="badge badge-red">LOA details missing</span>}
                           {p.mfms_id && <span className="badge badge-gray font-mono" title="MFMS ID">{p.mfms_id}</span>}
                         </div>
                       ) : (
