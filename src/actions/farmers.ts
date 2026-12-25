@@ -8,6 +8,7 @@
 import { createClient } from "@/lib/supabase/server";
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
+import { dbErrorMessage } from "@/lib/db-error";
 import { getUserContext, writeAuditLog } from "./context";
 import { flushKycDocumentRemovals } from "./farmer-documents";
 import {
@@ -232,7 +233,7 @@ export async function addFarmer(_prev: FarmerFormState, formData: FormData): Pro
     revalidatePath("/master-data/farmers");
     return { success: true };
   } catch (err: unknown) {
-    return { error: err instanceof Error ? err.message : "Failed to add farmer." };
+    return { error: dbErrorMessage(err, "Failed to add farmer.") };
   }
 }
 
@@ -262,7 +263,7 @@ export async function updateFarmer(id: string, _prev: FarmerFormState, formData:
     revalidatePath("/master-data/farmers");
     return { success: true };
   } catch (err: unknown) {
-    return { error: err instanceof Error ? err.message : "Failed to update farmer." };
+    return { error: dbErrorMessage(err, "Failed to update farmer.") };
   }
 }
 
@@ -279,7 +280,7 @@ export async function archiveFarmer(id: string): Promise<FarmerFormState> {
     revalidatePath("/master-data/farmers");
     return { success: true };
   } catch (err: unknown) {
-    return { error: err instanceof Error ? err.message : "Failed to archive farmer." };
+    return { error: dbErrorMessage(err, "Failed to archive farmer.") };
   }
 }
 
@@ -304,8 +305,9 @@ export async function getFarmers(includeArchived = false) {
     if (error) throw new Error(error.message);
     return data ?? [];
   } catch (err) {
+    // an empty list here would read as "no farmers yet"
     console.error("[farmers] getFarmers error:", err);
-    return [];
+    throw new Error(dbErrorMessage(err, "Could not load the farmers."));
   }
 }
 

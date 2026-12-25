@@ -314,7 +314,7 @@ export async function getSalesInvoices(filters?: {
                taxable_amount, cgst_amount, sgst_amount, igst_amount,
                total_gst_amount, other_charges, net_receivable,
                amount_received, outstanding_amount, payment_terms_days, due_date,
-               so_id, is_counter_memo, mfms_dd_number,
+               so_id, is_counter_memo, mfms_dd_number, mfms_receipt_ref, mfms_receipt_date,
                created_at, posted_at`)
       .eq("tenant_id", ctx.tenantId).eq("organisation_id", ctx.organisationId)
       .eq("is_active", true).order("invoice_date", { ascending: false }).limit(300);

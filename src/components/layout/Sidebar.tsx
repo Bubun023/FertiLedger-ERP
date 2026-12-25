@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { cn } from "@/lib/utils";
-import { LayoutDashboard, Users, Package, Warehouse, FileCheck, ShoppingCart, Truck, ReceiptText, FileText, ArrowLeftRight, ClipboardList, BookOpen, CreditCard, Building2, PiggyBank, BarChart3, ScrollText, RefreshCcw, Settings, Shield, FileSearch, ChevronDown, ChevronRight, Sprout, Boxes, FilePlus2, Banknote, Calculator, AlertCircle, Upload, PackageCheck, CalendarCheck, AlertOctagon, Network, Undo2, Fingerprint, Store, Gauge } from "lucide-react";
+import { LayoutDashboard, Users, Package, Warehouse, FileCheck, ShoppingCart, Truck, ReceiptText, FileText, ArrowLeftRight, ClipboardList, BookOpen, CreditCard, Building2, PiggyBank, BarChart3, ScrollText, RefreshCcw, Settings, Shield, FileSearch, ChevronDown, ChevronRight, Sprout, Boxes, FilePlus2, Banknote, Calculator, AlertCircle, Upload, PackageCheck, CalendarCheck, AlertOctagon, Network, Undo2, Fingerprint, Store, Gauge, ListChecks, Activity } from "lucide-react";
 import { useState } from "react";
 
 // ─── Nav structure ─────────────────────────────────────────────────────────
@@ -24,6 +24,7 @@ const NAV_GROUPS: NavGroup[] = [
     label: "Overview",
     items: [
       { label: "Dashboard",        href: "/",                     icon: LayoutDashboard },
+      { label: "Daily Work",       href: "/daily",                icon: ListChecks },
     ],
   },
   {
@@ -164,6 +165,7 @@ const NAV_GROUPS: NavGroup[] = [
       { label: "Units of Measure",  href: "/admin/uom",             icon: Package },
       { label: "Data Import",       href: "/admin/import",          icon: Upload },
       { label: "Settings",          href: "/admin/settings",        icon: Settings },
+      { label: "System Check",      href: "/admin/system-check",    icon: Activity },
     ],
   },
 ];

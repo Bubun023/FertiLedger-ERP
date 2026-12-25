@@ -1,0 +1,56 @@
+// Shared by the Daily Work screen and its actions (migration 075).
+export const DAILY_TABS = ["checklist", "mfms", "orders", "tasks", "export"] as const;
+export type DailyTab = (typeof DAILY_TABS)[number];
+export type Recurrence = "DAILY" | "WEEKLY" | "MONTHLY" | "QUARTERLY" | "ONCE";
+export type TaskPriority = "CRITICAL" | "HIGH" | "MEDIUM" | "LOW";
+export type TaskTag = "INVENTORY" | "COMPLIANCE" | "FINANCIAL" | "SALES" | "OTHER";
+
+/** Today in India, whatever the server's clock zone. */
+export function istToday(now: Date = new Date()): string {
+  return new Date(now.getTime() + 5.5 * 3600_000).toISOString().slice(0, 10);
+}
+const shift = (iso: string, days: number) => new Date(Date.parse(`${iso}T00:00:00Z`) + days * 864e5).toISOString().slice(0, 10);
+
+/** Quick ranges for the sales export; weeks run Monday to Sunday. */
+export function exportRanges(today: string): { label: string; from: string; to: string }[] {
+  const dow = (new Date(`${today}T00:00:00Z`).getUTCDay() + 6) % 7;     // Monday = 0
+  const monday = shift(today, -dow);
+  const first = `${today.slice(0, 7)}-01`;
+  const lastMonthEnd = shift(first, -1);
+  return [
+    { label: "Today",      from: today, to: today },
+    { label: "Yesterday",  from: shift(today, -1), to: shift(today, -1) },
+    { label: "This week",  from: monday, to: today },
+    { label: "Last week",  from: shift(monday, -7), to: shift(monday, -1) },
+    { label: "This month", from: first, to: today },
+    { label: "Last month", from: `${lastMonthEnd.slice(0, 7)}-01`, to: lastMonthEnd },
+  ];
+}
+
+/** The company's existing task calendar (SB-TASK CALENDER), added with one button. */
+export const STANDARD_TASKS: { name: string; description: string; recurrence: Recurrence; priority: TaskPriority; tag: TaskTag }[] = [
+  { name: "Bank statement entry",                   description: "Import the bank statements",            recurrence: "DAILY",   priority: "HIGH",   tag: "FINANCIAL" },
+  { name: "Cash book update",                       description: "",                                      recurrence: "DAILY",   priority: "HIGH",   tag: "FINANCIAL" },
+  { name: "Sales submitted to admin",               description: "Send the sales export for the week",    recurrence: "WEEKLY",  priority: "HIGH",   tag: "COMPLIANCE" },
+  { name: "Company balance report",                 description: "",                                      recurrence: "WEEKLY",  priority: "MEDIUM", tag: "FINANCIAL" },
+  { name: "Purchase match",                         description: "Match purchases with GSTR-2B",          recurrence: "MONTHLY", priority: "HIGH",   tag: "COMPLIANCE" },
+  { name: "Purchases submitted to admin",           description: "",                                      recurrence: "MONTHLY", priority: "HIGH",   tag: "COMPLIANCE" },
+  { name: "Company statement submitted to admin",   description: "",                                      recurrence: "MONTHLY", priority: "HIGH",   tag: "COMPLIANCE" },
+  { name: "Purchase debit / credit notes submitted to admin", description: "",                            recurrence: "MONTHLY", priority: "HIGH",   tag: "COMPLIANCE" },
+  { name: "Bank resolution submitted to admin",     description: "",                                      recurrence: "MONTHLY", priority: "HIGH",   tag: "COMPLIANCE" },
+];
+
+export const CHECKLIST: { item: string; label: string; href: string; tab?: "mfms" | "orders"; urgent?: boolean }[] = [
+  { item: "ORDERS_OVERDUE",     label: "Orders past their date, not invoiced or carried over", href: "/daily?tab=orders", tab: "orders", urgent: true },
+  { item: "MFMS_DD",            label: "Fertilizer invoices without an MFMS DD number",        href: "/daily?tab=mfms",   tab: "mfms",   urgent: true },
+  { item: "MFMS_RECEIPT",       label: "Dealer sales waiting for the MFMS receipt",            href: "/daily?tab=mfms",   tab: "mfms" },
+  { item: "DRAFT_SALES",        label: "Sales invoices from earlier days still in draft",      href: "/sales/invoices" },
+  { item: "DRAFT_FARMER_SALES", label: "Farmer sales from earlier days still in draft",        href: "/sales/memo" },
+  { item: "DRAFT_PURCHASES",    label: "Purchase invoices from earlier days still in draft",   href: "/purchases/invoices" },
+  { item: "DRAFT_RECEIPTS",     label: "Receipts and payments from earlier days still in draft", href: "/accounting/receipts" },
+  { item: "BANK_UNMATCHED",     label: "Bank statement lines not matched",                     href: "/bank/reconciliation" },
+  { item: "IN_TRANSIT",         label: "Stock transfers on the road",                          href: "/logistics/transfers" },
+  { item: "MEMO_UNBILLED",      label: "Memo purchases with no invoice after 30 days",         href: "/purchases/memo" },
+  { item: "LOA_EXPIRED",        label: "Party LOAs that have expired",                         href: "/reports/licence-check", urgent: true },
+  { item: "LOA_EXPIRING",       label: "Party LOAs expiring in the next 30 days",              href: "/reports/licence-check" },
+];

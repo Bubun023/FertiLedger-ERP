@@ -3,6 +3,7 @@
 import { createClient } from "@/lib/supabase/server";
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
+import { dbErrorMessage } from "@/lib/db-error";
 import { getUserContext, writeAuditLog } from "./context";
 import { panFromGstin, readLoas, type LoaInput } from "@/lib/party-master";
 
@@ -170,7 +171,7 @@ export async function addParty(
     revalidatePath("/master-data/parties");
     return { success: true };
   } catch (err: unknown) {
-    return { error: err instanceof Error ? err.message : "Failed to add party." };
+    return { error: dbErrorMessage(err, "Failed to add party.") };
   }
 }
 
@@ -195,7 +196,7 @@ export async function updateParty(
     revalidatePath("/master-data/parties");
     return { success: true };
   } catch (err: unknown) {
-    return { error: err instanceof Error ? err.message : "Failed to update party." };
+    return { error: dbErrorMessage(err, "Failed to update party.") };
   }
 }
 
@@ -221,7 +222,7 @@ export async function archiveParty(id: string): Promise<PartyFormState> {
     revalidatePath("/master-data/parties");
     return { success: true };
   } catch (err: unknown) {
-    return { error: err instanceof Error ? err.message : "Failed to archive party." };
+    return { error: dbErrorMessage(err, "Failed to archive party.") };
   }
 }
 
@@ -242,7 +243,7 @@ export async function restoreParty(id: string): Promise<PartyFormState> {
     revalidatePath("/master-data/parties");
     return { success: true };
   } catch (err: unknown) {
-    return { error: err instanceof Error ? err.message : "Failed to restore party." };
+    return { error: dbErrorMessage(err, "Failed to restore party.") };
   }
 }
 
@@ -290,7 +291,8 @@ export async function getParties(includeArchived = false): Promise<PartyRecord[]
       loas: (licences ?? []).filter((l) => l.is_loa && l.is_active),
     })) as unknown as PartyRecord[];
   } catch (err) {
+    // an empty list here would read as "no parties yet"
     console.error("[parties] getParties error:", err);
-    return [];
+    throw new Error(dbErrorMessage(err, "Could not load the parties."));
   }
 }

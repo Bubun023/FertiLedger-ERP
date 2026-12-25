@@ -18,12 +18,7 @@ All opening balances are counted as at the end of the cut-off date.
 - [ ] **Supabase, Authentication, Sign In / Providers:** "Allow new users to sign up" is **off**. Users only join by invitation.
 - [ ] **Supabase, Authentication, URL Configuration:** *Site URL* is the live address (for example `https://fertiledger.vercel.app`). The same address with `/**` is under *Redirect URLs*.
 - [ ] **Supabase plan:** Pro, so the project is never paused and has daily backups.
-- [ ] **All migrations up to 070 applied.** Check in the SQL Editor:
-  ```sql
-  SELECT to_regprocedure('public.post_stock_rounding(uuid,date)') IS NOT NULL AS m070,
-         to_regprocedure('public.post_purchase_return(uuid)')     IS NOT NULL AS m069;
-  ```
-  Both should be `true`.
+- [ ] **All migrations up to 075 applied, on the project the site uses.** In the app, open **Administration, System Check** as an admin: every line should say *Installed*. The page also shows the id of the Supabase project the live site is connected to; it must be the same id as in the address bar of the SQL Editor where you run the migrations.
 
 ### 2. Company details
 - [ ] **Admin, Settings:** fill in name, GSTIN, PAN, state, **state code** (two digits, the first two of the GSTIN), address, FMS licence no., invoice prefix, FY start month (4 = April). Save.

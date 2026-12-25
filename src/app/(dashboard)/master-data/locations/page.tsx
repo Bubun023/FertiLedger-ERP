@@ -5,6 +5,7 @@ import type { Metadata } from "next";
 import { redirect } from "next/navigation";
 import { getUserContext } from "@/actions/context";
 import { getLocations } from "@/actions/locations";
+import LoadError from "@/components/LoadError";
 import LocationsClient from "./LocationsClient";
 
 export const metadata: Metadata = { title: "Locations" };
@@ -16,6 +17,11 @@ export default async function LocationsPage() {
     redirect("/login");
   }
 
-  const items = await getLocations();
+  let items: Awaited<ReturnType<typeof getLocations>>;
+  try {
+    items = await getLocations();
+  } catch (e) {
+    return <LoadError title="Locations" message={e instanceof Error ? e.message : "Please try again."} />;
+  }
   return <LocationsClient initialData={items} />;
 }

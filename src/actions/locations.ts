@@ -3,6 +3,7 @@
 import { createClient } from "@/lib/supabase/server";
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
+import { dbErrorMessage } from "@/lib/db-error";
 import { getUserContext, writeAuditLog } from "./context";
 
 // ─── Zod Schemas ──────────────────────────────────────────────
@@ -99,7 +100,7 @@ export async function addLocation(
     revalidatePath("/master-data/locations");
     return { success: true };
   } catch (err: unknown) {
-    return { error: err instanceof Error ? err.message : "Failed to add location." };
+    return { error: dbErrorMessage(err, "Failed to add location.") };
   }
 }
 
@@ -159,7 +160,7 @@ export async function updateLocation(
     revalidatePath("/master-data/locations");
     return { success: true };
   } catch (err: unknown) {
-    return { error: err instanceof Error ? err.message : "Failed to update location." };
+    return { error: dbErrorMessage(err, "Failed to update location.") };
   }
 }
 
@@ -176,7 +177,7 @@ export async function archiveLocation(id: string): Promise<LocationFormState> {
     revalidatePath("/master-data/locations");
     return { success: true };
   } catch (err: unknown) {
-    return { error: err instanceof Error ? err.message : "Failed to archive location." };
+    return { error: dbErrorMessage(err, "Failed to archive location.") };
   }
 }
 
@@ -198,7 +199,8 @@ export async function getLocations(includeArchived = false) {
     if (error) throw new Error(error.message);
     return data ?? [];
   } catch (err) {
+    // an empty list here would read as "no locations yet"
     console.error("[locations] getLocations error:", err);
-    return [];
+    throw new Error(dbErrorMessage(err, "Could not load the locations."));
   }
 }

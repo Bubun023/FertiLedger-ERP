@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import { getDashboardStats } from "@/actions/dashboard";
+import { getMissingUpdates } from "@/actions/system-check";
 import {
   Package, ReceiptText, AlertCircle,
   TrendingUp, Boxes, RefreshCcw,
@@ -74,7 +75,7 @@ export const dynamic = "force-dynamic";
 const num = (n: number) => new Intl.NumberFormat("en-IN", { maximumFractionDigits: 2 }).format(n);
 
 export default async function DashboardPage() {
-  const s = await getDashboardStats();
+  const [s, missing] = await Promise.all([getDashboardStats(), getMissingUpdates()]);
 
   return (
     <div className="max-w-7xl mx-auto">
@@ -90,6 +91,16 @@ export default async function DashboardPage() {
           <span>Live data · {s.currentPeriod}</span>
         </div>
       </div>
+
+      {missing.length > 0 && (
+        <div className="mb-4 border border-danger-100 bg-danger-50 rounded-lg px-4 py-3 text-sm text-danger-600 flex items-start gap-2" role="alert">
+          <AlertCircle className="w-4 h-4 mt-0.5 shrink-0" />
+          <span>
+            This site&apos;s database is missing updates ({missing.join(", ")}), so some screens will not save.{" "}
+            <a href="/admin/system-check" className="underline font-medium">Open System Check</a>
+          </span>
+        </div>
+      )}
 
       {s.failed.length > 0 && (
         <div className="mb-4 border border-gold-200 bg-gold-50 rounded-lg px-4 py-3 text-sm text-gold-800 flex items-start gap-2">

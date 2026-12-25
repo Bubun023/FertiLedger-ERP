@@ -1,0 +1,35 @@
+// One column (or table) that each recent migration added. System Check asks the live database for each of them, so a
+// migration that was run on a different project, or not at all, shows up by name.
+export type SchemaProbe = { migration: string; what: string; table: string; column: string };
+
+export const SCHEMA_PROBES: SchemaProbe[] = [
+  { migration: "061", what: "Sales returns and re-invoicing",            table: "sales_return_requests",      column: "id" },
+  { migration: "062", what: "Farmer KYC privacy",                        table: "farmers",                    column: "has_full_aadhaar" },
+  { migration: "063", what: "Anomaly reports and subsidy period lock",   table: "subsidy_period_closures",    column: "id" },
+  { migration: "064", what: "Farmer KYC documents",                      table: "farmer_documents",           column: "id" },
+  { migration: "065", what: "Company scheme settlements",                table: "scheme_claims",              column: "id" },
+  { migration: "067", what: "Bank ledger accounts",                      table: "vw_bank_account_balance",    column: "gl_account_code" },
+  { migration: "068", what: "GST registers",                             table: "vw_gst_sales_register",      column: "original_invoice_number" },
+  { migration: "069", what: "Debit notes",                               table: "vw_purchase_returnable_lines", column: "invoice_id" },
+  { migration: "071", what: "Party address, LOAs and MFMS ID",           table: "parties",                    column: "addr_village" },
+  { migration: "071", what: "Farmer type and linked retailer",           table: "farmers",                    column: "farmer_type" },
+  { migration: "072", what: "Units per case",                            table: "products",                   column: "units_per_case" },
+  { migration: "072", what: "MFMS DD number on invoices",                table: "sales_invoices",             column: "mfms_dd_number" },
+  { migration: "073", what: "Financial-year document numbers",           table: "document_series",            column: "prefix" },
+  { migration: "074", what: "ACR limits",                                table: "acr_limits",                 column: "id" },
+  { migration: "075", what: "MFMS receipt on invoices",                  table: "sales_invoices",             column: "mfms_receipt_ref" },
+  { migration: "075", what: "Daily work and tasks",                      table: "work_tasks",                 column: "id" },
+];
+
+export type ProbeStatus = "OK" | "MISSING" | "ERROR";
+
+/** 42703 / 42P01: the database has no such column / table. PGRST204 / 205: the API does not know it. 42501: it exists. */
+export function probeStatus(error: { code?: string } | null): ProbeStatus {
+  if (!error || error.code === "42501") return "OK";
+  return ["42703", "42P01", "PGRST204", "PGRST205"].includes(error.code ?? "") ? "MISSING" : "ERROR";
+}
+
+/** "abcd" from https://abcd.supabase.co (the same id as in the Supabase dashboard's address bar). */
+export function projectRef(url: string | undefined): string {
+  try { return new URL(url ?? "").hostname.split(".")[0]; } catch { return "not set"; }
+}

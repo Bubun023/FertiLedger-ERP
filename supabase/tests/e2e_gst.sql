@@ -235,6 +235,14 @@ SELECT t_eq('HSN 3105 quantity (40 sold + 20 farmer; price-only credit note move
 SELECT t_eq('purchase register ITC CGST = 50 - 2.5',
   (SELECT SUM(itc_cgst) FROM vw_gst_purchase_register WHERE organisation_id = :O AND return_period = :'per'), 47.5);
 
+-- ── the line-wise sales export (075) adds up to the register: invoices, credit notes, farmer sales, cancellations ──
+SELECT t_eq('sales export taxable = register',
+  (SELECT SUM(taxable) FROM rpt_sales_export('2000-01-01', '2100-01-01')), (SELECT SUM(taxable_amount) FROM vw_gst_sales_register WHERE organisation_id = :O));
+SELECT t_eq('sales export tax = register',
+  (SELECT SUM(cgst + sgst + igst + cess) FROM rpt_sales_export('2000-01-01', '2100-01-01')), (SELECT SUM(total_gst_amount) FROM vw_gst_sales_register WHERE organisation_id = :O));
+SELECT t_eq('sales export document totals = register',
+  (SELECT SUM(doc_total) FROM rpt_sales_export('2000-01-01', '2100-01-01')), (SELECT SUM(net_receivable) FROM vw_gst_sales_register WHERE organisation_id = :O));
+
 RESET ROLE;
 DROP FUNCTION public.t_eq(text,numeric,numeric), public.t_txt(text,text,text), public.t_cr(text);
 \echo E2E GST PASSED

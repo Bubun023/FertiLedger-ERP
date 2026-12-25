@@ -7,8 +7,9 @@ import { signInAs, actAs } from "@/test/int/session";
 import { admin, tag, today, form, mustSucceed, tenantId, idByName, seedStock, licenceCustomer, stockOf } from "@/test/int/helpers";
 import { createSalesOrder, confirmSalesOrder, closeSalesOrder, releaseSalesOrderReservation, getSalesOrders } from "@/actions/sales-orders";
 import {
-  createSalesInvoice, postSalesInvoice, setInvoiceMfmsDd, getMfmsDdPending, getOrdersToInvoice, createCounterMemo, getInvoiceForPrint,
+  createSalesInvoice, postSalesInvoice, setInvoiceMfmsDd, getMfmsDdPending, getOrdersToInvoice, createCounterMemo, getInvoiceForPrint, getSalesInvoices,
 } from "@/actions/sales-invoices";
+import { getMfmsPending, getSalesExport, setInvoiceMfmsReceipt } from "@/actions/daily-work";
 import { addParty } from "@/actions/parties";
 import { addLocation } from "@/actions/locations";
 import { addProduct } from "@/actions/products";
@@ -122,6 +123,22 @@ describe("MFMS DD number", () => {
     const inv = (await admin.from("sales_invoices").select("mfms_dd_number, mfms_dd_history").eq("id", ids.fromOrder).single()).data!;
     expect(inv.mfms_dd_number).toBe(`DD2-${tag}`);
     expect(inv.mfms_dd_history).toHaveLength(1);
+  });
+
+  it("then waits for the MFMS receipt, records it, and corrects it with a reason", async () => {
+    const stage = async (id: string) => (await getMfmsPending()).find((p) => p.id === id)?.stage;
+    expect(await stage(ids.direct)).toBe("DD");
+    expect(await stage(ids.fromOrder)).toBe("RECEIPT");
+    expect((await setInvoiceMfmsReceipt(ids.direct, `RC0-${tag}`, today)).success).toBe(false);          // no DD number yet
+    mustSucceed(await setInvoiceMfmsReceipt(ids.fromOrder, `rc-${tag}`, today), "setInvoiceMfmsReceipt");
+    expect(await stage(ids.fromOrder)).toBeUndefined();
+    expect((await setInvoiceMfmsReceipt(ids.fromOrder, `RC2-${tag}`, today)).success).toBe(false);       // a change needs a reason
+    mustSucceed(await setInvoiceMfmsReceipt(ids.fromOrder, `RC2-${tag}`, today, "typing mistake"), "change receipt");
+    const listed = (await getSalesInvoices()).find((i: { id: string }) => i.id === ids.fromOrder);
+    expect(listed).toMatchObject({ mfms_receipt_ref: `RC2-${tag}`, mfms_receipt_date: today });
+    const exported = (await getSalesExport(today, today)).filter((r) => r.mfms_receipt_ref === `RC2-${tag}`);
+    expect(exported).toHaveLength(1);
+    expect(Number(exported[0].taxable)).toBe(800);
   });
 });
 

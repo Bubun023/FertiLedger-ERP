@@ -5,6 +5,7 @@ import type { Metadata } from "next";
 import { redirect } from "next/navigation";
 import { getUserContext } from "@/actions/context";
 import { getProducts } from "@/actions/products";
+import LoadError from "@/components/LoadError";
 import ProductsClient from "./ProductsClient";
 
 export const metadata: Metadata = { title: "Products" };
@@ -16,6 +17,11 @@ export default async function ProductsPage() {
     redirect("/login");
   }
 
-  const items = await getProducts();
+  let items: Awaited<ReturnType<typeof getProducts>>;
+  try {
+    items = await getProducts();
+  } catch (e) {
+    return <LoadError title="Products" message={e instanceof Error ? e.message : "Please try again."} />;
+  }
   return <ProductsClient initialData={items} />;
 }

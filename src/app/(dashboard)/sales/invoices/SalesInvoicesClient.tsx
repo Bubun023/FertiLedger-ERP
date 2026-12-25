@@ -9,6 +9,7 @@ import {
   createSalesInvoice, postSalesInvoice, recordSaleComplianceOverride, setInvoiceMfmsDd,
   type MfmsDdPending, type OrderToInvoice,
 } from "@/actions/sales-invoices";
+import { setInvoiceMfmsReceipt } from "@/actions/daily-work";
 import { describeSplit, needsSplit, splitLine } from "@/lib/case-split";
 import { getStockBalance } from "@/actions/stock-ledger";
 import { approveReinvoiceOverride } from "@/actions/sales-returns";
@@ -39,7 +40,7 @@ type Invoice = {
   other_charges: number; net_receivable: number;
   amount_received: number | null; outstanding_amount: number | null;
   due_date: string | null; created_at: string; posted_at: string | null;
-  so_id: string | null; is_counter_memo: boolean | null; mfms_dd_number: string | null;
+  so_id: string | null; is_counter_memo: boolean | null; mfms_dd_number: string | null; mfms_receipt_ref: string | null; mfms_receipt_date: string | null;
 };
 type Receivable = {
   customer_id: string; customer_name: string; customer_gstin: string | null;
@@ -260,6 +261,20 @@ export default function SalesInvoicesClient({
       else toast.error(res.error ?? "Could not record the MFMS DD number.");
     });
   }
+  /* A receipt is first entered on the Daily Work screen; here a wrong one is corrected. */
+  function handleMfmsReceipt(inv: Invoice) {
+    const ref = window.prompt(`Correct the MFMS receipt id of ${inv.invoice_number}:`, inv.mfms_receipt_ref ?? "")?.trim();
+    if (!ref) return;
+    const date = window.prompt("Receipt date (YYYY-MM-DD):", inv.mfms_receipt_date ?? "")?.trim();
+    if (!date || (date === inv.mfms_receipt_date && ref.toUpperCase() === inv.mfms_receipt_ref)) return;
+    const reason = window.prompt("Reason for changing it (kept in the invoice history):")?.trim();
+    if (!reason) { toast.error("A reason is needed to change an MFMS receipt."); return; }
+    startTransition(async () => {
+      const res = await setInvoiceMfmsReceipt(inv.id, ref, date, reason);
+      if (res.success) { toast.success(`${inv.invoice_number}: MFMS receipt corrected`); router.refresh(); }
+      else toast.error(res.error);
+    });
+  }
   const updateLine = (id: number, key: keyof LineItem, val: string) =>
     setLines(ls => ls.map(l => l.id === id ? { ...l, [key]: val } : l));
 
@@ -473,6 +488,12 @@ export default function SalesInvoicesClient({
                               title={inv.mfms_dd_number ? "Change the MFMS DD number" : "Record the MFMS DD number"}
                               className={cn("font-mono hover:underline disabled:opacity-50", inv.mfms_dd_number ? "text-ink" : "text-leaf-700")}>
                               {inv.mfms_dd_number ?? "+ Add"}
+                            </button>
+                          )}
+                          {inv.mfms_receipt_ref && (
+                            <button onClick={() => handleMfmsReceipt(inv)} disabled={isPending} title="Correct the MFMS receipt"
+                              className="block font-mono text-ink-muted hover:underline disabled:opacity-50">
+                              Receipt {inv.mfms_receipt_ref}
                             </button>
                           )}
                         </td>

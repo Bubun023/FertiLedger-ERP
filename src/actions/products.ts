@@ -3,6 +3,7 @@
 import { createClient } from "@/lib/supabase/server";
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
+import { dbErrorMessage } from "@/lib/db-error";
 import { getUserContext, writeAuditLog } from "./context";
 
 // ─── Zod Schema ───────────────────────────────────────────────
@@ -182,7 +183,7 @@ export async function addProduct(
     revalidatePath("/master-data/products");
     return { success: true };
   } catch (err: unknown) {
-    return { error: err instanceof Error ? err.message : "Failed to add product." };
+    return { error: dbErrorMessage(err, "Failed to add product.") };
   }
 }
 
@@ -280,7 +281,7 @@ export async function updateProduct(
     revalidatePath("/master-data/products");
     return { success: true };
   } catch (err: unknown) {
-    return { error: err instanceof Error ? err.message : "Failed to update product." };
+    return { error: dbErrorMessage(err, "Failed to update product.") };
   }
 }
 
@@ -297,7 +298,7 @@ export async function archiveProduct(id: string): Promise<ProductFormState> {
     revalidatePath("/master-data/products");
     return { success: true };
   } catch (err: unknown) {
-    return { error: err instanceof Error ? err.message : "Failed to archive product." };
+    return { error: dbErrorMessage(err, "Failed to archive product.") };
   }
 }
 
@@ -313,7 +314,7 @@ export async function restoreProduct(id: string): Promise<ProductFormState> {
     revalidatePath("/master-data/products");
     return { success: true };
   } catch (err: unknown) {
-    return { error: err instanceof Error ? err.message : "Failed to restore product." };
+    return { error: dbErrorMessage(err, "Failed to restore product.") };
   }
 }
 
@@ -335,7 +336,8 @@ export async function getProducts(includeArchived = false) {
     if (error) throw new Error(error.message);
     return data ?? [];
   } catch (err) {
+    // an empty list here would read as "no products yet"
     console.error("[products] getProducts error:", err);
-    return [];
+    throw new Error(dbErrorMessage(err, "Could not load the products."));
   }
 }

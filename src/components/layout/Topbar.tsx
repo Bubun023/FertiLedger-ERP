@@ -12,6 +12,8 @@ function buildBreadcrumbs(pathname: string): string[] {
 
   const labels: Record<string, string> = {
     "master-data":   "Master Data",
+    "daily":         "Daily Work",
+    "system-check":  "System Check",
     "parties":       "Parties",
     "farmers":       "Farmers",
     "products":      "Products",
