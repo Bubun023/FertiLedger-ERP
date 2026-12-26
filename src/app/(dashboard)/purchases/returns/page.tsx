@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import { redirect } from "next/navigation";
 import { getUserContext } from "@/actions/context";
 import { getPurchaseReturns, getDebitNoteInvoices } from "@/actions/purchase-returns";
+import { getMyEntryRights } from "@/actions/entries";
 import { getFormLookups } from "@/actions/lookups";
 import DebitNotesClient from "./DebitNotesClient";
 
@@ -10,8 +11,8 @@ export const dynamic = "force-dynamic";
 
 export default async function DebitNotesPage() {
   try { await getUserContext(); } catch { redirect("/login"); }
-  const [notes, invoices, lookups] = await Promise.all([
-    getPurchaseReturns(), getDebitNoteInvoices(), getFormLookups(["locations"]),
+  const [notes, invoices, lookups, rights] = await Promise.all([
+    getPurchaseReturns(), getDebitNoteInvoices(), getFormLookups(["locations"]), getMyEntryRights(),
   ]);
 
   return (
@@ -25,7 +26,7 @@ export default async function DebitNotesPage() {
           </p>
         </div>
       </div>
-      <DebitNotesClient notes={notes} invoices={invoices} locations={lookups.locations.map((l) => ({ id: l.id, name: l.name, code: l.code }))} />
+      <DebitNotesClient right={rights.purchase_returns} notes={notes} invoices={invoices} locations={lookups.locations.map((l) => ({ id: l.id, name: l.name, code: l.code }))} />
     </div>
   );
 }

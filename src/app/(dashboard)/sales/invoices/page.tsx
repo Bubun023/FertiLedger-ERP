@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import { redirect } from "next/navigation";
 import { getUserContext } from "@/actions/context";
 import { getSalesInvoices, getCustomerReceivables, getCompanyStateCode, getOrdersToInvoice, getMfmsDdPending } from "@/actions/sales-invoices";
+import { getMyEntryRights } from "@/actions/entries";
 import { getParties } from "@/actions/parties";
 import { getLocations } from "@/actions/locations";
 import { getProducts } from "@/actions/products";
@@ -15,9 +16,9 @@ const UNSALEABLE = ["DAMAGED", "EXPIRED", "QUARANTINE", "IN_TRANSIT"];
 export default async function SalesInvoicesPage({ searchParams }: { searchParams?: { order?: string } }) {
   let role: string | null;
   try { role = (await getUserContext()).roleName; } catch { redirect("/login"); }
-  const [invoices, receivables, parties, locations, products, companyState, orders, mfmsPending] = await Promise.all([
+  const [invoices, receivables, parties, locations, products, companyState, orders, mfmsPending, rights] = await Promise.all([
     getSalesInvoices(), getCustomerReceivables(), getParties(), getLocations(), getProducts(), getCompanyStateCode(),
-    getOrdersToInvoice(), getMfmsDdPending(),
+    getOrdersToInvoice(), getMfmsDdPending(), getMyEntryRights(),
   ]);
 
   type P = { id: string; name: string; display_name: string | null; party_type: string; is_customer: boolean | null; gstin: string | null; phone: string | null;
@@ -51,5 +52,6 @@ export default async function SalesInvoicesPage({ searchParams }: { searchParams
     mfmsPending={mfmsPending}
     initialOrderId={searchParams?.order}
     isAdmin={role === "SUPER_ADMIN" || role === "BRANCH_ADMIN"}
+    right={rights.sales_invoices}
   />;
 }

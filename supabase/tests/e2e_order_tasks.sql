@@ -36,6 +36,7 @@ INSERT INTO parties(id, tenant_id, organisation_id, name, party_type, is_custome
 INSERT INTO sales_orders(id, tenant_id, organisation_id, order_number, order_date, customer_id, status) VALUES
   (:S1, :T, :O, 'OT-1', ist_today(), :C, 'DRAFT'), (:S2, :T, :O, 'OT-2', ist_today(), :C, 'DRAFT');
 
+INSERT INTO entry_rights(tenant_id, user_id, entry_type, can_edit, can_cancel, can_delete) VALUES (:T, :US, 'sales_orders', true, true, true);   -- 084
 SET ROLE authenticated;
 -- ── add ──
 SELECT set_config('request.jwt.claim.sub', :US, false);

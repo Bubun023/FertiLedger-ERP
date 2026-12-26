@@ -3,8 +3,9 @@ import { beforeAll, describe, expect, it } from "vitest";
 import { signInAs, actAs } from "@/test/int/session";
 import { admin, today, mustSucceed, seedStock, stockOf } from "@/test/int/helpers";
 import {
-  createPurchaseReturn, postPurchaseReturn, cancelPurchaseReturn, getPurchaseReturns, getDebitNoteInvoices, getPurchaseReturnableLines,
+  createPurchaseReturn, postPurchaseReturn, getPurchaseReturns, getDebitNoteInvoices, getPurchaseReturnableLines,
 } from "@/actions/purchase-returns";
+import { cancelEntry } from "@/actions/entries";
 
 let stock: Awaited<ReturnType<typeof seedStock>>;
 let invoiceId: string;
@@ -79,8 +80,8 @@ describe("debit notes", () => {
       return_type: "QUALITY", return_reason: "Will cancel", lines: [{ invoice_line_id: lineId, qty: 1, unit_price: 10 }],
     });
     mustSucceed(d, "createPurchaseReturn");
-    mustSucceed(await cancelPurchaseReturn(d.id!), "cancelPurchaseReturn");
-    expect((await cancelPurchaseReturn(d.id!)).success).toBe(false);
+    mustSucceed(await cancelEntry("purchase_returns", d.id!, "not needed"), "cancelEntry");
+    expect((await cancelEntry("purchase_returns", d.id!, "not needed")).success).toBe(false);
     expect((await postPurchaseReturn(d.id!)).success).toBe(false);
   });
 

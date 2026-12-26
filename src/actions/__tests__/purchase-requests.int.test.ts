@@ -4,6 +4,7 @@ import { admin, tag, today, form, mustSucceed, seedStock, idByName } from "@/tes
 import { actAs, signInAs } from "@/test/int/session";
 import { closePurchaseRequest, decidePurchaseRequest, getPurchaseRequests, savePurchaseRequest, sendPOWithoutRequest } from "@/actions/purchase-requests";
 import { createPurchaseOrder, getPurchaseOrders, updatePOStatus } from "@/actions/purchase-orders";
+import { cancelEntry } from "@/actions/entries";
 
 const ids = {} as Record<string, string>;
 let stock: Awaited<ReturnType<typeof seedStock>>;
@@ -41,7 +42,9 @@ describe("purchase requests", () => {
     actAs("stock");
     const big = await order(70, line);
     expect((await updatePOStatus(big, "SENT")).error).toContain("60 BAG");
-    mustSucceed(await updatePOStatus(big, "CANCELLED"), "cancel");
+    actAs("admin");
+    mustSucceed(await cancelEntry("purchase_orders", big, "more than approved"), "cancel");
+    actAs("stock");
     const po = await order(40, line);
     mustSucceed(await updatePOStatus(po, "SENT"), "send");
     expect(await get()).toMatchObject({ status: "APPROVED", decision_note: "Enough for now", lines: [{ approved_qty: 60, ordered_qty: 40, draft_qty: 0, remaining_qty: 20 }] });

@@ -1,12 +1,17 @@
 "use client";
 
 import { useState, useTransition } from "react";
+import { useRouter } from "next/navigation";
 import { Plus, Search, X, Trash2, FileText } from "lucide-react";
 import { formatDate, formatCurrency } from "@/lib/utils";
 import { toast } from "sonner";
 import { createQuotation } from "@/actions/sales-orders";
 import type { FormLookups } from "@/actions/lookups";
 import LookupSelect, { partyOptions, productOptions } from "@/components/forms/LookupSelect";
+import EntryActions from "@/components/entries/EntryActions";
+import { useEntryEdit, correctedToast, EditBanner, EntryNote } from "@/components/entries/useEntryEdit";
+import type { EntryForEdit, EntryRight } from "@/lib/entries";
+import { istToday } from "@/lib/daily-work";
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -16,7 +21,8 @@ type QuotationStatus =
   | "ACCEPTED"
   | "REJECTED"
   | "EXPIRED"
-  | "CONVERTED";
+  | "CONVERTED"
+  | "CANCELLED";
 
 interface Quotation {
   id: string;
@@ -32,9 +38,12 @@ interface Quotation {
   total_gst_amount: number;
   total_amount: number;
   created_at: string;
+  cancelled_at: string | null; cancelled_by_name: string | null; cancel_reason: string | null; corrected_at: string | null;
 }
 
 interface LineItem {
+  /** the stored item this row corrects */
+  row_id?: string;
   product_id: string;
   description: string;
   ordered_qty: number | "";
@@ -63,6 +72,7 @@ const STATUS_LABELS: Record<QuotationStatus, string> = {
   REJECTED: "Rejected",
   EXPIRED: "Expired",
   CONVERTED: "Converted",
+  CANCELLED: "Cancelled",
 };
 
 const statusBadgeClass = (status: QuotationStatus): string => {
@@ -76,6 +86,7 @@ const statusBadgeClass = (status: QuotationStatus): string => {
     case "REJECTED":
       return "badge badge-danger";
     case "EXPIRED":
+    case "CANCELLED":
       return "badge badge-danger";
     case "CONVERTED":
       return "badge bg-navy-950 text-white border border-navy-900";
@@ -92,12 +103,13 @@ const FILTER_PILLS: { label: string; value: QuotationStatus | "ALL" }[] = [
   { label: "Rejected", value: "REJECTED" },
   { label: "Expired", value: "EXPIRED" },
   { label: "Converted", value: "CONVERTED" },
+  { label: "Cancelled", value: "CANCELLED" },
 ];
 
 // ─── Validity helpers ──────────────────────────────────────────────────────────
 
 function validUntilClass(valid_until: string | null, status: QuotationStatus): string {
-  if (!valid_until || status === "EXPIRED" || status === "REJECTED" || status === "CONVERTED") {
+  if (!valid_until || status === "EXPIRED" || status === "REJECTED" || status === "CONVERTED" || status === "CANCELLED") {
     return "text-ink-faint";
   }
   const today = new Date();
@@ -136,13 +148,16 @@ function calcTotals(lines: LineItem[]) {
 // ─── Main Component ───────────────────────────────────────────────────────────
 
 export default function QuotationsClient({
-  initialQuotations,
+  initialQuotations: quotations,
   lookups,
+  right,
 }: {
   initialQuotations: Quotation[];
   lookups: FormLookups;
+  /** may this user edit / cancel / delete quotations (migration 084) */
+  right: EntryRight;
 }) {
-  const [quotations] = useState<Quotation[]>(initialQuotations);
+  const router = useRouter();
   const [activeFilter, setActiveFilter] = useState<QuotationStatus | "ALL">("ALL");
   const [search, setSearch] = useState("");
   const [slideOpen, setSlideOpen] = useState(false);
@@ -153,12 +168,13 @@ export default function QuotationsClient({
   const [customerName, setCustomerName] = useState("");
   const [customerPhone, setCustomerPhone] = useState("");
   const [quotationDate, setQuotationDate] = useState(
-    new Date().toISOString().slice(0, 10)
+    istToday()
   );
   const [validUntil, setValidUntil] = useState("");
   const [referenceNo, setReferenceNo] = useState("");
   const [narration, setNarration] = useState("");
   const [lines, setLines] = useState<LineItem[]>([{ ...EMPTY_LINE }]);
+  const edit = useEntryEdit("sales_quotations");
 
   // ── Filter & search ──
   const filtered = quotations.filter((q) => {
@@ -167,7 +183,7 @@ export default function QuotationsClient({
     const matchSearch =
       !query ||
       q.quotation_number.toLowerCase().includes(query) ||
-      q.customer_name.toLowerCase().includes(query);
+      (q.customer_name ?? "").toLowerCase().includes(query);
     return matchStatus && matchSearch;
   });
 
@@ -198,11 +214,25 @@ export default function QuotationsClient({
     setCustomerId("");
     setCustomerName("");
     setCustomerPhone("");
-    setQuotationDate(new Date().toISOString().slice(0, 10));
+    setQuotationDate(istToday());
     setValidUntil("");
     setReferenceNo("");
     setNarration("");
     setLines([{ ...EMPTY_LINE }]);
+    edit.close();
+  };
+  const closeForm = () => { setSlideOpen(false); if (edit.entry) resetForm(); };
+
+  // ── Correct a quotation ──
+  const fillFrom = (e: EntryForEdit) => {
+    const h = e.header;
+    setCustomerId(h.customer_id ?? ""); setCustomerName(h.customer_name || lookups.parties.find((p) => p.id === h.customer_id)?.name || ""); setCustomerPhone(h.customer_phone ?? "");
+    setQuotationDate(h.quotation_date); setValidUntil(h.valid_until ?? ""); setReferenceNo(h.reference_no ?? ""); setNarration(h.narration ?? "");
+    setLines(e.lines.map((l) => ({
+      row_id: l.id, product_id: l.product_id, description: l.description ?? "", ordered_qty: Number(l.qty), unit_of_measure: l.unit_of_measure,
+      unit_price: Number(l.unit_price), discount_percent: Number(l.discount_percent), gst_rate: Number(l.gst_rate),
+    })));
+    setSlideOpen(true);
   };
 
   // ── Submit ──
@@ -216,16 +246,22 @@ export default function QuotationsClient({
     fd.append("valid_until", validUntil);
     fd.append("reference_no", referenceNo);
     fd.append("narration", narration);
-    fd.append("line_items", JSON.stringify(lines));
+    if (!edit.apply(fd)) return;
+    fd.append("lines", JSON.stringify(lines.map(({ row_id, ...l }) => ({
+      ...l, id: row_id, ordered_qty: Number(l.ordered_qty) || 0, unit_price: Number(l.unit_price) || 0,
+      discount_percent: Number(l.discount_percent) || 0, gst_rate: Number(l.gst_rate) || 0,
+    }))));
 
     startTransition(async () => {
       const result = await createQuotation(undefined as never, fd);
       if (result?.error) {
         toast.error(result.error);
       } else {
-        toast.success(`Quotation ${result.soNumber ?? ""} created.`);
+        if (result.corrected) correctedToast(result.soNumber);
+        else toast.success(`Quotation ${result.soNumber ?? ""} created.`);
         setSlideOpen(false);
         resetForm();
+        router.refresh();
       }
     });
   };
@@ -240,7 +276,7 @@ export default function QuotationsClient({
           <p className="page-subtitle">Create and track sales quotations</p>
         </div>
         <button
-          onClick={() => setSlideOpen(true)}
+          onClick={() => { if (edit.entry) resetForm(); setSlideOpen(true); }}
           className="flex items-center gap-2 rounded-lg bg-navy-950 px-4 py-2 text-sm font-medium text-white hover:bg-navy-900 transition-colors"
         >
           <Plus className="h-4 w-4" />
@@ -295,6 +331,7 @@ export default function QuotationsClient({
                   <th className="px-4 py-3 text-left font-medium text-ink-muted">Customer</th>
                   <th className="px-4 py-3 text-right font-medium text-ink-muted">Total</th>
                   <th className="px-4 py-3 text-center font-medium text-ink-muted">Status</th>
+                  <th className="px-4 py-3 text-center font-medium text-ink-muted">Actions</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-surface-border">
@@ -320,6 +357,11 @@ export default function QuotationsClient({
                       <span className={statusBadgeClass(q.status)}>
                         {STATUS_LABELS[q.status]}
                       </span>
+                      <EntryNote row={q} />
+                    </td>
+                    <td className="px-4 py-3 text-center whitespace-nowrap">
+                      <EntryActions type="sales_quotations" id={q.id} number={q.quotation_number} status={q.status} right={right}
+                        busy={edit.opening} onEdit={() => edit.open(q.id, fillFrom)} />
                     </td>
                   </tr>
                 ))}
@@ -334,7 +376,7 @@ export default function QuotationsClient({
       {slideOpen && (
         <div
           className="fixed inset-0 z-40 bg-black/30 backdrop-blur-sm"
-          onClick={() => setSlideOpen(false)}
+          onClick={closeForm}
         />
       )}
 
@@ -346,7 +388,7 @@ export default function QuotationsClient({
       >
         {/* Panel header */}
         <div className="flex items-center justify-between border-b border-surface-border px-6 py-4">
-          <h2 className="text-base font-semibold text-ink-muted">New Quotation</h2>
+          <h2 className="text-base font-semibold text-ink-muted">{edit.entry ? "Edit Quotation" : "New Quotation"}</h2>
           <button
             onClick={() => { setSlideOpen(false); resetForm(); }}
             className="rounded p-1 hover:bg-surface-subtle transition-colors"
@@ -358,6 +400,7 @@ export default function QuotationsClient({
         {/* Scrollable form body */}
         <div className="flex-1 overflow-y-auto px-6 py-4">
           <form id="quot-form" onSubmit={handleCreate} className="space-y-6">
+            <EditBanner edit={edit} />
 
             {/* Customer */}
             <section>
@@ -627,7 +670,7 @@ export default function QuotationsClient({
             disabled={isPending}
             className="rounded-lg bg-navy-950 px-5 py-2 text-sm font-medium text-white hover:bg-navy-900 transition-colors disabled:opacity-50"
           >
-            {isPending ? "Creating…" : "Create Quotation"}
+            {isPending ? "Saving…" : edit.entry ? "Save correction" : "Create Quotation"}
           </button>
         </div>
       </aside>

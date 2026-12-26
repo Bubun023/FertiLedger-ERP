@@ -6,10 +6,12 @@ import { z } from "zod";
 import { getUserContext, writeAuditLog } from "./context";
 import { dbErrorMessage } from "@/lib/db-error";
 import type { InvoiceSendInfo } from "@/lib/invoice-send";
+import { amendEntry, editOf, type EditOf } from "@/lib/entries-server";
 import { computeLine, sumLines, resolveInvoiceType, round2, resolvePlaceOfSupply, supplyTypeMismatch, stateFromGstin } from "@/lib/gst";
 
 // ─── Schemas ──────────────────────────────────────────────────
 const InvLineSchema = z.object({
+  id:              z.string().uuid().nullish(),      // the item it corrects (migration 084)
   product_id:      z.string().uuid("Select a product"),
   so_line_id:      z.string().uuid().optional().or(z.literal("")),
   description:     z.string().max(500).optional().or(z.literal("")),
@@ -65,6 +67,8 @@ export type SIFormState = {
   success?: boolean; error?: string;
   fieldErrors?: Record<string, string[]>;
   invoiceId?: string; invoiceNumber?: string;
+  /** a correction: money of receipts that no longer fits the invoice and is free on the party's account */
+  corrected?: boolean; freed?: number;
 };
 
 // ─── Company state (for place of supply / interstate) ────────
@@ -85,6 +89,7 @@ export async function getCompanyStateCode(): Promise<string | null> {
 }
 
 // ─── Create Sales Invoice (DRAFT) ────────────────────────────
+// With "entry_id" in the form the invoice of that id is corrected instead (posted ones too: migration 084).
 export async function createSalesInvoice(_prev: SIFormState, formData: FormData): Promise<SIFormState> {
   try {
     const ctx = await getUserContext();
@@ -127,10 +132,10 @@ export async function createSalesInvoice(_prev: SIFormState, formData: FormData)
     const parsedLines = z.array(InvLineSchema).safeParse(rawLines);
     if (!parsedLines.success) return { error: parsedLines.error.issues[0]?.message };
 
-    const res = await saveDraftInvoice(ctx, parsedHeader.data, parsedLines.data, false);
+    const res = await saveDraftInvoice(ctx, parsedHeader.data, parsedLines.data, false, editOf(formData));
     if ("error" in res) return res;
     revalidatePath("/sales/invoices");
-    return { success: true, invoiceId: res.id, invoiceNumber: res.number };
+    return { success: true, invoiceId: res.id, invoiceNumber: res.number, corrected: res.corrected, freed: res.freed };
   } catch (err: unknown) {
     return { error: err instanceof Error ? err.message : "Failed to create invoice." };
   }
@@ -140,8 +145,8 @@ export async function createSalesInvoice(_prev: SIFormState, formData: FormData)
  * Saves a DRAFT invoice (or counter memo). Totals are computed here from the lines, never taken from the browser.
  * Counter memos get their own number series (CM-...).
  */
-async function saveDraftInvoice(ctx: Ctx, h: InvHeader, lines: InvLine[], counterMemo: boolean):
-  Promise<{ id: string; number: string } | { error: string; fieldErrors?: Record<string, string[]> }> {
+async function saveDraftInvoice(ctx: Ctx, h: InvHeader, lines: InvLine[], counterMemo: boolean, edit: EditOf | null = null):
+  Promise<{ id: string; number: string; corrected?: boolean; freed?: number } | { error: string; fieldErrors?: Record<string, string[]> }> {
     const supabase = createClient();
 
     // Interstate must follow the states (the database refuses to post a contradicting invoice: migration 069)
@@ -194,16 +199,8 @@ async function saveDraftInvoice(ctx: Ctx, h: InvHeader, lines: InvLine[], counte
       ? new Date(new Date(h.invoice_date).getTime() + h.payment_terms_days * 86400000).toISOString().split("T")[0]
       : null;
 
-    // Invoice number of the invoice date's financial year: INV/26-27/00001 (counter memos CM/26-27/00001), migration 073
-    const { data: invNumData, error: numErr } = await supabase.rpc("generate_invoice_number", {
-      p_tenant_id: ctx.tenantId, p_org_id: ctx.organisationId, p_prefix: counterMemo ? "CM" : "INV", p_date: h.invoice_date,
-    });
-    if (numErr || !invNumData) return { error: `Could not number the invoice: ${numErr?.message ?? "no number returned"}` };
-    const invoiceNumber = invNumData as string;
-
-    const { data: si, error: siErr } = await supabase.from("sales_invoices").insert([{
-      tenant_id: ctx.tenantId, organisation_id: ctx.organisationId, branch_id: ctx.branchId,
-      invoice_number: invoiceNumber, invoice_date: h.invoice_date,
+    const values = {
+      invoice_date: h.invoice_date,
       invoice_type: invoiceType, sale_type: h.sale_type,
       so_id: h.so_id || null,
       customer_id: h.customer_id || null, customer_name: h.customer_name || null,
@@ -217,8 +214,6 @@ async function saveDraftInvoice(ctx: Ctx, h: InvHeader, lines: InvLine[], counte
       cf_delivery_order_ref: h.cf_delivery_order_ref?.trim() || null,
       cf_withdrawal_req_no: h.cf_withdrawal_req_no?.trim() || null,
       eway_bill_number: h.eway_bill_number?.trim() || null,
-      // fresh invoice for returned goods (Phase D, migration 061): posting checks it against the credited return
-      reinvoice_of_request_id: h.reinvoice_of_request_id || null,
       place_of_supply: placeOfSupply,
       is_interstate: h.is_interstate, is_reverse_charge: h.is_reverse_charge,
       payment_terms_days: h.payment_terms_days, due_date: dueDate,
@@ -228,11 +223,28 @@ async function saveDraftInvoice(ctx: Ctx, h: InvHeader, lines: InvLine[], counte
       cgst_amount:     Math.round(cgstTotal * 100) / 100,
       sgst_amount:     Math.round(sgstTotal * 100) / 100,
       igst_amount:     Math.round(igstTotal * 100) / 100,
-      cess_amount:     0,
       other_charges:   h.other_charges,
       round_off:       h.round_off,
       net_receivable:  Math.round(netReceivable * 100) / 100,
       narration: h.narration || null,
+    };
+    if (edit) {
+      const r = await amendEntry("sales_invoices", edit, values, computedLines.map((l, i) => ({ ...l, id: lines[i].id ?? null })));
+      return { id: edit.id, number: r.number, corrected: true, freed: r.freed };
+    }
+
+    // Invoice number of the invoice date's financial year: INV/26-27/00001 (counter memos CM/26-27/00001), migration 073
+    const { data: invNumData, error: numErr } = await supabase.rpc("generate_invoice_number", {
+      p_tenant_id: ctx.tenantId, p_org_id: ctx.organisationId, p_prefix: counterMemo ? "CM" : "INV", p_date: h.invoice_date,
+    });
+    if (numErr || !invNumData) return { error: `Could not number the invoice: ${numErr?.message ?? "no number returned"}` };
+    const invoiceNumber = invNumData as string;
+
+    const { data: si, error: siErr } = await supabase.from("sales_invoices").insert([{
+      tenant_id: ctx.tenantId, organisation_id: ctx.organisationId, branch_id: ctx.branchId,
+      ...values, invoice_number: invoiceNumber, cess_amount: 0,
+      // fresh invoice for returned goods (Phase D, migration 061): posting checks it against the credited return
+      reinvoice_of_request_id: h.reinvoice_of_request_id || null,
       is_counter_memo: counterMemo,
       mfms_dd_number: h.mfms_dd_number ? h.mfms_dd_number.toUpperCase() : null,
       status: "DRAFT", created_by: ctx.userId,
@@ -317,6 +329,7 @@ export async function getSalesInvoices(filters?: {
                total_gst_amount, other_charges, net_receivable,
                amount_received, outstanding_amount, payment_terms_days, due_date,
                so_id, is_counter_memo, mfms_dd_number, mfms_receipt_ref, mfms_receipt_date,
+               cancelled_at, cancelled_by_name, cancel_reason, corrected_at,
                created_at, posted_at`)
       .eq("tenant_id", ctx.tenantId).eq("organisation_id", ctx.organisationId)
       .eq("is_active", true).order("invoice_date", { ascending: false }).limit(300);
@@ -351,6 +364,7 @@ export async function getGSTSalesRegister(fromDate: string, toDate: string) {
     const ctx = await getUserContext();
     const { data, error } = await supabase.from("gst_sales_register")
       .select("*").eq("tenant_id", ctx.tenantId).eq("organisation_id", ctx.organisationId)
+      .eq("status", "POSTED")
       .gte("invoice_date", fromDate).lte("invoice_date", toDate)
       .order("invoice_date", { ascending: false });
     if (error) throw new Error(error.message);

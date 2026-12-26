@@ -4,9 +4,11 @@ import { createClient } from "@/lib/supabase/server";
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import { getUserContext, writeAuditLog } from "./context";
+import { amendEntry, editOf } from "@/lib/entries-server";
 
 // ─── Schemas ──────────────────────────────────────────────────
 const SOLineSchema = z.object({
+  id:              z.string().uuid().nullish(),      // the item it corrects (migration 084)
   product_id:      z.string().uuid("Select a product"),
   description:     z.string().max(500).optional().or(z.literal("")),
   ordered_qty:     z.number().min(0.001, "Quantity > 0"),
@@ -36,7 +38,7 @@ const SOHeaderSchema = z.object({
 export type SOFormState = {
   success?: boolean; error?: string;
   fieldErrors?: Record<string, string[]>;
-  soId?: string; soNumber?: string;
+  soId?: string; soNumber?: string; corrected?: boolean;
 };
 
 // ─── Create Sales Order ───────────────────────────────────────
@@ -83,37 +85,24 @@ export async function createSalesOrder(_prev: SOFormState, formData: FormData): 
       totalGst += (taxable * l.gst_rate) / 100;
     }
 
-    const { data: numData } = await supabase.rpc("generate_so_number", {
-      p_tenant_id: ctx.tenantId, p_org_id: ctx.organisationId,
-    });
-    const soNumber = numData as string;
-
-    const { data: so, error: soErr } = await supabase
-      .from("sales_orders")
-      .insert([{
-        tenant_id: ctx.tenantId, organisation_id: ctx.organisationId, branch_id: ctx.branchId,
-        order_number: soNumber, order_date: h.order_date,
-        delivery_date: h.delivery_date || null,
-        customer_id: h.customer_id || null, customer_name: h.customer_name || null,
-        customer_gstin: h.customer_gstin || null, customer_phone: h.customer_phone || null,
-        from_location: h.from_location || null,
-        payment_terms_days: h.payment_terms_days, is_credit_sale: h.is_credit_sale,
-        advance_received: h.advance_received, reference_no: h.reference_no || null,
-        narration: h.narration || null,
-        total_taxable_amount: Math.round(totalTaxable * 100) / 100,
-        total_gst_amount: Math.round(totalGst * 100) / 100,
-        total_amount: Math.round((totalTaxable + totalGst) * 100) / 100,
-        status: "DRAFT", created_by: ctx.userId,
-      }])
-      .select("id, order_number").single();
-
-    if (soErr || !so) throw new Error(soErr?.message ?? "Failed to create order.");
-
-    const lineRows = lines.map((l, i) => {
+    const values = {
+      order_date: h.order_date,
+      delivery_date: h.delivery_date || null,
+      customer_id: h.customer_id || null, customer_name: h.customer_name || null,
+      customer_gstin: h.customer_gstin || null, customer_phone: h.customer_phone || null,
+      from_location: h.from_location || null,
+      payment_terms_days: h.payment_terms_days, is_credit_sale: h.is_credit_sale,
+      advance_received: h.advance_received, reference_no: h.reference_no || null,
+      narration: h.narration || null,
+      total_taxable_amount: Math.round(totalTaxable * 100) / 100,
+      total_gst_amount: Math.round(totalGst * 100) / 100,
+      total_amount: Math.round((totalTaxable + totalGst) * 100) / 100,
+    };
+    const itemRows = lines.map((l, i) => {
       const taxable = l.ordered_qty * l.unit_price * (1 - l.discount_percent / 100);
       const gst = (taxable * l.gst_rate) / 100;
       return {
-        so_id: so.id, tenant_id: ctx.tenantId, line_no: i + 1,
+        tenant_id: ctx.tenantId, line_no: i + 1,
         product_id: l.product_id, description: l.description || null,
         ordered_qty: l.ordered_qty, unit_of_measure: l.unit_of_measure,
         unit_price: l.unit_price, discount_percent: l.discount_percent,
@@ -123,7 +112,30 @@ export async function createSalesOrder(_prev: SOFormState, formData: FormData): 
         location_id: l.location_id || null,
       };
     });
+    const edit = editOf(formData);
+    if (edit) {
+      const res = await amendEntry("sales_orders", edit, values, itemRows.map((l, i) => ({ ...l, id: lines[i].id ?? null })));
+      revalidatePath("/sales/orders");
+      return { success: true, soId: edit.id, soNumber: res.number, corrected: true };
+    }
 
+    const { data: numData } = await supabase.rpc("generate_so_number", {
+      p_tenant_id: ctx.tenantId, p_org_id: ctx.organisationId,
+    });
+    const soNumber = numData as string;
+
+    const { data: so, error: soErr } = await supabase
+      .from("sales_orders")
+      .insert([{
+        tenant_id: ctx.tenantId, organisation_id: ctx.organisationId, branch_id: ctx.branchId,
+        order_number: soNumber, ...values,
+        status: "DRAFT", created_by: ctx.userId,
+      }])
+      .select("id, order_number").single();
+
+    if (soErr || !so) throw new Error(soErr?.message ?? "Failed to create order.");
+
+    const lineRows = itemRows.map((l) => ({ ...l, so_id: so.id }));
     const { error: lErr } = await supabase.from("sales_order_lines").insert(lineRows);
     if (lErr) throw new Error("Order saved but lines failed: " + lErr.message);
 
@@ -179,26 +191,24 @@ export async function releaseSalesOrderReservation(soId: string): Promise<SOForm
   }
 }
 
-// ─── Cancel / close Order ─────────────────────────────────────
-// Cancel: nothing invoiced yet. Close: a partly invoiced order that will get no more invoices. Both free the reservation.
-async function endOrder(soId: string, status: "CANCELLED" | "CLOSED"): Promise<SOFormState> {
+// ─── Close Order ──────────────────────────────────────────────
+// A partly invoiced order that will get no more invoices; frees the reservation. Cancelling: cancelEntry (actions/entries.ts).
+export async function closeSalesOrder(soId: string): Promise<SOFormState> {
   try {
     const supabase = createClient();
     const ctx = await getUserContext();
     const { data, error } = await supabase.from("sales_orders")
-      .update({ status, updated_by: ctx.userId, updated_at: new Date().toISOString() })
+      .update({ status: "CLOSED", updated_by: ctx.userId, updated_at: new Date().toISOString() })
       .eq("id", soId).eq("tenant_id", ctx.tenantId).select("id");
     if (error) throw new Error(error.message);
     if (!data?.length) throw new Error("Order not found");
-    await writeAuditLog({ ctx, action: status === "CANCELLED" ? "CANCEL" : "CLOSE", tableName: "sales_orders", recordId: soId });
+    await writeAuditLog({ ctx, action: "CLOSE", tableName: "sales_orders", recordId: soId });
     revalidatePath("/sales/orders");
     return { success: true };
   } catch (err: unknown) {
     return { error: err instanceof Error ? err.message : "Failed." };
   }
 }
-export async function cancelSalesOrder(soId: string) { return endOrder(soId, "CANCELLED"); }
-export async function closeSalesOrder(soId: string) { return endOrder(soId, "CLOSED"); }
 
 // ─── Get Sales Orders ─────────────────────────────────────────
 export async function getSalesOrders(filters?: { status?: string; fromDate?: string; toDate?: string }) {
@@ -211,6 +221,7 @@ export async function getSalesOrders(filters?: { status?: string; fromDate?: str
                parties!sales_orders_customer_id_fkey(name, display_name), from_location,
                is_credit_sale, advance_received, payment_terms_days,
                total_taxable_amount, total_gst_amount, total_amount, created_at,
+               cancelled_at, cancelled_by_name, cancel_reason, corrected_at,
                sales_order_lines(id, line_no, product_id, description, ordered_qty, invoiced_qty, cancelled_qty, pending_qty,
                                  reserved_qty, unit_of_measure, unit_price, discount_percent, gst_rate, location_id, is_closed,
                                  products(name, hsn_code, units_per_case), locations(name))`)
@@ -231,9 +242,10 @@ export async function createQuotation(_prev: SOFormState, formData: FormData): P
     const supabase = createClient();
     const ctx = await getUserContext();
 
-    const linesJson = formData.get("lines") as string;
+    // the screen used to send "line_items" while this read "lines", so no quotation could be saved from it
+    const linesJson = (formData.get("lines") ?? formData.get("line_items")) as string | null;
     let rawLines: unknown[];
-    try { rawLines = JSON.parse(linesJson); } catch { return { error: "Invalid lines." }; }
+    try { rawLines = JSON.parse(linesJson ?? "null"); } catch { return { error: "Invalid lines." }; }
     if (!Array.isArray(rawLines) || rawLines.length === 0) return { error: "Add at least one product." };
     const parsedLines = z.array(SOLineSchema).safeParse(rawLines);
     if (!parsedLines.success) return { error: parsedLines.error.issues[0]?.message };
@@ -245,13 +257,7 @@ export async function createQuotation(_prev: SOFormState, formData: FormData): P
       totalTaxable += taxable; totalGst += (taxable * l.gst_rate) / 100;
     }
 
-    const { data: numData } = await supabase.rpc("generate_sq_number", {
-      p_tenant_id: ctx.tenantId, p_org_id: ctx.organisationId,
-    });
-
-    const { data: sq, error: sqErr } = await supabase.from("sales_quotations").insert([{
-      tenant_id: ctx.tenantId, organisation_id: ctx.organisationId, branch_id: ctx.branchId,
-      quotation_number: numData as string,
+    const values = {
       quotation_date:   (formData.get("quotation_date") as string) || new Date().toISOString().split("T")[0],
       valid_until:      (formData.get("valid_until") as string) || null,
       customer_id:      (formData.get("customer_id") as string) || null,
@@ -262,24 +268,41 @@ export async function createQuotation(_prev: SOFormState, formData: FormData): P
       total_taxable_amount: Math.round(totalTaxable * 100) / 100,
       total_gst_amount:     Math.round(totalGst * 100) / 100,
       total_amount:         Math.round((totalTaxable + totalGst) * 100) / 100,
-      status: "DRAFT", created_by: ctx.userId,
-    }]).select("id, quotation_number").single();
-
-    if (sqErr || !sq) throw new Error(sqErr?.message ?? "Failed.");
-
-    const lineRows = lines.map((l, i) => {
+    };
+    const itemRows = lines.map((l, i) => {
       const taxable = l.ordered_qty * l.unit_price * (1 - l.discount_percent / 100);
       const gst = (taxable * l.gst_rate) / 100;
       return {
-        quotation_id: sq.id, tenant_id: ctx.tenantId, line_no: i + 1,
-        product_id: l.product_id, ordered_qty: l.ordered_qty, unit_of_measure: l.unit_of_measure,
+        tenant_id: ctx.tenantId, line_no: i + 1,
+        product_id: l.product_id, description: l.description || null, qty: l.ordered_qty, unit_of_measure: l.unit_of_measure,
         unit_price: l.unit_price, discount_percent: l.discount_percent, gst_rate: l.gst_rate,
         taxable_amount: Math.round(taxable * 100) / 100,
         gst_amount:     Math.round(gst * 100) / 100,
         line_total:     Math.round((taxable + gst) * 100) / 100,
       };
     });
-    await supabase.from("sales_quotation_lines").insert(lineRows);
+    const edit = editOf(formData);
+    if (edit) {
+      const res = await amendEntry("sales_quotations", edit, values, itemRows.map((l, i) => ({ ...l, id: lines[i].id ?? null })));
+      revalidatePath("/sales/quotations");
+      return { success: true, soId: edit.id, soNumber: res.number, corrected: true };
+    }
+
+    const { data: numData } = await supabase.rpc("generate_sq_number", {
+      p_tenant_id: ctx.tenantId, p_org_id: ctx.organisationId,
+    });
+
+    const { data: sq, error: sqErr } = await supabase.from("sales_quotations").insert([{
+      tenant_id: ctx.tenantId, organisation_id: ctx.organisationId, branch_id: ctx.branchId,
+      quotation_number: numData as string,
+      ...values,
+      status: "DRAFT", created_by: ctx.userId,
+    }]).select("id, quotation_number").single();
+
+    if (sqErr || !sq) throw new Error(sqErr?.message ?? "Failed.");
+
+    const { error: lErr } = await supabase.from("sales_quotation_lines").insert(itemRows.map((l) => ({ ...l, quotation_id: sq.id })));
+    if (lErr) throw new Error("Quotation saved but its items failed: " + lErr.message);
     revalidatePath("/sales/quotations");
     return { success: true, soId: sq.id, soNumber: sq.quotation_number };
   } catch (err: unknown) {
@@ -295,7 +318,8 @@ export async function getQuotations() {
     const { data, error } = await supabase.from("sales_quotations")
       .select(`id, quotation_number, quotation_date, valid_until, status,
                customer_id, customer_name, customer_phone, parties(name),
-               total_taxable_amount, total_gst_amount, total_amount, created_at`)
+               total_taxable_amount, total_gst_amount, total_amount, created_at,
+               cancelled_at, cancelled_by_name, cancel_reason, corrected_at`)
       .eq("tenant_id", ctx.tenantId).eq("organisation_id", ctx.organisationId)
       .eq("is_active", true).order("quotation_date", { ascending: false }).limit(200);
     if (error) throw new Error(error.message);

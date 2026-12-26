@@ -9,7 +9,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { adminClient, signInAs, actAs, type TestUser } from "@/test/int/session";
 
 const MODULES = [
-  "accounting", "acr", "admin", "agri", "agri-insights", "audit", "bank", "batches", "cf", "cf-dispatch", "cheques", "company-allocations", "company-schemes", "credit", "credit-notes", "daily-pack", "daily-work", "dashboard", "farmer-documents", "farmer-sales", "farmers", "fms", "gate-passes",
+  "accounting", "acr", "admin", "agri", "agri-insights", "audit", "bank", "batches", "cf", "cf-dispatch", "cheques", "company-allocations", "company-schemes", "credit", "credit-notes", "daily-pack", "daily-work", "dashboard", "entries", "farmer-documents", "farmer-sales", "farmers", "fms", "gate-passes",
   "gst", "inventory", "licences", "locations", "logistics", "lookups", "memo", "order-tasks", "parties", "products", "purchase-invoices", "purchase-orders", "purchase-requests", "purchase-returns",
   "reports", "sales-invoices", "sales-orders", "sales-returns", "stock-journals", "stock-ledger", "subsidy", "system-check", "tax-profiles",
 ] as const;
@@ -37,7 +37,7 @@ const args = (name: string): unknown[] | "skip" => {
     case "getFormLookups": return [["parties", "locations", "products", "batches", "accounts", "transporters", "farmers"]];
     // need an id of a record that does not exist in a fresh database
     case "getFmsImportDetail": case "getIfmsStatementLines": case "getReconDetail": case "getCfMonthlyLines": case "getGstr2bItems": case "getPurchaseOrderById": case "getSubsidyClaimDetail":
-    case "getReturnRequestDetail": case "getReturnableLines": case "getPurchaseReturnableLines": case "getFarmerConsents": case "getFarmerDocuments": case "getPartyDocuments": case "getPartyHistory": case "getSchemeSettlements": return "skip";
+    case "getEntryForEdit": case "getReturnRequestDetail": case "getReturnableLines": case "getPurchaseReturnableLines": case "getFarmerConsents": case "getFarmerDocuments": case "getPartyDocuments": case "getPartyHistory": case "getSchemeSettlements": return "skip";
     default: return [];
   }
 };

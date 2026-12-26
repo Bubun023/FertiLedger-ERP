@@ -58,7 +58,7 @@ export const TYPES: Record<string, Record<string, string>> = {
     agri_recon_runs: "Agri reconciliation", agri_recon_exceptions: "Agri difference",
   },
   "Users and settings": {
-    user_profiles: "User", user_roles: "User role", user_invitations: "Invitation", roles: "Role", organisations: "Company", branches: "Branch",
+    user_profiles: "User", user_roles: "User role", entry_rights: "Entry rights", user_invitations: "Invitation", roles: "Role", organisations: "Company", branches: "Branch",
     organisation_settings: "Setting", period_locks: "Period lock", financial_years: "Financial year", work_tasks: "Task", work_task_logs: "Task done",
     approvals: "Approval",
   },

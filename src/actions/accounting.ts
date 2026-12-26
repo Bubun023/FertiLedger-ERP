@@ -6,6 +6,7 @@ import { createClient } from '@/lib/supabase/server';
 import { getUserContext, writeAuditLog } from '@/actions/context';
 import { dbErrorMessage } from '@/lib/db-error';
 import { isChequeMode } from '@/lib/receipts';
+import { amendEntry, type EditOf } from '@/lib/entries-server';
 
 // ============================================================================
 // SCHEMAS
@@ -24,6 +25,7 @@ const accountSchema = z.object({
 });
 
 const jvLineSchema = z.object({
+  id:            z.string().uuid().optional().nullable(),   // the line it corrects (migration 084)
   account_id:    z.string().uuid('Select a valid account'),
   party_id:      z.string().uuid().optional().nullable().or(z.literal('')),
   debit_amount:  z.coerce.number().min(0),
@@ -264,7 +266,8 @@ export async function getJournalVouchers() {
   return data ?? [];
 }
 
-export async function createJournalVoucher(input: CreateJVInput) {
+/** With `edit` the voucher of that id is corrected instead (a posted one too: migration 084). */
+export async function createJournalVoucher(input: CreateJVInput, edit?: EditOf) {
   const parsed = createJVSchema.safeParse(input);
   if (!parsed.success) return { success: false, error: parsed.error.issues[0]?.message ?? 'Validation failed' };
 
@@ -274,6 +277,18 @@ export async function createJournalVoucher(input: CreateJVInput) {
 
   const totalDr = d.lines.reduce((s, l) => s + l.debit_amount, 0);
   const totalCr = d.lines.reduce((s, l) => s + l.credit_amount, 0);
+
+  if (edit) {
+    try {
+      const res = await amendEntry('journal_vouchers', edit, {
+        voucher_date: d.voucher_date, voucher_type: d.voucher_type, narration: d.narration ?? '',
+        total_debit: Math.round(totalDr * 100) / 100, total_credit: Math.round(totalCr * 100) / 100,
+      }, d.lines.map((l) => ({ ...l, party_id: l.party_id || null, narration: l.narration || null, cost_center: l.cost_center || null })));
+      revalidatePath('/accounting/vouchers');
+      revalidatePath('/accounting/trial-balance');
+      return { success: true, corrected: res };
+    } catch (e) { return { success: false, error: e instanceof Error ? e.message : 'Could not save the correction' }; }
+  }
 
   const { data: jv, error: jvErr } = await supabase
     .from('journal_vouchers')
@@ -361,13 +376,26 @@ export async function getPaymentReceipts() {
   return data ?? [];
 }
 
-export async function createPaymentReceipt(input: CreateReceiptInput) {
+/** With `edit` the entry of that id is corrected instead (a posted one too: migration 084); number, type and purpose stay. */
+export async function createPaymentReceipt(input: CreateReceiptInput, edit?: EditOf) {
   const parsed = receiptSchema.safeParse(input);
   if (!parsed.success) return { success: false, error: parsed.error.issues[0]?.message ?? 'Validation failed' };
 
   const supabase = createClient();
   const ctx = await getUserContext();
   const d = parsed.data;
+
+  if (edit) {
+    try {
+      const res = await amendEntry('payment_receipts', edit, {
+        receipt_date: d.receipt_date, party_id: d.party_id || null, bank_account_id: d.bank_account_id || null, payment_mode: d.payment_mode, amount: d.amount,
+        mr_no: d.mr_no || null, bank_branch: d.bank_branch || null, cheque_no: d.cheque_no || null, cheque_date: d.cheque_date || null,
+        bank_name: d.bank_name || null, utr_no: d.utr_no || null, narration: d.narration || null,
+      }, null);
+      for (const p of ['receipts', 'ar', 'ap', 'cheques', 'trial-balance']) revalidatePath(`/accounting/${p}`);
+      return { success: true, corrected: res };
+    } catch (e) { return { success: false, error: e instanceof Error ? e.message : 'Could not save the correction' }; }
+  }
 
   const { data, error } = await supabase
     .from('payment_receipts')
@@ -487,18 +515,6 @@ export async function postPaymentReceipt(receiptId: string) {
   revalidatePath('/accounting/ar');
   revalidatePath('/accounting/ap');
   revalidatePath('/accounting/trial-balance');
-  return { success: true };
-}
-
-/** A draft entered by mistake: the number stays on file as cancelled. */
-export async function cancelDraftReceipt(receiptId: string): Promise<{ success: boolean; error?: string }> {
-  const ctx = await getUserContext();
-  const { data, error } = await createClient().from('payment_receipts').update({ status: 'CANCELLED', updated_by: ctx.userId })
-    .eq('id', receiptId).eq('tenant_id', ctx.tenantId).eq('status', 'DRAFT').select('id');
-  if (error) return { success: false, error: error.message };
-  if (!data?.length) return { success: false, error: 'Only a draft can be cancelled.' };
-  await writeAuditLog({ ctx, action: 'CANCEL', tableName: 'payment_receipts', recordId: receiptId, newValues: { status: 'CANCELLED' } });
-  revalidatePath('/accounting/receipts');
   return { success: true };
 }
 

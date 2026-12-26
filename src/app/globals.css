@@ -128,7 +128,7 @@
   .badge-info    { @apply bg-info-100    text-info-600;    }
 
   /* Buttons (used across the screens but never defined before) */
-  .btn-primary, .btn-secondary, .btn-ghost {
+  .btn, .btn-primary, .btn-secondary, .btn-ghost {
     @apply inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-lg text-sm font-medium
            transition-colors disabled:opacity-50 disabled:cursor-not-allowed;
   }

@@ -22,6 +22,7 @@ export interface DebitNoteRow {
   location_name: string | null;
   taxable_amount: number; cgst_amount: number; sgst_amount: number; igst_amount: number; total_amount: number;
   posted_at: string | null;
+  cancelled_at: string | null; cancelled_by_name: string | null; cancel_reason: string | null;
 }
 
 export interface DebitNoteInvoice {
@@ -44,7 +45,8 @@ export async function getPurchaseReturns(): Promise<DebitNoteRow[]> {
   const { data, error } = await supabase.from("purchase_returns")
     .select(`id, return_number, return_date, status, return_type, return_reason, goods_returned, debit_note_number,
              supplier_id, parties(name), original_invoice_id, purchase_invoices(invoice_number, supplier_invoice_no),
-             locations(name), taxable_amount, cgst_amount, sgst_amount, igst_amount, total_amount, posted_at`)
+             locations(name), taxable_amount, cgst_amount, sgst_amount, igst_amount, total_amount, posted_at,
+             cancelled_at, cancelled_by_name, cancel_reason`)
     .eq("tenant_id", ctx.tenantId).eq("organisation_id", ctx.organisationId)
     .order("return_date", { ascending: false }).order("created_at", { ascending: false }).limit(300);
   if (error) throw new Error(error.message);
@@ -59,6 +61,7 @@ export async function getPurchaseReturns(): Promise<DebitNoteRow[]> {
     location_name: r.locations?.name ?? null,
     taxable_amount: n(r.taxable_amount), cgst_amount: n(r.cgst_amount), sgst_amount: n(r.sgst_amount),
     igst_amount: n(r.igst_amount), total_amount: n(r.total_amount), posted_at: r.posted_at ?? null,
+    cancelled_at: r.cancelled_at, cancelled_by_name: r.cancelled_by_name, cancel_reason: r.cancel_reason,
   }));
 }
 
@@ -201,22 +204,5 @@ export async function postPurchaseReturn(id: string): Promise<{ success: boolean
     return { success: true };
   } catch (err) {
     return { success: false, error: err instanceof Error ? err.message : "Could not post the debit note." };
-  }
-}
-
-export async function cancelPurchaseReturn(id: string): Promise<{ success: boolean; error?: string }> {
-  try {
-    const supabase = createClient();
-    const ctx = await getUserContext();
-    const { data, error } = await supabase.from("purchase_returns")
-      .update({ status: "CANCELLED", cancelled_at: new Date().toISOString(), updated_by: ctx.userId })
-      .eq("id", id).eq("tenant_id", ctx.tenantId).eq("status", "DRAFT").select("id");
-    if (error) throw new Error(error.message);
-    if (!data?.length) return { success: false, error: "Only a draft debit note can be cancelled." };
-    await writeAuditLog({ ctx, action: "CANCEL", tableName: "purchase_returns", recordId: id, newValues: { status: "CANCELLED" } });
-    revalidatePath("/purchases/returns");
-    return { success: true };
-  } catch (err) {
-    return { success: false, error: err instanceof Error ? err.message : "Could not cancel the debit note." };
   }
 }

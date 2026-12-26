@@ -4,7 +4,7 @@ import { signInAs, actAs } from "@/test/int/session";
 import { admin, tag, mustSucceed, tenantId } from "@/test/int/helpers";
 import { istToday } from "@/lib/daily-work";
 import { getDailyChecklist } from "@/actions/daily-work";
-import { cancelSalesOrder } from "@/actions/sales-orders";
+import { cancelEntry } from "@/actions/entries";
 import { getCompanyPeople, getOrderTasks, loadOrderTasks, saveOrderTask, setOrderTaskStatus } from "@/actions/order-tasks";
 
 const today = istToday();
@@ -41,7 +41,10 @@ describe("order tasks", () => {
     actAs("sales");
     expect((await saveOrderTask({ so_id: so, title: " ", due_date: today })).success).toBe(false);
     mustSucceed(await saveOrderTask({ so_id: so, title: "Call the buyer", due_date: today }), "add");
-    mustSucceed(await cancelSalesOrder(so), "cancel order");
+    expect(await cancelEntry("sales_orders", so, "buyer withdrew")).toMatchObject({ success: false });       // no right until the admin gives it
+    actAs("admin");
+    mustSucceed(await cancelEntry("sales_orders", so, "buyer withdrew"), "cancel order");
+    actAs("sales");
     const r = await loadOrderTasks(so);
     expect("tasks" in r && r.tasks.map((t) => `${t.title}:${t.status}`).sort()).toEqual(["Arrange a vehicle:DONE", "Call the buyer:CANCELLED"]);
     expect((await saveOrderTask({ so_id: so, title: "One more", due_date: today })).success).toBe(false);

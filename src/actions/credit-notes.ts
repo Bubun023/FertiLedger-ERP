@@ -156,7 +156,7 @@ export async function getCreditNotes() {
                customer_id, customer_name, customer_gstin, parties(name),
                original_invoice_id, sales_invoices(invoice_number),
                goods_returned, taxable_amount, cgst_amount, sgst_amount, igst_amount, total_amount,
-               created_at, posted_at`)
+               created_at, posted_at, cancelled_at, cancelled_by_name, cancel_reason`)
       .eq("tenant_id", ctx.tenantId).eq("organisation_id", ctx.organisationId)
       .eq("is_active", true).order("credit_note_date", { ascending: false }).limit(200);
     if (error) throw new Error(error.message);

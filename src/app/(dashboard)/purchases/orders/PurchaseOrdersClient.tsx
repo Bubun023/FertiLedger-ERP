@@ -12,6 +12,9 @@ import { istToday } from "@/lib/daily-work";
 import { formatDate, formatCurrency } from "@/lib/utils";
 import type { FormLookups } from "@/actions/lookups";
 import LookupSelect, { partyOptions, locationOptions, productOptions } from "@/components/forms/LookupSelect";
+import EntryActions from "@/components/entries/EntryActions";
+import { useEntryEdit, correctedToast, EditBanner, EntryNote } from "@/components/entries/useEntryEdit";
+import type { EntryForEdit, EntryRight } from "@/lib/entries";
 
 type PO = {
   id: string;
@@ -27,12 +30,15 @@ type PO = {
   total_amount: number;
   payment_terms_days: number;
   request_waived_reason: string | null;
+  cancelled_at: string | null; cancelled_by_name: string | null; cancel_reason: string | null; corrected_at: string | null;
   purchase_order_lines: { purchase_request_lines: { purchase_requests: { request_number: string } | null } | null }[];
 };
 const requestsOf = (po: PO) => Array.from(new Set(po.purchase_order_lines.map((l) => l.purchase_request_lines?.purchase_requests?.request_number).filter(Boolean)));
 
 type LineItem = {
   id: string; // temp client-side id
+  /** the stored item this row corrects */
+  row_id?: string;
   product_id: string;
   product_name: string;
   description: string;
@@ -57,16 +63,18 @@ const STATUS_BADGE: Record<string, string> = {
   CANCELLED:          "badge-danger",
 };
 
-const STATUS_ACTIONS: Record<string, { label: string; next: "SENT" | "ACKNOWLEDGED" | "CLOSED" | "CANCELLED" }[]> = {
-  DRAFT:        [{ label: "Mark Sent", next: "SENT" }, { label: "Cancel", next: "CANCELLED" }],
-  SENT:         [{ label: "Acknowledge", next: "ACKNOWLEDGED" }, { label: "Cancel", next: "CANCELLED" }],
+const STATUS_ACTIONS: Record<string, { label: string; next: "SENT" | "ACKNOWLEDGED" | "CLOSED" }[]> = {
+  DRAFT:        [{ label: "Mark Sent", next: "SENT" }],
+  SENT:         [{ label: "Acknowledge", next: "ACKNOWLEDGED" }],
   ACKNOWLEDGED: [{ label: "Close PO", next: "CLOSED" }],
 };
 
-export default function PurchaseOrdersClient({ initialOrders: orders, lookups, request, isAdmin }: {
+export default function PurchaseOrdersClient({ initialOrders: orders, lookups, request, isAdmin, right }: {
   initialOrders: PO[]; lookups: FormLookups;
   /** approved request to make an order from (?request=<id>) */
   request?: PurchaseRequest; isAdmin: boolean;
+  /** may this user edit / cancel / delete purchase orders (migration 084) */
+  right: EntryRight;
 }) {
   const router = useRouter();
   const [search, setSearch]           = useState("");
@@ -81,7 +89,17 @@ export default function PurchaseOrdersClient({ initialOrders: orders, lookups, r
              unit_of_measure: l.uom, unit_price: l.est_rate ?? p?.purchasePrice ?? 0, discount_percent: 0, gst_rate: p?.gstRate ?? 0,
              request_line_id: l.id, max: l.remaining_qty };
   }));
-  const closeForm = () => { setIsOpen(false); if (request) router.replace("/purchases/orders"); };
+  const edit = useEntryEdit("purchase_orders");
+  const old = edit.entry?.header;
+  const fillFrom = (e: EntryForEdit) => {
+    setLines(e.lines.map((l) => ({
+      id: l.id, row_id: l.id, product_id: l.product_id, product_name: l.description ?? "", description: l.description ?? "",
+      hsn_code: lookups.products.find((p) => p.id === l.product_id)?.hsn ?? "", ordered_qty: Number(l.ordered_qty), unit_of_measure: l.unit_of_measure,
+      unit_price: Number(l.unit_price), discount_percent: Number(l.discount_percent), gst_rate: Number(l.gst_rate), request_line_id: l.request_line_id,
+    })));
+    setIsOpen(true);
+  };
+  const closeForm = () => { setIsOpen(false); if (edit.entry) { setLines([]); edit.close(); } if (request) router.replace("/purchases/orders"); };
   const addLine = () => setLines((prev) => [...prev, {
     id: crypto.randomUUID(), product_id: "", product_name: "", description: "",
     hsn_code: "", ordered_qty: 1, unit_of_measure: "BAG",
@@ -117,7 +135,9 @@ export default function PurchaseOrdersClient({ initialOrders: orders, lookups, r
   const handleCreate = (formData: FormData) => {
     if (lines.length === 0) { toast.error("Add at least one product line."); return; }
 
+    if (!edit.apply(formData)) return;
     const linesPayload = lines.map((l) => ({
+      id:              l.row_id,
       product_id:      l.product_id,
       description:     l.description,
       ordered_qty:     l.ordered_qty,
@@ -132,7 +152,8 @@ export default function PurchaseOrdersClient({ initialOrders: orders, lookups, r
     startTransition(async () => {
       const result = await createPurchaseOrder({}, formData);
       if (result.success) {
-        toast.success(`Purchase Order ${result.poNumber} created.`);
+        if (result.corrected) correctedToast(result.poNumber);
+        else toast.success(`Purchase Order ${result.poNumber} created.`);
         setLines([]);
         closeForm();
         router.refresh();
@@ -144,7 +165,7 @@ export default function PurchaseOrdersClient({ initialOrders: orders, lookups, r
     });
   };
 
-  const handleStatusUpdate = async (poId: string, next: "SENT" | "ACKNOWLEDGED" | "CLOSED" | "CANCELLED") => {
+  const handleStatusUpdate = async (poId: string, next: "SENT" | "ACKNOWLEDGED" | "CLOSED") => {
     const res = await updatePOStatus(poId, next);
     if (res.success) { toast.success("PO status updated."); router.refresh(); }
     else if (isAdmin && next === "SENT" && isRequestBlock(res.error)) {
@@ -166,7 +187,7 @@ export default function PurchaseOrdersClient({ initialOrders: orders, lookups, r
           <h1 className="page-title">Purchase Orders</h1>
           <p className="page-subtitle">Manage supplier procurement commitments</p>
         </div>
-        <button className="btn btn-primary inline-flex items-center gap-2" onClick={() => setIsOpen(true)}>
+        <button className="btn btn-primary inline-flex items-center gap-2" onClick={() => { if (edit.entry) closeForm(); setIsOpen(true); }}>
           <Plus className="w-4 h-4" />New Purchase Order
         </button>
       </div>
@@ -229,15 +250,15 @@ export default function PurchaseOrdersClient({ initialOrders: orders, lookups, r
                   <td className="px-4 py-3 text-right text-xs">{formatCurrency(po.total_taxable_amount)}</td>
                   <td className="px-4 py-3 text-right text-xs text-ink-muted">{formatCurrency(po.total_gst_amount)}</td>
                   <td className="px-4 py-3 text-right font-semibold">{formatCurrency(po.total_amount)}</td>
-                  <td className="px-4 py-3"><span className={`${STATUS_BADGE[po.status] ?? "badge"} text-xs`}>{po.status.replace(/_/g," ")}</span></td>
+                  <td className="px-4 py-3"><span className={`${STATUS_BADGE[po.status] ?? "badge"} text-xs`}>{po.status.replace(/_/g," ")}</span><EntryNote row={po} /></td>
                   <td className="px-4 py-3">
                     <div className="flex gap-1">
                       {(STATUS_ACTIONS[po.status] ?? []).map((a) => (
                         <button key={a.next} onClick={() => handleStatusUpdate(po.id, a.next)}
-                          className={`text-xs px-2 py-1 rounded border transition-colors ${
-                            a.next === "CANCELLED" ? "border-danger-200 text-danger-600 hover:bg-danger-50" : "border-surface-border text-ink-muted hover:bg-surface-subtle"
-                          }`}>{a.label}</button>
+                          className="text-xs px-2 py-1 rounded border transition-colors border-surface-border text-ink-muted hover:bg-surface-subtle">{a.label}</button>
                       ))}
+                      <EntryActions type="purchase_orders" id={po.id} number={po.po_number} status={po.status} right={right}
+                        busy={edit.opening} onEdit={() => edit.open(po.id, fillFrom)} />
                     </div>
                   </td>
                 </tr>
@@ -251,57 +272,59 @@ export default function PurchaseOrdersClient({ initialOrders: orders, lookups, r
       {isOpen && <div className="fixed inset-0 bg-black/20 z-40" onClick={closeForm} />}
       <div className={`fixed inset-y-0 right-0 w-[680px] bg-white shadow-xl z-50 flex flex-col transform transition-transform duration-300 ${isOpen ? "translate-x-0" : "translate-x-full"}`}>
         <div className="flex items-center justify-between px-6 py-4 border-b border-surface-border bg-surface-subtle shrink-0">
-          <h2 className="text-base font-semibold text-ink">New Purchase Order</h2>
+          <h2 className="text-base font-semibold text-ink">{edit.entry ? "Edit Purchase Order" : "New Purchase Order"}</h2>
           <button onClick={closeForm} aria-label="Close"><X className="w-5 h-5 text-ink-muted" /></button>
         </div>
         <div className="flex-1 overflow-y-auto">
-          <form action={handleCreate} className="px-6 py-4 space-y-5">
-            {request
+          <form key={edit.entry?.id ?? "new"} action={handleCreate} className="px-6 py-4 space-y-5">
+            <EditBanner edit={edit} />
+            <input type="hidden" name="terms_and_conditions" value={old?.terms_and_conditions ?? ""} />
+            {edit.entry ? null : request
               ? <p className="rounded-lg border border-leaf-600/30 bg-leaf-50 p-3 text-sm text-ink">From purchase request <b>{request.request_number}</b>: {request.reason}. Remove a product to buy it on another order.</p>
               : <p className="rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900">An order can only be sent on an approved request. Start from <Link href="/purchases/requests" className="font-medium underline">Purchase Requests</Link>{isAdmin ? ", or give your reason when you mark this order as sent." : "; an admin can send this one without."}</p>}
             {/* Header */}
             <div className="grid grid-cols-2 gap-4">
               <div>
                 <label className="form-label">Supplier *</label>
-                <LookupSelect name="supplier_id" required defaultValue={request?.supplier_id ?? ""} options={partyOptions(lookups.parties.filter((p) => p.isSupplier))} placeholder="Choose supplier…" />
+                <LookupSelect name="supplier_id" required defaultValue={old?.supplier_id ?? request?.supplier_id ?? ""} options={partyOptions(lookups.parties.filter((p) => p.isSupplier))} placeholder="Choose supplier…" />
               </div>
               <div>
                 <label className="form-label">PO Date *</label>
-                <input type="date" name="po_date" defaultValue={today} required
+                <input type="date" name="po_date" defaultValue={old?.po_date ?? today} required
                   className="w-full border border-surface-border rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-navy-500/20" />
               </div>
             </div>
             <div className="grid grid-cols-2 gap-4">
               <div>
                 <label className="form-label">Expected Delivery</label>
-                <input type="date" name="expected_delivery_date"
+                <input type="date" name="expected_delivery_date" defaultValue={old?.expected_delivery_date ?? ""}
                   className="w-full border border-surface-border rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-navy-500/20" />
               </div>
               <div>
                 <label className="form-label">Deliver To Location</label>
-                <LookupSelect name="deliver_to_location" defaultValue={request?.location_id ?? ""} options={locationOptions(lookups.locations)} placeholder="Choose godown / depot…" />
+                <LookupSelect name="deliver_to_location" defaultValue={old?.deliver_to_location ?? request?.location_id ?? ""} options={locationOptions(lookups.locations)} placeholder="Choose godown / depot…" />
               </div>
             </div>
             <div className="grid grid-cols-3 gap-4">
               <div>
                 <label className="form-label">Payment Terms (days)</label>
-                <input type="number" name="payment_terms_days" defaultValue="30" min="0" max="365"
+                <input type="number" name="payment_terms_days" defaultValue={old?.payment_terms_days ?? 30} min="0" max="365"
                   className="w-full border border-surface-border rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-navy-500/20" />
               </div>
               <div>
                 <label className="form-label">Discount %</label>
-                <input type="number" name="discount_percent" defaultValue="0" min="0" max="100" step="0.01"
+                <input type="number" name="discount_percent" defaultValue={old?.discount_percent ?? 0} min="0" max="100" step="0.01"
                   className="w-full border border-surface-border rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-navy-500/20" />
               </div>
               <div>
                 <label className="form-label">Reference No.</label>
-                <input name="reference_no" placeholder="Your ref / supplier ref"
+                <input name="reference_no" defaultValue={old?.reference_no ?? ""} placeholder="Your ref / supplier ref"
                   className="w-full border border-surface-border rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-navy-500/20" />
               </div>
             </div>
             <div>
               <label className="form-label">Narration</label>
-              <textarea name="narration" rows={2} placeholder="Purchase order remarks…"
+              <textarea name="narration" rows={2} defaultValue={old?.narration ?? ""} placeholder="Purchase order remarks…"
                 className="w-full border border-surface-border rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-navy-500/20 resize-none" />
             </div>
 
@@ -395,7 +418,7 @@ export default function PurchaseOrdersClient({ initialOrders: orders, lookups, r
               <button type="submit" disabled={isPending}
                 className="flex-1 bg-navy-950 text-white py-2 rounded-lg text-sm font-medium hover:bg-navy-800 disabled:opacity-60 inline-flex items-center justify-center gap-2">
                 {isPending && <Loader2 className="w-4 h-4 animate-spin" />}
-                Create Purchase Order
+                {edit.entry ? "Save correction" : "Create Purchase Order"}
               </button>
               <button type="button" onClick={() => { setLines([]); closeForm(); }}
                 className="px-4 py-2 rounded-lg border border-surface-border text-sm text-ink-muted hover:bg-surface-subtle">

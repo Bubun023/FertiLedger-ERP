@@ -3,12 +3,17 @@
 import { useEffect, useState, useTransition } from 'react';
 import { createInvitation, revokeInvitation, toggleUserActive, changeUserRole, sendInvitationEmail } from '@/actions/admin';
 import type { OrgUser, UserInvitation } from '@/actions/admin';
+import type { EntryRights } from '@/lib/entries';
+import RightsDialog, { rightsSummary } from './RightsDialog';
 
 type Props = {
   initialUsers:       OrgUser[];
   initialInvitations: UserInvitation[];
   /** Gmail (GMAIL_USER + GMAIL_APP_PASSWORD) or Resend set on the server: invitations are emailed by the app. */
   emailConfigured:    boolean;
+  /** user id -> rights set by hand; the rest follows the role */
+  rights:             Record<string, Partial<EntryRights>>;
+  mayGiveRights:      boolean;
 };
 
 const ROLES = ['SUPER_ADMIN', 'BRANCH_ADMIN', 'ACCOUNTANT', 'SALES_MANAGER', 'STOCK_MANAGER', 'FMS_COMPLIANCE', 'VIEWER'];
@@ -30,7 +35,8 @@ const STATUS_COLORS: Record<string, string> = {
   REVOKED:  'bg-red-100 text-red-600',
 };
 
-export default function UsersAdminClient({ initialUsers, initialInvitations, emailConfigured }: Props) {
+export default function UsersAdminClient({ initialUsers, initialInvitations, emailConfigured, rights, mayGiveRights }: Props) {
+  const [rightsOf, setRightsOf]       = useState<OrgUser | null>(null);
   const [users, setUsers]             = useState<OrgUser[]>(initialUsers);
   const [invitations, setInvitations] = useState<UserInvitation[]>(initialInvitations);
   const [showInviteForm, setShowInviteForm] = useState(false);
@@ -184,6 +190,7 @@ export default function UsersAdminClient({ initialUsers, initialInvitations, ema
                 <th className="px-4 py-3 text-left text-xs font-semibold text-slate-600">Email</th>
                 <th className="px-4 py-3 text-left text-xs font-semibold text-slate-600">Phone</th>
                 <th className="px-4 py-3 text-left text-xs font-semibold text-slate-600">Role</th>
+                <th className="px-4 py-3 text-left text-xs font-semibold text-slate-600">Edit / cancel / delete</th>
                 <th className="px-4 py-3 text-left text-xs font-semibold text-slate-600">Joined</th>
                 <th className="px-4 py-3 text-left text-xs font-semibold text-slate-600">Status</th>
                 <th className="px-4 py-3 text-left text-xs font-semibold text-slate-600">Actions</th>
@@ -191,7 +198,7 @@ export default function UsersAdminClient({ initialUsers, initialInvitations, ema
             </thead>
             <tbody className="divide-y divide-slate-100">
               {users.length === 0 ? (
-                <tr><td colSpan={7} className="px-4 py-10 text-center text-slate-400">No users found</td></tr>
+                <tr><td colSpan={8} className="px-4 py-10 text-center text-slate-400">No users found</td></tr>
               ) : (
                 users.map(u => (
                   <tr key={u.user_profile_id} className={`hover:bg-slate-50 ${!u.is_active ? 'opacity-50' : ''}`}>
@@ -207,6 +214,12 @@ export default function UsersAdminClient({ initialUsers, initialInvitations, ema
                       >
                         {ROLES.map(r => <option key={r} value={r}>{r}</option>)}
                       </select>
+                    </td>
+                    <td className="px-4 py-3 text-xs text-slate-600">
+                      {rightsSummary(u.role_name, rights[u.user_id])}
+                      {mayGiveRights && !['SUPER_ADMIN', 'VIEWER'].includes(u.role_name) && (
+                        <button onClick={() => setRightsOf(u)} aria-label={`Rights of ${u.full_name ?? u.email}`} className="ml-2 text-emerald-700 underline hover:text-emerald-900">Set rights</button>
+                      )}
                     </td>
                     <td className="px-4 py-3 text-xs text-slate-500">{u.joined_at?.slice(0, 10)}</td>
                     <td className="px-4 py-3">
@@ -289,6 +302,7 @@ export default function UsersAdminClient({ initialUsers, initialInvitations, ema
           </div>
         </div>
       )}
+      {rightsOf && <RightsDialog user={rightsOf} saved={rights[rightsOf.user_id]} onClose={() => setRightsOf(null)} />}
     </div>
   );
 }

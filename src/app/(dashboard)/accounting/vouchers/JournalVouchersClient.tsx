@@ -1,6 +1,7 @@
 'use client';
 
-import { useState, useTransition } from 'react';
+import { Fragment, useState, useTransition } from 'react';
+import { useRouter } from 'next/navigation';
 import { toast } from 'sonner';
 import { cn } from '@/lib/utils';
 import { formatDate, formatCurrency } from '@/lib/utils';
@@ -8,6 +9,10 @@ import { ScrollText, Plus, X, AlertCircle, ChevronDown, CheckCircle } from 'luci
 import { createJournalVoucher, postJournalVoucher } from '@/actions/accounting';
 import type { FormLookups } from '@/actions/lookups';
 import LookupSelect, { accountOptions, partyOptions } from '@/components/forms/LookupSelect';
+import EntryActions from '@/components/entries/EntryActions';
+import { useEntryEdit, correctedToast, EditBanner, EntryNote, type EntryEdit } from '@/components/entries/useEntryEdit';
+import type { EntryRight } from '@/lib/entries';
+import { istToday } from '@/lib/daily-work';
 
 type JVLine = {
   id: string;
@@ -29,16 +34,20 @@ type JV = {
   total_credit: number;
   posted_at: string | null;
   created_at: string;
+  /** set on vouchers booked by a document: those are changed through the document */
+  reference_type: string | null;
   lines: JVLine[];
+  cancelled_at: string | null; cancelled_by_name: string | null; cancel_reason: string | null; corrected_at: string | null;
 };
 
-type FormLine = { account_id: string; party_id: string; debit_amount: number; credit_amount: number; narration: string };
+type FormLine = { /** the stored line this row corrects */ row_id?: string; account_id: string; party_id: string; debit_amount: number; credit_amount: number; narration: string };
 
 const VOUCHER_TYPES = ['JOURNAL', 'PAYMENT', 'RECEIPT', 'CONTRA', 'PURCHASE', 'SALES', 'CREDIT_NOTE', 'DEBIT_NOTE'];
 const STATUS_FILTERS = ['ALL', 'DRAFT', 'POSTED', 'CANCELLED'] as const;
 
-export default function JournalVouchersClient({ initialData, lookups }: { initialData: JV[]; lookups: FormLookups }) {
-  const [vouchers, setVouchers] = useState<JV[]>(initialData);
+export default function JournalVouchersClient({ initialData: vouchers, lookups, right }: { initialData: JV[]; lookups: FormLookups; right: EntryRight }) {
+  const router = useRouter();
+  const edit = useEntryEdit('journal_vouchers');
   const [statusFilter, setStatusFilter] = useState<typeof STATUS_FILTERS[number]>('ALL');
   const [search, setSearch] = useState('');
   const [showSlide, setShowSlide] = useState(false);
@@ -53,12 +62,12 @@ export default function JournalVouchersClient({ initialData, lookups }: { initia
   });
 
   function handlePost(id: string, voucherNo: string) {
-    if (!confirm(`Post voucher ${voucherNo}? Posted vouchers cannot be edited.`)) return;
+    if (!confirm(`Post voucher ${voucherNo}? Afterwards only a user with the right can correct or cancel it.`)) return;
     startTransition(async () => {
       const res = await postJournalVoucher(id);
       if (res.success) {
         toast.success(`Voucher ${voucherNo} posted.`);
-        setVouchers((p) => p.map((v) => v.id === id ? { ...v, status: 'POSTED', posted_at: new Date().toISOString() } : v));
+        router.refresh();
       } else {
         toast.error(res.error ?? 'Failed to post');
       }
@@ -107,8 +116,8 @@ export default function JournalVouchersClient({ initialData, lookups }: { initia
             </thead>
             <tbody>
               {filtered.map((v) => (
-                <>
-                  <tr key={v.id} className="cursor-pointer hover:bg-surface-subtle" onClick={() => setExpandedId(expandedId === v.id ? null : v.id)}>
+                <Fragment key={v.id}>
+                  <tr className="cursor-pointer hover:bg-surface-subtle" onClick={() => setExpandedId(expandedId === v.id ? null : v.id)}>
                     <td><span className="font-mono text-sm text-leaf-700">{v.voucher_no}</span></td>
                     <td className="text-sm">{formatDate(v.voucher_date)}</td>
                     <td><span className="badge badge-info text-2xs">{v.voucher_type}</span></td>
@@ -119,6 +128,7 @@ export default function JournalVouchersClient({ initialData, lookups }: { initia
                       <span className={cn('badge', v.status === 'POSTED' ? 'badge-success' : v.status === 'DRAFT' ? 'badge-warning' : 'badge-danger')}>
                         {v.status.charAt(0) + v.status.slice(1).toLowerCase()}
                       </span>
+                      <EntryNote row={v} />
                     </td>
                     <td onClick={(e) => e.stopPropagation()}>
                       <div className="flex gap-2">
@@ -130,11 +140,12 @@ export default function JournalVouchersClient({ initialData, lookups }: { initia
                         <button onClick={() => setExpandedId(expandedId === v.id ? null : v.id)} className="btn-sm btn-ghost flex items-center gap-1">
                           <ChevronDown className={cn('w-3.5 h-3.5 transition-transform', expandedId === v.id && 'rotate-180')} />Lines
                         </button>
+                        {!v.reference_type && <EntryActions type="journal_vouchers" id={v.id} number={v.voucher_no} status={v.status} right={right} busy={edit.opening} onEdit={() => edit.open(v.id, () => setShowSlide(true))} />}
                       </div>
                     </td>
                   </tr>
                   {expandedId === v.id && (
-                    <tr key={`${v.id}-exp`} className="bg-surface-subtle">
+                    <tr className="bg-surface-subtle">
                       <td colSpan={8} className="px-4 py-3">
                         <table className="w-full text-sm">
                           <thead>
@@ -144,7 +155,7 @@ export default function JournalVouchersClient({ initialData, lookups }: { initia
                             </tr>
                           </thead>
                           <tbody>
-                            {v.lines.sort((a, b) => a.line_no - b.line_no).map((l) => (
+                            {[...v.lines].sort((a, b) => a.line_no - b.line_no).map((l) => (
                               <tr key={l.id} className="border-t border-surface-border">
                                 <td className="py-1 pr-4 text-ink-faint">{l.line_no}</td>
                                 <td className="py-1 pr-4 font-medium">
@@ -166,7 +177,7 @@ export default function JournalVouchersClient({ initialData, lookups }: { initia
                       </td>
                     </tr>
                   )}
-                </>
+                </Fragment>
               ))}
             </tbody>
           </table>
@@ -176,15 +187,17 @@ export default function JournalVouchersClient({ initialData, lookups }: { initia
       {showSlide && (
         <NewJVSlideOver
           lookups={lookups}
-          onClose={() => setShowSlide(false)}
-          onCreated={(jv) => { setVouchers((p) => [jv as JV, ...p]); setShowSlide(false); toast.success(`Voucher ${jv.voucher_no} created.`); }}
+          edit={edit}
+          onClose={() => { setShowSlide(false); edit.close(); }}
+          onCorrected={(number) => { setShowSlide(false); edit.close(); router.refresh(); correctedToast(number); }}
+          onCreated={(jv) => { setShowSlide(false); router.refresh(); toast.success(`Voucher ${jv.voucher_no} created.`); }}
         />
       )}
     </div>
   );
 }
 
-function NewJVSlideOver({ lookups, onClose, onCreated }: { lookups: FormLookups; onClose: () => void; onCreated: (jv: { voucher_no: string; [k: string]: unknown }) => void }) {
+function NewJVSlideOver({ lookups, edit, onClose, onCreated, onCorrected }: { lookups: FormLookups; edit: EntryEdit; onClose: () => void; onCorrected: (number: string) => void; onCreated: (jv: { voucher_no: string; [k: string]: unknown }) => void }) {
   const accountOpts = accountOptions(lookups.accounts);
   const partyOpts = partyOptions(lookups.parties);
   // customer / supplier control accounts must name the party (the database refuses to post them otherwise)
@@ -194,10 +207,14 @@ function NewJVSlideOver({ lookups, onClose, onCreated }: { lookups: FormLookups;
   };
   const [isPending, startTransition] = useTransition();
   const [error, setError] = useState('');
-  const [lines, setLines] = useState<FormLine[]>([
+  const [lines, setLines] = useState<FormLine[]>(edit.entry ? edit.entry.lines.map((l) => ({
+    row_id: l.id, account_id: l.account_id, party_id: l.party_id ?? '', debit_amount: Number(l.debit_amount), credit_amount: Number(l.credit_amount), narration: l.narration ?? '',
+  })) : [
     { account_id: '', party_id: '', debit_amount: 0, credit_amount: 0, narration: '' },
     { account_id: '', party_id: '', debit_amount: 0, credit_amount: 0, narration: '' },
   ]);
+
+  const h = edit.entry?.header;
 
   const totalDr = lines.reduce((s, l) => s + l.debit_amount, 0);
   const totalCr = lines.reduce((s, l) => s + l.credit_amount, 0);
@@ -216,13 +233,16 @@ function NewJVSlideOver({ lookups, onClose, onCreated }: { lookups: FormLookups;
     e.preventDefault(); setError('');
     const missing = lines.findIndex((l) => needsParty(l.account_id) && !l.party_id);
     if (missing >= 0) { setError(`Line ${missing + 1}: choose the customer / supplier for this account.`); return; }
+    const correction = edit.details();
+    if (correction === null) return;
     const fd = new FormData(e.currentTarget);
     const input = {
-      voucher_no:   String(fd.get('voucher_no') ?? ''),
+      voucher_no:   edit.entry?.number ?? String(fd.get('voucher_no') ?? ''),
       voucher_date: String(fd.get('voucher_date') ?? ''),
       voucher_type: String(fd.get('voucher_type') ?? '') as typeof VOUCHER_TYPES[number],
       narration:    String(fd.get('narration') ?? ''),
       lines: lines.map((l) => ({
+        id:            l.row_id,
         account_id:    l.account_id,
         party_id:      needsParty(l.account_id) ? l.party_id || null : null,
         debit_amount:  Number(l.debit_amount),
@@ -231,7 +251,8 @@ function NewJVSlideOver({ lookups, onClose, onCreated }: { lookups: FormLookups;
       })),
     };
     startTransition(async () => {
-      const res = await createJournalVoucher(input as Parameters<typeof createJournalVoucher>[0]);
+      const res = await createJournalVoucher(input as Parameters<typeof createJournalVoucher>[0], correction);
+      if (res.success && res.corrected) { onCorrected(res.corrected.number); return; }
       if (res.success && res.data) onCreated(res.data as { voucher_no: string });
       else setError(res.error ?? 'Failed to create voucher');
     });
@@ -243,32 +264,33 @@ function NewJVSlideOver({ lookups, onClose, onCreated }: { lookups: FormLookups;
       <div className="fixed inset-y-0 right-0 z-50 w-[700px] max-w-full bg-white shadow-2xl flex flex-col animate-slide-in-right overflow-hidden">
         <div className="flex items-center justify-between px-6 py-4 border-b border-surface-border bg-surface-subtle shrink-0">
           <div>
-            <h2 className="text-base font-semibold text-navy-950">New Journal Voucher</h2>
+            <h2 className="text-base font-semibold text-navy-950">{edit.entry ? 'Edit Journal Voucher' : 'New Journal Voucher'}</h2>
             <p className="text-xs text-ink-muted mt-0.5">Debit total must equal Credit total before posting.</p>
           </div>
           <button onClick={onClose} className="p-1.5 hover:bg-surface-border rounded-lg"><X className="w-5 h-5 text-ink-muted" /></button>
         </div>
         <form onSubmit={handleSubmit} className="flex-1 overflow-y-auto">
           <div className="px-6 py-5 space-y-5">
+            <EditBanner edit={edit} />
             {error && <div className="flex items-center gap-2 p-3 bg-red-50 border border-red-200 rounded-lg text-sm text-red-700"><AlertCircle className="w-4 h-4 shrink-0" />{error}</div>}
             <div className="grid grid-cols-3 gap-4">
               <div>
                 <label className="form-label">Voucher No *</label>
-                <input name="voucher_no" className="form-input" placeholder="JV-2025-001" required />
+                <input name="voucher_no" className="form-input" placeholder="JV-2025-001" required defaultValue={edit.entry?.number} readOnly={!!h} />
               </div>
               <div>
                 <label className="form-label">Date *</label>
-                <input name="voucher_date" type="date" className="form-input" defaultValue={new Date().toISOString().split('T')[0]} required />
+                <input name="voucher_date" type="date" className="form-input" defaultValue={h?.voucher_date ?? istToday()} required />
               </div>
               <div>
                 <label className="form-label">Type *</label>
-                <select name="voucher_type" className="form-input" required>
+                <select name="voucher_type" className="form-input" required defaultValue={h?.voucher_type}>
                   {VOUCHER_TYPES.map((t) => <option key={t} value={t}>{t.charAt(0) + t.slice(1).toLowerCase().replace('_', ' ')}</option>)}
                 </select>
               </div>
               <div className="col-span-3">
                 <label className="form-label">Narration</label>
-                <input name="narration" className="form-input" placeholder="Purpose of this journal entry" />
+                <input name="narration" className="form-input" placeholder="Purpose of this journal entry" defaultValue={h?.narration ?? ''} />
               </div>
             </div>
 
@@ -345,7 +367,7 @@ function NewJVSlideOver({ lookups, onClose, onCreated }: { lookups: FormLookups;
             <button type="button" onClick={onClose} className="btn-ghost">Cancel</button>
             <button type="submit" disabled={isPending || !isBalanced} className="btn-primary flex items-center gap-2 disabled:opacity-50">
               <ScrollText className={cn('w-4 h-4', isPending && 'animate-spin')} />
-              {isPending ? 'Saving…' : 'Save Voucher'}
+              {isPending ? 'Saving…' : h ? 'Save correction' : 'Save Voucher'}
             </button>
           </div>
         </form>

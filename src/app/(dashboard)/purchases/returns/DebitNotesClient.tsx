@@ -2,27 +2,34 @@
 
 import { useMemo, useState, useTransition } from "react";
 import { Plus, X, Undo2 } from "lucide-react";
+import { useRouter } from "next/navigation";
 import { toast } from "sonner";
 import {
-  createPurchaseReturn, postPurchaseReturn, cancelPurchaseReturn, getPurchaseReturnableLines,
+  createPurchaseReturn, postPurchaseReturn, getPurchaseReturnableLines,
   type DebitNoteRow, type DebitNoteInvoice, type ReturnableLine,
 } from "@/actions/purchase-returns";
 import { DEBIT_NOTE_TYPES, DEBIT_NOTE_TYPE_LABEL, type DebitNoteType } from "@/lib/debit-notes";
 import { computeLine, sumLines } from "@/lib/gst";
 import LookupSelect from "@/components/forms/LookupSelect";
+import EntryActions from "@/components/entries/EntryActions";
+import { EntryNote } from "@/components/entries/useEntryEdit";
+import type { EntryRight } from "@/lib/entries";
+import { istToday } from "@/lib/daily-work";
 import { formatCurrency, formatDate } from "@/lib/utils";
 
 const STATUS_CLASS: Record<string, string> = { DRAFT: "badge-warning", POSTED: "badge-success", CANCELLED: "badge-danger" };
-const today = () => new Date().toISOString().slice(0, 10);
+const today = istToday;
 
 type LineInput = { qty: string; rate: string; on: boolean };
 
-export default function DebitNotesClient({ notes: initial, invoices, locations }: {
+export default function DebitNotesClient({ notes, invoices, locations, right }: {
   notes: DebitNoteRow[];
   invoices: DebitNoteInvoice[];
   locations: { id: string; name: string; code: string | null }[];
+  /** may this user cancel / delete debit notes (migration 084) */
+  right: EntryRight;
 }) {
-  const [notes, setNotes] = useState(initial);
+  const router = useRouter();
   const [open, setOpen] = useState(false);
   const [pending, start] = useTransition();
   const [status, setStatus] = useState("ALL");
@@ -99,34 +106,17 @@ export default function DebitNotesClient({ notes: initial, invoices, locations }
       });
       if (!res.success) { toast.error(res.error ?? "Could not save"); return; }
       toast.success(`Debit note ${res.number} saved as draft. Post it to book it.`);
-      setNotes((n) => [{
-        id: res.id!, return_number: res.number!, return_date: date, status: "DRAFT", return_type: type, return_reason: reason,
-        goods_returned: goods, debit_note_number: ref || null, supplier_id: invoice.supplier_id, supplier_name: invoice.supplier_name,
-        original_invoice_id: invoice.id, invoice_number: invoice.invoice_number, supplier_invoice_no: invoice.supplier_invoice_no,
-        location_name: goods ? (locations.find((x) => x.id === location)?.name ?? null) : null,
-        taxable_amount: calc.taxable, cgst_amount: calc.cgst, sgst_amount: calc.sgst, igst_amount: calc.igst, total_amount: total, posted_at: null,
-      }, ...n]);
-      setOpen(false); reset();
+      setOpen(false); reset(); router.refresh();
     });
   }
 
   function post(id: string, num: string) {
-    if (!confirm(`Post debit note ${num}? It cannot be changed afterwards.`)) return;
+    if (!confirm(`Post debit note ${num}? Afterwards it can only be cancelled, by a user with the right.`)) return;
     start(async () => {
       const res = await postPurchaseReturn(id);
       if (!res.success) { toast.error(res.error ?? "Could not post"); return; }
       toast.success(`Debit note ${num} posted`);
-      setNotes((n) => n.map((x) => x.id === id ? { ...x, status: "POSTED", posted_at: new Date().toISOString() } : x));
-    });
-  }
-
-  function cancel(id: string, num: string) {
-    if (!confirm(`Cancel draft debit note ${num}?`)) return;
-    start(async () => {
-      const res = await cancelPurchaseReturn(id);
-      if (!res.success) { toast.error(res.error ?? "Could not cancel"); return; }
-      toast.success(`Debit note ${num} cancelled`);
-      setNotes((n) => n.map((x) => x.id === id ? { ...x, status: "CANCELLED" } : x));
+      router.refresh();
     });
   }
 
@@ -184,14 +174,12 @@ export default function DebitNotesClient({ notes: initial, invoices, locations }
                   <td className="text-right">{formatCurrency(n.taxable_amount)}</td>
                   <td className="text-right text-ink-muted">{formatCurrency(n.cgst_amount + n.sgst_amount + n.igst_amount)}</td>
                   <td className="text-right font-semibold">{formatCurrency(n.total_amount)}</td>
-                  <td><span className={STATUS_CLASS[n.status] ?? "badge"}>{n.status}</span></td>
+                  <td><span className={STATUS_CLASS[n.status] ?? "badge"}>{n.status}</span><EntryNote row={n} /></td>
                   <td className="whitespace-nowrap text-right">
                     {n.status === "DRAFT" && (
-                      <>
-                        <button className="btn-primary text-xs px-2 py-1" disabled={pending} onClick={() => post(n.id, n.return_number)}>Post</button>
-                        <button className="btn-secondary text-xs px-2 py-1 ml-1" disabled={pending} onClick={() => cancel(n.id, n.return_number)}>Cancel</button>
-                      </>
+                      <button className="btn-primary text-xs px-2 py-1" disabled={pending} onClick={() => post(n.id, n.return_number)}>Post</button>
                     )}
+                    <EntryActions type="purchase_returns" id={n.id} number={n.return_number} status={n.status} right={right} />
                   </td>
                 </tr>
               ))}

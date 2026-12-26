@@ -23,13 +23,16 @@ import type { FormLookups } from "@/actions/lookups";
 import OrderTasks, { type TaskViewer } from "@/components/sales/OrderTasks";
 import CreditNotice from "@/components/sales/CreditNotice";
 import LookupSelect, { partyOptions, locationOptions, productOptions } from "@/components/forms/LookupSelect";
+import EntryActions from "@/components/entries/EntryActions";
+import { useEntryEdit, correctedToast, EditBanner, EntryNote } from "@/components/entries/useEntryEdit";
+import type { EntryForEdit, EntryRight } from "@/lib/entries";
+import { istToday } from "@/lib/daily-work";
 import { toast } from "sonner";
 import {
   createSalesOrder,
   confirmSalesOrder,
   reserveSalesOrder,
   releaseSalesOrderReservation,
-  cancelSalesOrder,
   closeSalesOrder,
   type ReservationResult,
 } from "@/actions/sales-orders";
@@ -67,6 +70,7 @@ interface SO {
   total_gst_amount: number;
   total_amount: number;
   created_at: string;
+  cancelled_at: string | null; cancelled_by_name: string | null; cancel_reason: string | null; corrected_at: string | null;
 }
 
 interface SOLine {
@@ -78,6 +82,8 @@ interface SOLine {
 }
 
 interface LineItem {
+  /** the stored item this row corrects */
+  row_id?: string;
   location_id: string;
   product_id: string;
   description: string;
@@ -179,6 +185,7 @@ export default function SalesOrdersClient({
   people,
   me,
   initialOrderId,
+  right,
 }: {
   initialOrders: SO[];
   lookups: FormLookups;
@@ -187,6 +194,8 @@ export default function SalesOrdersClient({
   me: TaskViewer;
   /** arriving from a task (?order=<id>): show that order, opened */
   initialOrderId?: string;
+  /** may this user edit / cancel / delete orders (migration 084) */
+  right: EntryRight;
 }) {
   const router = useRouter();
   const [orders, setOrders] = useState<SO[]>(initialOrders);
@@ -205,7 +214,7 @@ export default function SalesOrdersClient({
   const [customerGstin, setCustomerGstin] = useState("");
   const [customerPhone, setCustomerPhone] = useState("");
   const [orderDate, setOrderDate] = useState(
-    new Date().toISOString().slice(0, 10)
+    istToday()
   );
   const [deliveryDate, setDeliveryDate] = useState("");
   const [fromLocation, setFromLocation] = useState("");
@@ -215,6 +224,7 @@ export default function SalesOrdersClient({
   const [referenceNo, setReferenceNo] = useState("");
   const [narration, setNarration] = useState("");
   const [lines, setLines] = useState<LineItem[]>([{ ...EMPTY_LINE }]);
+  const edit = useEntryEdit("sales_orders");
 
   // ── Filter & search ──
   const filtered = orders.filter((o) => {
@@ -254,7 +264,7 @@ export default function SalesOrdersClient({
     if (parts.length < 2) return;
     setLines((prev) => [
       ...prev.slice(0, idx),
-      ...parts.map(({ qty, locationId, ...rest }) => ({ ...rest, ordered_qty: qty, location_id: locationId === fromLocation ? "" : locationId })),
+      ...parts.map(({ qty, locationId, ...rest }, i) => ({ ...rest, row_id: i === 0 ? rest.row_id : undefined, ordered_qty: qty, location_id: locationId === fromLocation ? "" : locationId })),
       ...prev.slice(idx + 1),
     ]);
   };
@@ -269,7 +279,7 @@ export default function SalesOrdersClient({
     setCustomerName("");
     setCustomerGstin("");
     setCustomerPhone("");
-    setOrderDate(new Date().toISOString().slice(0, 10));
+    setOrderDate(istToday());
     setDeliveryDate("");
     setFromLocation("");
     setIsCreditSale(false);
@@ -278,6 +288,22 @@ export default function SalesOrdersClient({
     setReferenceNo("");
     setNarration("");
     setLines([{ ...EMPTY_LINE }]);
+    edit.close();
+  };
+  const closeForm = () => { setSlideOpen(false); if (edit.entry) resetForm(); };
+
+  // ── Correct an order ──
+  const fillFrom = (e: EntryForEdit) => {
+    const h = e.header, num = (v: unknown) => (v === null || v === undefined ? "" : Number(v));
+    setCustomerId(h.customer_id ?? ""); setCustomerName(h.customer_name || lookups.parties.find((p) => p.id === h.customer_id)?.name || ""); setCustomerGstin(h.customer_gstin ?? ""); setCustomerPhone(h.customer_phone ?? "");
+    setOrderDate(h.order_date); setDeliveryDate(h.delivery_date ?? ""); setFromLocation(h.from_location ?? "");
+    setIsCreditSale(!!h.is_credit_sale); setPaymentTermsDays(num(h.payment_terms_days)); setAdvanceReceived(num(h.advance_received));
+    setReferenceNo(h.reference_no ?? ""); setNarration(h.narration ?? "");
+    setLines(e.lines.map((l) => ({
+      row_id: l.id, location_id: l.location_id ?? "", product_id: l.product_id, description: l.description ?? "", ordered_qty: num(l.ordered_qty),
+      unit_of_measure: l.unit_of_measure, unit_price: num(l.unit_price), discount_percent: num(l.discount_percent), gst_rate: num(l.gst_rate),
+    })));
+    setSlideOpen(true);
   };
 
   // ── Submit new order ──
@@ -296,8 +322,10 @@ export default function SalesOrdersClient({
     fd.append("advance_received", String(advanceReceived));
     fd.append("reference_no", referenceNo);
     fd.append("narration", narration);
-    fd.append("lines", JSON.stringify(lines.map((l) => ({
+    if (!edit.apply(fd)) return;
+    fd.append("lines", JSON.stringify(lines.map(({ row_id, ...l }) => ({
       ...l,
+      id: row_id,
       ordered_qty: Number(l.ordered_qty) || 0,
       unit_price: Number(l.unit_price) || 0,
       discount_percent: Number(l.discount_percent) || 0,
@@ -309,7 +337,8 @@ export default function SalesOrdersClient({
       if (result?.error) {
         toast.error(result.error);
       } else {
-        toast.success(`Sales order ${result.soNumber ?? ""} saved as a draft. Confirm it to hold the stock.`);
+        if (result.corrected) correctedToast(result.soNumber);
+        else toast.success(`Sales order ${result.soNumber ?? ""} saved as a draft. Confirm it to hold the stock.`);
         setSlideOpen(false);
         resetForm();
         router.refresh();
@@ -340,8 +369,6 @@ export default function SalesOrdersClient({
   };
   const handleRelease = (o: SO) => runAndRefresh(() => releaseSalesOrderReservation(o.id), `${o.order_number}: reservation released`,
     `Release the stock held for ${o.order_number}? Other sales can then use it.`);
-  const handleCancel = (o: SO) => runAndRefresh(() => cancelSalesOrder(o.id), `${o.order_number} cancelled`,
-    `Cancel ${o.order_number}? Its reserved stock is released.`);
   const handleClose = (o: SO) => runAndRefresh(() => closeSalesOrder(o.id), `${o.order_number} closed`,
     `Close ${o.order_number}? Nothing more will be invoiced against it and its reserved stock is released.`);
 
@@ -355,7 +382,7 @@ export default function SalesOrdersClient({
           <p className="page-subtitle">Manage and track all sales orders</p>
         </div>
         <button
-          onClick={() => setSlideOpen(true)}
+          onClick={() => { if (edit.entry) resetForm(); setSlideOpen(true); }}
           className="flex items-center gap-2 rounded-lg bg-navy-950 px-4 py-2 text-sm font-medium text-white hover:bg-navy-900 transition-colors"
         >
           <Plus className="h-4 w-4" />
@@ -466,6 +493,7 @@ export default function SalesOrdersClient({
                       <span className={statusBadgeClass(order.status)}>
                         {STATUS_LABELS[order.status]}
                       </span>
+                      <EntryNote row={order} />
                       {open && (
                         <div className={`mt-1 text-[11px] ${reserved + 1e-9 < pending ? "text-amber-700" : "text-leaf-700"}`}>
                           {reserved.toLocaleString("en-IN")} of {pending.toLocaleString("en-IN")} held
@@ -505,23 +533,14 @@ export default function SalesOrdersClient({
                             )}
                           </>
                         )}
-                        {(order.status === "DRAFT" || order.status === "CONFIRMED") && (
-                          <button
-                            onClick={() => handleCancel(order)}
-                            disabled={isPending}
-                            title="Cancel Order"
-                            className="flex items-center gap-1 rounded px-2 py-1 text-xs font-medium text-red-600 hover:bg-red-50 border border-red-200 transition-colors disabled:opacity-50"
-                          >
-                            <XCircle className="h-3.5 w-3.5" />
-                            Cancel
-                          </button>
-                        )}
                         {order.status === "PARTIALLY_INVOICED" && (
                           <button onClick={() => handleClose(order)} disabled={isPending} title="No more invoices against this order"
                             className="flex items-center gap-1 rounded px-2 py-1 text-xs font-medium text-red-600 hover:bg-red-50 border border-red-200 disabled:opacity-50">
                             <XCircle className="h-3.5 w-3.5" /> Close
                           </button>
                         )}
+                        <EntryActions type="sales_orders" id={order.id} number={order.order_number} status={order.status} right={right}
+                          busy={edit.opening} onEdit={() => edit.open(order.id, fillFrom)} />
                       </div>
                     </td>
                   </tr>
@@ -590,7 +609,7 @@ export default function SalesOrdersClient({
       {slideOpen && (
         <div
           className="fixed inset-0 z-40 bg-black/30 backdrop-blur-sm"
-          onClick={() => setSlideOpen(false)}
+          onClick={closeForm}
         />
       )}
 
@@ -602,7 +621,7 @@ export default function SalesOrdersClient({
       >
         {/* Panel header */}
         <div className="flex items-center justify-between border-b border-surface-border px-6 py-4">
-          <h2 className="text-base font-semibold text-ink-muted">New Sales Order</h2>
+          <h2 className="text-base font-semibold text-ink-muted">{edit.entry ? "Edit Sales Order" : "New Sales Order"}</h2>
           <button
             onClick={() => { setSlideOpen(false); resetForm(); }}
             className="rounded p-1 hover:bg-surface-subtle transition-colors"
@@ -614,6 +633,7 @@ export default function SalesOrdersClient({
         {/* Scrollable form body */}
         <div className="flex-1 overflow-y-auto px-6 py-4">
           <form id="so-form" onSubmit={handleCreate} className="space-y-6">
+            <EditBanner edit={edit} />
 
             {/* Customer */}
             <section>
@@ -963,7 +983,7 @@ export default function SalesOrdersClient({
             disabled={isPending}
             className="rounded-lg bg-navy-950 px-5 py-2 text-sm font-medium text-white hover:bg-navy-900 transition-colors disabled:opacity-50"
           >
-            {isPending ? "Creating…" : "Create Order"}
+            {isPending ? "Saving…" : edit.entry ? "Save correction" : "Create Order"}
           </button>
         </div>
       </aside>

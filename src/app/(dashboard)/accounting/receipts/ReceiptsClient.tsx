@@ -7,10 +7,13 @@ import { toast } from 'sonner';
 import { cn } from '@/lib/utils';
 import { formatDate, formatCurrency } from '@/lib/utils';
 import { CreditCard, Plus, X, AlertCircle, ArrowDownCircle, ArrowUpCircle } from 'lucide-react';
-import { cancelDraftReceipt, createPaymentReceipt, identifyReceipt, linkReceiptOrder, loadPartyOrders, postPaymentReceipt } from '@/actions/accounting';
+import { createPaymentReceipt, identifyReceipt, linkReceiptOrder, loadPartyOrders, postPaymentReceipt } from '@/actions/accounting';
 import AllocateDialog from './AllocateDialog';
 import type { FormLookups } from '@/actions/lookups';
 import LookupSelect, { partyOptions, accountOptions } from '@/components/forms/LookupSelect';
+import EntryActions from '@/components/entries/EntryActions';
+import { useEntryEdit, correctedToast, EditBanner, EntryNote, type EntryEdit } from '@/components/entries/useEntryEdit';
+import type { EntryRight } from '@/lib/entries';
 import { CHEQUE_LABEL, PURPOSES, isChequeMode, purposeLabel, unusedAmount, type ChequeStatus, type ReceiptPurpose } from '@/lib/receipts';
 
 type Allocation = { id: string; invoice_type: string; invoice_id: string; allocated_amount: number };
@@ -36,6 +39,7 @@ type Receipt = {
   cheque: { status: ChequeStatus } | { status: ChequeStatus }[] | null;
   bank_account: { id: string; account_code: string; account_name: string } | null;
   allocations: Allocation[];
+  cancelled_at: string | null; cancelled_by_name: string | null; cancel_reason: string | null; corrected_at: string | null;
 };
 
 const PAYMENT_MODES = ['CASH', 'CHEQUE', 'NEFT', 'RTGS', 'IMPS', 'UPI', 'DD', 'OTHER'];
@@ -48,7 +52,7 @@ const toIdentify = (r: Receipt) => r.receipt_purpose === 'UNIDENTIFIED' && r.sta
 
 type Show = 'ALL' | 'UNIDENTIFIED' | 'UNUSED';
 
-export default function ReceiptsClient({ initialData: receipts, lookups, today, canWrite, initialShow }: { initialData: Receipt[]; lookups: FormLookups; today: string; canWrite: boolean; initialShow: Show }) {
+export default function ReceiptsClient({ initialData: receipts, lookups, today, canWrite, right, initialShow }: { initialData: Receipt[]; lookups: FormLookups; today: string; canWrite: boolean; right: EntryRight; initialShow: Show }) {
   const router = useRouter();
   const [show, setShow] = useState<Show>(initialShow);
   const [identifying, setIdentifying] = useState<Receipt | null>(null);
@@ -57,6 +61,7 @@ export default function ReceiptsClient({ initialData: receipts, lookups, today, 
   const [typeFilter, setTypeFilter] = useState<'ALL' | 'RECEIPT' | 'PAYMENT'>('ALL');
   const [search, setSearch] = useState('');
   const [showSlide, setShowSlide] = useState(false);
+  const edit = useEntryEdit('payment_receipts');
   const [postingId, setPostingId] = useState<string | null>(null);
   const [allocatingId, setAllocatingId] = useState<string | null>(null);
 
@@ -65,20 +70,12 @@ export default function ReceiptsClient({ initialData: receipts, lookups, today, 
       : r.receipt_purpose === 'ADVANCE' ? 'The money stays on the party\'s account until you set it against an invoice.'
       : 'It settles the invoices you allocated (or the oldest ones if you did not allocate).';
     const cheque = r.receipt_type === 'RECEIPT' && isChequeMode(r.payment_mode) ? ' The cheque then waits in the Cheque Diary until the bank clears it.' : '';
-    if (!confirm(`Post ${r.receipt_no}? ${what}${cheque} It cannot be edited afterwards.`)) return;
+    if (!confirm(`Post ${r.receipt_no}? ${what}${cheque} Afterwards only a user with the right can correct or cancel it.`)) return;
     setPostingId(r.id);
     const res = await postPaymentReceipt(r.id);
     setPostingId(null);
     if (!res.success) { toast.error(res.error ?? 'Failed to post.'); return; }
     toast.success(`${r.receipt_no} posted.`);
-    router.refresh();
-  }
-
-  async function handleCancel(r: Receipt) {
-    if (!confirm(`Cancel the draft ${r.receipt_no}? Its number stays on file as cancelled.`)) return;
-    const res = await cancelDraftReceipt(r.id);
-    if (!res.success) { toast.error(res.error ?? 'Failed to cancel.'); return; }
-    toast.success(`${r.receipt_no} cancelled.`);
     router.refresh();
   }
 
@@ -195,13 +192,13 @@ export default function ReceiptsClient({ initialData: receipts, lookups, today, 
                     {unusedOf(r) > 0 && <div className="text-xs font-normal text-amber-700">{formatCurrency(unusedOf(r))} not set against invoices</div>}
                   </td>
                   <td><span className={cn('badge', r.status === 'POSTED' ? 'badge-success' : r.status === 'DRAFT' ? 'badge-warning' : 'badge-danger')}>{r.status.charAt(0) + r.status.slice(1).toLowerCase()}</span>
-                    {chequeOf(r) && <div className={cn('mt-0.5 text-xs', noMoney(r) ? 'font-medium text-red-700' : 'text-ink-muted')}>Cheque: {CHEQUE_LABEL[chequeOf(r)!].toLowerCase()}</div>}</td>
+                    {chequeOf(r) && <div className={cn('mt-0.5 text-xs', noMoney(r) ? 'font-medium text-red-700' : 'text-ink-muted')}>Cheque: {CHEQUE_LABEL[chequeOf(r)!].toLowerCase()}</div>}
+                    <EntryNote row={r} /></td>
                   <td className="text-right whitespace-nowrap">{canWrite && <>
                     {toIdentify(r) && <button onClick={() => setIdentifying(r)} className="btn-primary text-xs px-3 py-1">Identify</button>}
                     {r.receipt_type === 'RECEIPT' && r.receipt_purpose === 'ADVANCE' && r.status !== 'CANCELLED' && !noMoney(r) && (
                       <button onClick={() => setLinking(r)} className="mr-2 rounded border border-slate-300 px-3 py-1 text-xs hover:bg-slate-50">{r.sales_order ? 'Change order' : 'Link order'}</button>
                     )}
-                    {r.status === 'DRAFT' && <button onClick={() => handleCancel(r)} className="mr-2 text-xs text-ink-muted underline">Cancel</button>}
                     {((r.status === 'DRAFT' && r.receipt_purpose === 'INVOICE') || unusedOf(r) > 0) && (
                       <button onClick={() => setAllocatingId(r.id)} className="mr-2 rounded border border-slate-300 px-3 py-1 text-xs hover:bg-slate-50">Allocate</button>
                     )}
@@ -210,7 +207,9 @@ export default function ReceiptsClient({ initialData: receipts, lookups, today, 
                         {postingId === r.id ? 'Posting…' : 'Post'}
                       </button>
                     )}
-                  </>}</td>
+                  </>}
+                    <EntryActions type="payment_receipts" id={r.id} number={r.receipt_no} status={r.status} right={right} busy={edit.opening} onEdit={() => edit.open(r.id, () => setShowSlide(true))} />
+                  </td>
                 </tr>
               ))}
             </tbody>
@@ -227,7 +226,9 @@ export default function ReceiptsClient({ initialData: receipts, lookups, today, 
       {showSlide && (
         <NewReceiptSlideOver
           lookups={lookups} today={today}
-          onClose={() => setShowSlide(false)}
+          edit={edit}
+          onClose={() => { setShowSlide(false); edit.close(); }}
+          onCorrected={(number, freed) => { setShowSlide(false); edit.close(); router.refresh(); correctedToast(number, freed); }}
           onCreated={(r) => { setShowSlide(false); router.refresh(); toast.success(`${r.receipt_type === 'RECEIPT' ? 'Receipt' : 'Payment'} ${r.receipt_no} saved as a draft. Post it to book it.`); }}
         />
       )}
@@ -235,29 +236,32 @@ export default function ReceiptsClient({ initialData: receipts, lookups, today, 
   );
 }
 
-function NewReceiptSlideOver({ lookups, today, onClose, onCreated }: { lookups: FormLookups; today: string; onClose: () => void; onCreated: (r: { receipt_no: string; receipt_type: string; [k: string]: unknown }) => void }) {
-  const bankAccounts = lookups.accounts.filter((a) => a.type === 'ASSET' && (a.controlType === 'BANK' || a.controlType === 'CASH'));
+function NewReceiptSlideOver({ lookups, today, edit, onClose, onCreated, onCorrected }: { lookups: FormLookups; today: string; edit: EntryEdit; onClose: () => void; onCorrected: (number: string, freed: number) => void; onCreated: (r: { receipt_no: string; receipt_type: string; [k: string]: unknown }) => void }) {
+  const h = edit.entry?.header;         // the entry being corrected: its number, type and purpose stay
+  const bankAccounts = lookups.accounts.filter((a) => a.id === h?.bank_account_id || (a.type === 'ASSET' && (a.controlType === 'BANK' || a.controlType === 'CASH')));
   const [isPending, startTransition] = useTransition();
   const [error, setError] = useState('');
-  const [mode, setMode] = useState('CASH');
-  const [type, setType] = useState<'RECEIPT' | 'PAYMENT'>('RECEIPT');
-  const [purpose, setPurpose] = useState<ReceiptPurpose>('INVOICE');
-  const [party, setParty] = useState('');
+  const [mode, setMode] = useState<string>(h?.payment_mode ?? 'CASH');
+  const [type, setType] = useState<'RECEIPT' | 'PAYMENT'>(h?.receipt_type ?? 'RECEIPT');
+  const [purpose, setPurpose] = useState<ReceiptPurpose>(h?.receipt_purpose ?? 'INVOICE');
+  const [party, setParty] = useState<string>(h?.party_id ?? '');
   const unknown = purpose === 'UNIDENTIFIED';
   const chequeIn = type === 'RECEIPT' && isChequeMode(mode);
   const purposes = PURPOSES.filter((p) => type === 'RECEIPT' || p.value !== 'UNIDENTIFIED');
 
   function handleSubmit(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault(); setError('');
+    const correction = edit.details();
+    if (correction === null) return;
     const fd = new FormData(e.currentTarget);
     const input = {
       receipt_purpose: purpose,
       mr_no:           String(fd.get('mr_no') ?? '') || null,
       bank_branch:     String(fd.get('bank_branch') ?? '') || null,
       receipt_date:    String(fd.get('receipt_date') ?? ''),
-      receipt_type:    String(fd.get('receipt_type') ?? '') as 'RECEIPT' | 'PAYMENT',
-      party_id:        unknown ? null : party,
-      bank_account_id: String(fd.get('bank_account_id') ?? '') || null,
+      receipt_type:    type,
+      party_id:        unknown ? h?.party_id ?? null : party,
+      bank_account_id: chequeIn ? h?.bank_account_id ?? null : String(fd.get('bank_account_id') ?? '') || null,
       payment_mode:    String(fd.get('payment_mode') ?? '') as typeof PAYMENT_MODES[number],
       amount:          Number(fd.get('amount') ?? 0),
       cheque_no:       String(fd.get('cheque_no') ?? '') || null,
@@ -267,7 +271,8 @@ function NewReceiptSlideOver({ lookups, today, onClose, onCreated }: { lookups: 
       narration:       String(fd.get('narration') ?? '') || null,
     };
     startTransition(async () => {
-      const res = await createPaymentReceipt(input as Parameters<typeof createPaymentReceipt>[0]);
+      const res = await createPaymentReceipt(input as Parameters<typeof createPaymentReceipt>[0], correction);
+      if (res.success && res.corrected) { onCorrected(res.corrected.number, res.corrected.freed); return; }
       if (res.success && res.data) onCreated(res.data as { receipt_no: string; receipt_type: string });
       else setError(res.error ?? 'Failed to create');
     });
@@ -278,32 +283,33 @@ function NewReceiptSlideOver({ lookups, today, onClose, onCreated }: { lookups: 
       <div className="fixed inset-0 bg-black/50 z-40 animate-fade-in" onClick={onClose} aria-hidden />
       <div className="fixed inset-y-0 right-0 z-50 w-[560px] max-w-full bg-white shadow-2xl flex flex-col animate-slide-in-right overflow-hidden">
         <div className="flex items-center justify-between px-6 py-4 border-b border-surface-border bg-surface-subtle shrink-0">
-          <h2 className="text-base font-semibold text-navy-950">New Receipt / Payment</h2>
+          <h2 className="text-base font-semibold text-navy-950">{edit.entry ? 'Edit Receipt / Payment' : 'New Receipt / Payment'}</h2>
           <button onClick={onClose} className="p-1.5 hover:bg-surface-border rounded-lg"><X className="w-5 h-5 text-ink-muted" /></button>
         </div>
         <form onSubmit={handleSubmit} className="flex-1 overflow-y-auto">
           <div className="px-6 py-5 space-y-4">
+            <EditBanner edit={edit} />
             {error && <div className="flex items-center gap-2 p-3 bg-red-50 border border-red-200 rounded-lg text-sm text-red-700"><AlertCircle className="w-4 h-4 shrink-0" />{error}</div>}
             <div className="grid grid-cols-2 gap-4">
               <div>
                 <label className="form-label" htmlFor="rc-mr">{type === 'RECEIPT' ? 'Paper MR No.' : 'Paper voucher No.'}</label>
-                <input id="rc-mr" name="mr_no" className="form-input w-full" maxLength={30} placeholder="From the receipt book" />
-                <p className="mt-1 text-xs text-ink-muted">Our number ({type === 'PAYMENT' ? 'PAY' : PURPOSES.find((p) => p.value === purpose)!.series}) is given on saving.</p>
+                <input id="rc-mr" name="mr_no" className="form-input w-full" maxLength={30} placeholder="From the receipt book" defaultValue={h?.mr_no ?? ''} />
+                <p className="mt-1 text-xs text-ink-muted">{h ? <>Our number stays {edit.entry!.number}.</> : <>Our number ({type === 'PAYMENT' ? 'PAY' : PURPOSES.find((p) => p.value === purpose)!.series}) is given on saving.</>}</p>
               </div>
               <div>
                 <label className="form-label">Date *</label>
-                <input name="receipt_date" type="date" className="form-input w-full" defaultValue={today} required />
+                <input name="receipt_date" type="date" className="form-input w-full" defaultValue={h?.receipt_date ?? today} required />
               </div>
               <div className="col-span-2">
                 <label className="form-label">Transaction Type *</label>
-                <select name="receipt_type" className="form-input w-full" required value={type} onChange={(e) => { const t = e.target.value as 'RECEIPT' | 'PAYMENT'; setType(t); if (t === 'PAYMENT' && unknown) setPurpose('INVOICE'); }}>
+                <select name="receipt_type" className="form-input w-full" required disabled={!!h} value={type} onChange={(e) => { const t = e.target.value as 'RECEIPT' | 'PAYMENT'; setType(t); if (t === 'PAYMENT' && unknown) setPurpose('INVOICE'); }}>
                   <option value="RECEIPT">📥 Receipt — Money IN from Customer</option>
                   <option value="PAYMENT">📤 Payment — Money OUT to Supplier</option>
                 </select>
               </div>
               <div className="col-span-2">
                 <label className="form-label" htmlFor="rc-purpose">What is it for? *</label>
-                <select id="rc-purpose" className="form-input w-full" value={purpose} onChange={(e) => { const p = e.target.value as ReceiptPurpose; setPurpose(p); if (p === 'UNIDENTIFIED' && (isChequeMode(mode) || mode === 'CASH')) setMode('NEFT'); }}>
+                <select id="rc-purpose" className="form-input w-full" disabled={!!h} value={purpose} onChange={(e) => { const p = e.target.value as ReceiptPurpose; setPurpose(p); if (p === 'UNIDENTIFIED' && (isChequeMode(mode) || mode === 'CASH')) setMode('NEFT'); }}>
                   {purposes.map((p) => <option key={p.value} value={p.value}>{p.label}</option>)}
                 </select>
                 <p className="mt-1 text-xs text-ink-muted">{PURPOSES.find((p) => p.value === purpose)!.help}</p>
@@ -314,7 +320,7 @@ function NewReceiptSlideOver({ lookups, today, onClose, onCreated }: { lookups: 
               </div>}
               {!chequeIn && <div className="col-span-2">
                 <label className="form-label">Bank / Cash Account</label>
-                <LookupSelect name="bank_account_id" options={accountOptions(bankAccounts)}
+                <LookupSelect name="bank_account_id" defaultValue={h?.bank_account_id ?? ''} options={accountOptions(bankAccounts)}
                   placeholder={bankAccounts.length ? 'Default bank account' : 'Default bank account (no bank/cash accounts set up)'} />
               </div>}
               <div>
@@ -325,25 +331,25 @@ function NewReceiptSlideOver({ lookups, today, onClose, onCreated }: { lookups: 
               </div>
               <div>
                 <label className="form-label">Amount (₹) *</label>
-                <input name="amount" type="number" min={0.01} step={0.01} className="form-input w-full" placeholder="0.00" required />
+                <input name="amount" type="number" defaultValue={h?.amount ?? ''} min={0.01} step={0.01} className="form-input w-full" placeholder="0.00" required />
               </div>
               {isChequeMode(mode) && (
                 <>
                   <div>
                     <label className="form-label">{mode === 'DD' ? 'DD No' : 'Cheque No'}{chequeIn && ' *'}</label>
-                    <input name="cheque_no" className="form-input font-mono" placeholder="6 digits" inputMode="numeric" required={chequeIn} />
+                    <input name="cheque_no" defaultValue={h?.cheque_no ?? ''} className="form-input font-mono" placeholder="6 digits" inputMode="numeric" required={chequeIn} />
                   </div>
                   <div>
                     <label className="form-label">{mode === 'DD' ? 'DD Date' : 'Cheque Date'}{chequeIn && ' *'}</label>
-                    <input name="cheque_date" type="date" className="form-input w-full" required={chequeIn} />
+                    <input name="cheque_date" type="date" defaultValue={h?.cheque_date ?? ''} className="form-input w-full" required={chequeIn} />
                   </div>
                   <div>
                     <label className="form-label">Drawn on bank{chequeIn && ' *'}</label>
-                    <input name="bank_name" className="form-input w-full" placeholder="HDFC / SBI…" required={chequeIn} />
+                    <input name="bank_name" defaultValue={h?.bank_name ?? ''} className="form-input w-full" placeholder="HDFC / SBI…" required={chequeIn} />
                   </div>
                   <div>
                     <label className="form-label">Branch or IFSC</label>
-                    <input name="bank_branch" className="form-input w-full" maxLength={100} />
+                    <input name="bank_branch" defaultValue={h?.bank_branch ?? ''} className="form-input w-full" maxLength={100} />
                   </div>
                   {chequeIn && <p className="col-span-2 text-xs text-ink-muted">After posting, the cheque waits in the Cheque Diary. You choose the bank account when you deposit it.</p>}
                 </>
@@ -351,12 +357,12 @@ function NewReceiptSlideOver({ lookups, today, onClose, onCreated }: { lookups: 
               {['NEFT', 'RTGS', 'IMPS', 'UPI'].includes(mode) && (
                 <div className="col-span-2">
                   <label className="form-label">UTR / Reference No</label>
-                  <input name="utr_no" className="form-input font-mono" placeholder="UTR number" />
+                  <input name="utr_no" defaultValue={h?.utr_no ?? ''} className="form-input font-mono" placeholder="UTR number" />
                 </div>
               )}
               <div className="col-span-2">
                 <label className="form-label">Narration</label>
-                <textarea name="narration" className="form-input w-full" rows={2} placeholder="Brief description of the transaction" />
+                <textarea name="narration" defaultValue={h?.narration ?? ''} className="form-input w-full" rows={2} placeholder="Brief description of the transaction" />
               </div>
             </div>
           </div>
@@ -364,7 +370,7 @@ function NewReceiptSlideOver({ lookups, today, onClose, onCreated }: { lookups: 
             <button type="button" onClick={onClose} className="btn-ghost">Cancel</button>
             <button type="submit" disabled={isPending} className="btn-primary flex items-center gap-2">
               <CreditCard className={cn('w-4 h-4', isPending && 'animate-spin')} />
-              {isPending ? 'Saving…' : 'Save Entry'}
+              {isPending ? 'Saving…' : h ? 'Save correction' : 'Save Entry'}
             </button>
           </div>
         </form>

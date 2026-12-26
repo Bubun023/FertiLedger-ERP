@@ -4,9 +4,11 @@ import { createClient } from "@/lib/supabase/server";
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import { getUserContext, writeAuditLog } from "./context";
+import { amendEntry, editOf } from "@/lib/entries-server";
 
 // ─── Zod Schemas ──────────────────────────────────────────────
 const POLineSchema = z.object({
+  id:              z.string().uuid().nullish(),      // the item it corrects (migration 084)
   product_id:    z.string().uuid("Select a product"),
   description:   z.string().max(500).optional().or(z.literal("")),
   ordered_qty:   z.number().min(0.001, "Quantity must be > 0"),
@@ -36,6 +38,7 @@ export type POFormState = {
   fieldErrors?: Record<string, string[]>;
   poId?: string;
   poNumber?: string;
+  corrected?: boolean;
 };
 
 // ─── Create Purchase Order ────────────────────────────────────
@@ -82,13 +85,6 @@ export async function createPurchaseOrder(
     const lines = parsedLines.data;
     const h = parsedHeader.data;
 
-    // Generate PO number
-    const { data: poNumData } = await supabase.rpc("generate_po_number", {
-      p_tenant_id:       ctx.tenantId,
-      p_organisation_id: ctx.organisationId,
-    });
-    const poNumber = poNumData as string;
-
     // Calculate totals (server-side)
     let totalTaxable = 0;
     let totalGst = 0;
@@ -100,40 +96,24 @@ export async function createPurchaseOrder(
     }
     const totalAmount = totalTaxable + totalGst;
 
-    // Insert PO header
-    const { data: po, error: poErr } = await supabase
-      .from("purchase_orders")
-      .insert([{
-        tenant_id:              ctx.tenantId,
-        organisation_id:        ctx.organisationId,
-        branch_id:              ctx.branchId,
-        po_number:              poNumber,
-        po_date:                h.po_date,
-        supplier_id:            h.supplier_id,
-        expected_delivery_date: h.expected_delivery_date || null,
-        deliver_to_location:    h.deliver_to_location || null,
-        payment_terms_days:     h.payment_terms_days,
-        discount_percent:       h.discount_percent,
-        reference_no:           h.reference_no || null,
-        narration:              h.narration || null,
-        terms_and_conditions:   h.terms_and_conditions || null,
-        total_taxable_amount:   Math.round(totalTaxable * 100) / 100,
-        total_gst_amount:       Math.round(totalGst * 100) / 100,
-        total_amount:           Math.round(totalAmount * 100) / 100,
-        status:                 "DRAFT",
-        created_by:             ctx.userId,
-      }])
-      .select("id, po_number")
-      .single();
-
-    if (poErr || !po) throw new Error(poErr?.message ?? "Failed to create PO.");
-
-    // Insert lines
-    const lineRows = lines.map((line, i) => {
+    const values = {
+      po_date:                h.po_date,
+      supplier_id:            h.supplier_id,
+      expected_delivery_date: h.expected_delivery_date || null,
+      deliver_to_location:    h.deliver_to_location || null,
+      payment_terms_days:     h.payment_terms_days,
+      discount_percent:       h.discount_percent,
+      reference_no:           h.reference_no || null,
+      narration:              h.narration || null,
+      terms_and_conditions:   h.terms_and_conditions || null,
+      total_taxable_amount:   Math.round(totalTaxable * 100) / 100,
+      total_gst_amount:       Math.round(totalGst * 100) / 100,
+      total_amount:           Math.round(totalAmount * 100) / 100,
+    };
+    const itemRows = lines.map((line, i) => {
       const taxable = line.ordered_qty * line.unit_price * (1 - line.discount_percent / 100);
       const gst = (taxable * line.gst_rate) / 100;
       return {
-        po_id:           po.id,
         tenant_id:       ctx.tenantId,
         line_no:         i + 1,
         product_id:      line.product_id,
@@ -149,6 +129,39 @@ export async function createPurchaseOrder(
       };
     });
 
+    const edit = editOf(formData);
+    if (edit) {
+      const res = await amendEntry("purchase_orders", edit, values, itemRows.map((l, i) => ({ ...l, id: lines[i].id ?? null })));
+      revalidatePath("/purchases/orders");
+      return { success: true, poId: edit.id, poNumber: res.number, corrected: true };
+    }
+
+    // Generate PO number
+    const { data: poNumData } = await supabase.rpc("generate_po_number", {
+      p_tenant_id:       ctx.tenantId,
+      p_organisation_id: ctx.organisationId,
+    });
+    const poNumber = poNumData as string;
+
+    // Insert PO header
+    const { data: po, error: poErr } = await supabase
+      .from("purchase_orders")
+      .insert([{
+        tenant_id:              ctx.tenantId,
+        organisation_id:        ctx.organisationId,
+        branch_id:              ctx.branchId,
+        po_number:              poNumber,
+        ...values,
+        status:                 "DRAFT",
+        created_by:             ctx.userId,
+      }])
+      .select("id, po_number")
+      .single();
+
+    if (poErr || !po) throw new Error(poErr?.message ?? "Failed to create PO.");
+
+    // Insert lines
+    const lineRows = itemRows.map((l) => ({ ...l, po_id: po.id }));
     const { error: lineErr } = await supabase.from("purchase_order_lines").insert(lineRows);
     if (lineErr) throw new Error("PO created but lines failed: " + lineErr.message);
 
@@ -168,7 +181,7 @@ export async function createPurchaseOrder(
 // ─── Update PO Status ─────────────────────────────────────────
 export async function updatePOStatus(
   poId: string,
-  status: "SENT" | "ACKNOWLEDGED" | "CLOSED" | "CANCELLED"
+  status: "SENT" | "ACKNOWLEDGED" | "CLOSED"      // cancelling: cancelEntry (needs the right and a reason)
 ): Promise<POFormState> {
   try {
     const supabase = createClient();
@@ -214,7 +227,7 @@ export async function getPurchaseOrders(filters?: {
         expected_delivery_date,
         total_taxable_amount, total_gst_amount, total_amount,
         payment_terms_days,
-        created_at, created_by, request_waived_reason,
+        created_at, created_by, request_waived_reason, cancelled_at, cancelled_by_name, cancel_reason, corrected_at,
         purchase_order_lines(purchase_request_lines(purchase_requests(request_number)))
       `)
       .eq("tenant_id", ctx.tenantId)

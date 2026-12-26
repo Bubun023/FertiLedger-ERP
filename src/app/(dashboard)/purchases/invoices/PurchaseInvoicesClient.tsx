@@ -8,6 +8,10 @@ import { createPurchaseInvoice, postPurchaseInvoice } from "@/actions/purchase-i
 import { formatDate, formatCurrency } from "@/lib/utils";
 import type { FormLookups } from "@/actions/lookups";
 import LookupSelect, { partyOptions, locationOptions, productOptions } from "@/components/forms/LookupSelect";
+import EntryActions from "@/components/entries/EntryActions";
+import { useEntryEdit, correctedToast, EditBanner, EntryNote } from "@/components/entries/useEntryEdit";
+import type { EntryForEdit, EntryRight } from "@/lib/entries";
+import { istToday } from "@/lib/daily-work";
 
 type Invoice = {
   id: string;
@@ -29,6 +33,7 @@ type Invoice = {
   outstanding_amount: number;
   due_date: string | null;
   posted_at: string | null;
+  cancelled_at: string | null; cancelled_by_name: string | null; cancel_reason: string | null; corrected_at: string | null;
 };
 
 type Payable = {
@@ -43,6 +48,8 @@ type Payable = {
 
 type InvLine = {
   id: string;
+  /** the stored item this row corrects */
+  row_id?: string;
   product_id: string;
   description: string;
   hsn_code: string;
@@ -67,10 +74,13 @@ export default function PurchaseInvoicesClient({
   initialInvoices,
   supplierPayables,
   lookups,
+  right,
 }: {
   initialInvoices: Invoice[];
   supplierPayables: Payable[];
   lookups: FormLookups;
+  /** may this user edit / cancel / delete purchase invoices (migration 084) */
+  right: EntryRight;
 }) {
   const router = useRouter();
   const [search, setSearch]         = useState("");
@@ -81,6 +91,20 @@ export default function PurchaseInvoicesClient({
   const [lines, setLines]           = useState<InvLine[]>([]);
   const [isInterstate, setIsInter]  = useState(false);
   const [isRcm, setRcm]             = useState(false);
+  const edit = useEntryEdit("purchase_invoices");
+  const old = edit.entry?.header;
+
+  const resetForm = () => { setLines([]); setRcm(false); setIsInter(false); edit.close(); };
+  const closeForm = () => { setIsOpen(false); if (edit.entry) resetForm(); };
+  const fillFrom = (e: EntryForEdit) => {
+    setIsInter(!!e.header.is_interstate); setRcm(!!e.header.is_reverse_charge);
+    setLines(e.lines.map((l) => ({
+      id: l.id, row_id: l.id, product_id: l.product_id, description: l.description ?? "", hsn_code: l.hsn_code ?? "", batch_number: l.batch_number ?? "",
+      manufacture_date: l.manufacture_date ?? "", expiry_date: l.expiry_date ?? "", received_qty: Number(l.received_qty), free_qty: Number(l.free_qty ?? 0),
+      unit_of_measure: l.unit_of_measure, unit_price: Number(l.unit_price), discount_percent: Number(l.discount_percent), gst_rate: Number(l.gst_rate),
+    })));
+    setIsOpen(true);
+  };
 
   const addLine = () => setLines((prev) => [...prev, {
     id: crypto.randomUUID(), product_id: "", description: "", hsn_code: "",
@@ -131,7 +155,9 @@ export default function PurchaseInvoicesClient({
 
   const handleCreate = (formData: FormData) => {
     if (lines.length === 0) { toast.error("Add at least one product line."); return; }
+    if (!edit.apply(formData)) return;
     const linesPayload = lines.map((l) => ({
+      id: l.row_id,
       product_id: l.product_id, description: l.description, hsn_code: l.hsn_code,
       batch_number: l.batch_number, manufacture_date: l.manufacture_date, expiry_date: l.expiry_date,
       received_qty: l.received_qty, free_qty: l.free_qty, unit_of_measure: l.unit_of_measure,
@@ -143,8 +169,9 @@ export default function PurchaseInvoicesClient({
     startTransition(async () => {
       const result = await createPurchaseInvoice({}, formData);
       if (result.success) {
-        toast.success(`Invoice ${result.invoiceNumber} created. Review and Post to update stock.`);
-        setIsOpen(false); setLines([]); setRcm(false);
+        if (result.corrected) correctedToast(result.invoiceNumber, result.freed);
+        else toast.success(`Invoice ${result.invoiceNumber} created. Review and Post to update stock.`);
+        setIsOpen(false); resetForm();
         router.refresh();
       } else if (result.fieldErrors) {
         toast.error(Object.values(result.fieldErrors).flat()[0] ?? "Validation error.");
@@ -156,7 +183,7 @@ export default function PurchaseInvoicesClient({
 
   const handlePost = async (invoiceId: string, invoiceNo: string) => {
     const confirmed = window.confirm(
-      `POST Invoice ${invoiceNo}?\n\nThis will:\n• Create batch entries\n• Update stock ledger (GRN)\n• Cannot be undone\n\nConfirm to proceed.`
+      `POST Invoice ${invoiceNo}?\n\nThis will:\n• Create batch entries\n• Update stock ledger (GRN)\n\nConfirm to proceed.`
     );
     if (!confirmed) return;
     const res = await postPurchaseInvoice(invoiceId);
@@ -164,7 +191,7 @@ export default function PurchaseInvoicesClient({
     else toast.error(res.error ?? "Failed to post.");
   };
 
-  const today = new Date().toISOString().split("T")[0];
+  const today = istToday();
   const totalOutstanding = supplierPayables.reduce((s, p) => s + p.total_outstanding, 0);
 
   return (
@@ -174,7 +201,7 @@ export default function PurchaseInvoicesClient({
           <h1 className="page-title">Purchase Invoices</h1>
           <p className="page-subtitle">Supplier invoices with GRN — posting updates stock ledger</p>
         </div>
-        <button className="btn btn-primary inline-flex items-center gap-2" onClick={() => setIsOpen(true)}>
+        <button className="btn btn-primary inline-flex items-center gap-2" onClick={() => { if (edit.entry) resetForm(); setIsOpen(true); }}>
           <Plus className="w-4 h-4" />New Purchase Invoice
         </button>
       </div>
@@ -263,7 +290,7 @@ export default function PurchaseInvoicesClient({
                         <td className={`px-4 py-3 text-xs whitespace-nowrap ${isOverdue ? "text-danger-600 font-medium" : "text-ink-muted"}`}>
                           {inv.due_date ? formatDate(inv.due_date) : "—"}
                         </td>
-                        <td className="px-4 py-3"><span className={`${STATUS_BADGE[inv.status] ?? "badge"} text-xs`}>{inv.status}</span></td>
+                        <td className="px-4 py-3"><span className={`${STATUS_BADGE[inv.status] ?? "badge"} text-xs`}>{inv.status}</span><EntryNote row={inv} /></td>
                         <td className="px-4 py-3">
                           {inv.status === "DRAFT" && (
                             <button onClick={() => handlePost(inv.id, inv.invoice_number)}
@@ -274,6 +301,10 @@ export default function PurchaseInvoicesClient({
                           {inv.status === "POSTED" && (
                             <span className="text-xs text-ink-faint">Posted {inv.posted_at ? formatDate(inv.posted_at) : ""}</span>
                           )}
+                          <span className="whitespace-nowrap">
+                            <EntryActions type="purchase_invoices" id={inv.id} number={inv.invoice_number} status={inv.status} right={right}
+                              busy={edit.opening} onEdit={() => edit.open(inv.id, fillFrom)} />
+                          </span>
                         </td>
                       </tr>
                     );
@@ -330,14 +361,15 @@ export default function PurchaseInvoicesClient({
       )}
 
       {/* Create Invoice Slide-over */}
-      {isOpen && <div className="fixed inset-0 bg-black/20 z-40" onClick={() => setIsOpen(false)} />}
+      {isOpen && <div className="fixed inset-0 bg-black/20 z-40" onClick={closeForm} />}
       <div className={`fixed inset-y-0 right-0 w-[720px] bg-white shadow-xl z-50 flex flex-col transform transition-transform duration-300 ${isOpen ? "translate-x-0" : "translate-x-full"}`}>
         <div className="flex items-center justify-between px-6 py-4 border-b border-surface-border bg-surface-subtle shrink-0">
-          <h2 className="text-base font-semibold text-ink">New Purchase Invoice</h2>
-          <button onClick={() => setIsOpen(false)}><X className="w-5 h-5 text-ink-muted" /></button>
+          <h2 className="text-base font-semibold text-ink">{edit.entry ? "Edit Purchase Invoice" : "New Purchase Invoice"}</h2>
+          <button onClick={closeForm} aria-label="Close"><X className="w-5 h-5 text-ink-muted" /></button>
         </div>
         <div className="flex-1 overflow-y-auto">
-          <form action={handleCreate} className="px-6 py-4 space-y-5">
+          <form key={edit.entry?.id ?? "new"} action={handleCreate} className="px-6 py-4 space-y-5">
+            <EditBanner edit={edit} />
             {/* GST Type toggle */}
             <div className="flex items-center gap-4 p-3 bg-surface-subtle rounded-lg">
               <label className="flex items-center gap-2 cursor-pointer">
@@ -352,11 +384,11 @@ export default function PurchaseInvoicesClient({
             <div className="grid grid-cols-2 gap-4">
               <div>
                 <label className="form-label">Supplier *</label>
-                <LookupSelect name="supplier_id" required options={suppliers} placeholder="Choose supplier…" />
+                <LookupSelect name="supplier_id" required defaultValue={old?.supplier_id ?? ""} options={suppliers} placeholder="Choose supplier…" />
               </div>
               <div>
                 <label className="form-label">Supplier Type</label>
-                <select name="supplier_type"
+                <select name="supplier_type" defaultValue={old?.supplier_type ?? "REGISTERED"}
                   className="w-full border border-surface-border rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-navy-500/20 bg-white">
                   {["REGISTERED","COMPOSITION","UNREGISTERED","IMPORT","SEZ"].map((t) => (
                     <option key={t} value={t}>{t}</option>
@@ -367,45 +399,45 @@ export default function PurchaseInvoicesClient({
             <div className="grid grid-cols-3 gap-4">
               <div>
                 <label className="form-label">Invoice Date *</label>
-                <input type="date" name="invoice_date" defaultValue={today} required
+                <input type="date" name="invoice_date" defaultValue={old?.invoice_date ?? today} required
                   className="w-full border border-surface-border rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-navy-500/20" />
               </div>
               <div>
                 <label className="form-label">Supplier Invoice No.</label>
-                <input name="supplier_invoice_no" placeholder="Supplier's inv no."
+                <input name="supplier_invoice_no" defaultValue={old?.supplier_invoice_no ?? ""} placeholder="Supplier's inv no."
                   className="w-full border border-surface-border rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-navy-500/20" />
               </div>
               <div>
                 <label className="form-label">Supplier Invoice Date</label>
-                <input type="date" name="supplier_invoice_date"
+                <input type="date" name="supplier_invoice_date" defaultValue={old?.supplier_invoice_date ?? ""}
                   className="w-full border border-surface-border rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-navy-500/20" />
               </div>
             </div>
             <div className="grid grid-cols-2 gap-4">
               <div>
                 <label className="form-label">Receive Location *</label>
-                <LookupSelect name="received_at_location" required options={locations} placeholder="Choose godown / depot…" />
+                <LookupSelect name="received_at_location" required defaultValue={old?.received_at_location ?? ""} options={locations} placeholder="Choose godown / depot…" />
               </div>
               <div>
                 <label className="form-label">Place of Supply (State Code)</label>
-                <input name="place_of_supply" maxLength={2} placeholder="e.g. 09"
+                <input name="place_of_supply" defaultValue={old?.place_of_supply ?? ""} maxLength={2} placeholder="e.g. 09"
                   className="w-full border border-surface-border rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-navy-500/20" />
               </div>
             </div>
             <div className="grid grid-cols-3 gap-4">
               <div>
                 <label className="form-label">Payment Terms (days)</label>
-                <input type="number" name="payment_terms_days" defaultValue="30" min="0"
+                <input type="number" name="payment_terms_days" defaultValue={old?.payment_terms_days ?? 30} min="0"
                   className="w-full border border-surface-border rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-navy-500/20" />
               </div>
               <div>
                 <label className="form-label">Other Charges (freight etc.)</label>
-                <input type="number" name="other_charges" defaultValue="0" min="0" step="0.01"
+                <input type="number" name="other_charges" defaultValue={old?.other_charges ?? 0} min="0" step="0.01"
                   className="w-full border border-surface-border rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-navy-500/20" />
               </div>
               <div>
                 <label className="form-label">Round-off</label>
-                <input type="number" name="round_off" defaultValue="0" step="0.01"
+                <input type="number" name="round_off" defaultValue={old?.round_off ?? 0} step="0.01"
                   className="w-full border border-surface-border rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-navy-500/20" />
               </div>
             </div>
@@ -536,7 +568,7 @@ export default function PurchaseInvoicesClient({
 
             <div>
               <label className="form-label">Narration</label>
-              <textarea name="narration" rows={2} placeholder="Notes for this invoice…"
+              <textarea name="narration" rows={2} defaultValue={old?.narration ?? ""} placeholder="Notes for this invoice…"
                 className="w-full border border-surface-border rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-navy-500/20 resize-none" />
             </div>
 
@@ -544,9 +576,9 @@ export default function PurchaseInvoicesClient({
               <button type="submit" disabled={isPending}
                 className="flex-1 bg-navy-950 text-white py-2 rounded-lg text-sm font-medium hover:bg-navy-800 disabled:opacity-60 inline-flex items-center justify-center gap-2">
                 {isPending && <Loader2 className="w-4 h-4 animate-spin" />}
-                Save as Draft
+                {edit.entry ? "Save correction" : "Save as Draft"}
               </button>
-              <button type="button" onClick={() => { setIsOpen(false); setLines([]); }}
+              <button type="button" onClick={() => { setIsOpen(false); resetForm(); }}
                 className="px-4 py-2 rounded-lg border border-surface-border text-sm text-ink-muted hover:bg-surface-subtle">
                 Cancel
               </button>

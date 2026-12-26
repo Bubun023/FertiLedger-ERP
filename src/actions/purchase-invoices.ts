@@ -5,9 +5,11 @@ import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import { getUserContext, writeAuditLog } from "./context";
 import { computeLine, sumLines, round2 } from "@/lib/gst";
+import { amendEntry, editOf } from "@/lib/entries-server";
 
 // ─── Zod Schemas ──────────────────────────────────────────────
 const InvoiceLineSchema = z.object({
+  id:              z.string().uuid().nullish(),      // the item it corrects (migration 084)
   product_id:       z.string().uuid("Select a product"),
   po_line_id:       z.string().uuid().optional().or(z.literal("")),
   description:      z.string().max(500).optional().or(z.literal("")),
@@ -46,9 +48,13 @@ export type PIFormState = {
   fieldErrors?: Record<string, string[]>;
   invoiceId?: string;
   invoiceNumber?: string;
+  /** a correction: money of payments that no longer fits the invoice */
+  corrected?: boolean;
+  freed?: number;
 };
 
 // ─── Create Purchase Invoice (DRAFT) ─────────────────────────
+// With "entry_id" in the form the invoice of that id is corrected instead (posted ones too: migration 084).
 export async function createPurchaseInvoice(
   _prev: PIFormState,
   formData: FormData
@@ -152,6 +158,36 @@ export async function createPurchaseInvoice(
       ? new Date(invoiceDateObj.getTime() + h.payment_terms_days * 86400000).toISOString().split("T")[0]
       : null;
 
+    const values = {
+      invoice_date:          h.invoice_date,
+      supplier_invoice_no:   h.supplier_invoice_no || null,
+      supplier_invoice_date: h.supplier_invoice_date || null,
+      supplier_id:           h.supplier_id,
+      supplier_type:         h.supplier_type,
+      received_at_location:  h.received_at_location,
+      place_of_supply:       h.place_of_supply || null,
+      is_interstate:         isInterstate,
+      is_reverse_charge:     h.is_reverse_charge,
+      payment_terms_days:    h.payment_terms_days,
+      due_date:              dueDate,
+      gross_amount:          Math.round(grossAmount * 100) / 100,
+      total_discount:        Math.round(totalDiscount * 100) / 100,
+      taxable_amount:        Math.round(taxableTotal * 100) / 100,
+      cgst_amount:           Math.round(cgstTotal * 100) / 100,
+      sgst_amount:           Math.round(sgstTotal * 100) / 100,
+      igst_amount:           Math.round(igstTotal * 100) / 100,
+      other_charges:         h.other_charges,
+      round_off:             h.round_off,
+      net_payable:           Math.round(netPayable * 100) / 100,
+      narration:             h.narration || null,
+    };
+    const edit = editOf(formData);
+    if (edit) {
+      const res = await amendEntry("purchase_invoices", edit, values, computedLines.map((l, i) => ({ ...l, id: lines[i].id ?? null })));
+      revalidatePath("/purchases/invoices");
+      return { success: true, invoiceId: edit.id, invoiceNumber: res.number, corrected: true, freed: res.freed };
+    }
+
     // Generate invoice number
     const { data: piNumData } = await supabase.rpc("generate_pi_number", {
       p_tenant_id:       ctx.tenantId,
@@ -167,29 +203,9 @@ export async function createPurchaseInvoice(
         organisation_id:       ctx.organisationId,
         branch_id:             ctx.branchId,
         invoice_number:        invoiceNumber,
-        invoice_date:          h.invoice_date,
-        supplier_invoice_no:   h.supplier_invoice_no || null,
-        supplier_invoice_date: h.supplier_invoice_date || null,
+        ...values,
         po_id:                 h.po_id || null,
-        supplier_id:           h.supplier_id,
-        supplier_type:         h.supplier_type,
-        received_at_location:  h.received_at_location,
-        place_of_supply:       h.place_of_supply || null,
-        is_interstate:         isInterstate,
-        is_reverse_charge:     h.is_reverse_charge,
-        payment_terms_days:    h.payment_terms_days,
-        due_date:              dueDate,
-        gross_amount:          Math.round(grossAmount * 100) / 100,
-        total_discount:        Math.round(totalDiscount * 100) / 100,
-        taxable_amount:        Math.round(taxableTotal * 100) / 100,
-        cgst_amount:           Math.round(cgstTotal * 100) / 100,
-        sgst_amount:           Math.round(sgstTotal * 100) / 100,
-        igst_amount:           Math.round(igstTotal * 100) / 100,
         cess_amount:           0,
-        other_charges:         h.other_charges,
-        round_off:             h.round_off,
-        net_payable:           Math.round(netPayable * 100) / 100,
-        narration:             h.narration || null,
         status:                "DRAFT",
         created_by:            ctx.userId,
       }])
@@ -266,6 +282,7 @@ export async function getPurchaseInvoices(filters?: {
         taxable_amount, cgst_amount, sgst_amount, igst_amount,
         other_charges, net_payable, amount_paid, outstanding_amount,
         payment_terms_days, due_date,
+        cancelled_at, cancelled_by_name, cancel_reason, corrected_at,
         created_at, posted_at
       `)
       .eq("tenant_id", ctx.tenantId)

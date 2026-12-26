@@ -2,7 +2,8 @@
 import { beforeAll, describe, expect, it } from "vitest";
 import { admin, tag, today, form, mustSucceed, seedStock, licenceCustomer, idByName, glBalance, tenantId } from "@/test/int/helpers";
 import { actAs, signInAs } from "@/test/int/session";
-import { cancelDraftReceipt, createPaymentReceipt, getPaymentReceipts, identifyReceipt, linkReceiptOrder, loadPartyOrders, postPaymentReceipt, type CreateReceiptInput } from "@/actions/accounting";
+import { createPaymentReceipt, getPaymentReceipts, identifyReceipt, linkReceiptOrder, loadPartyOrders, postPaymentReceipt, type CreateReceiptInput } from "@/actions/accounting";
+import { cancelEntry } from "@/actions/entries";
 import { clearCheque, depositCheque, getChequeDiary, returnCheque } from "@/actions/cheques";
 import { getReceiptAllocationInfo, saveReceiptAllocations } from "@/actions/receipt-allocations";
 import { createSalesInvoice, postSalesInvoice } from "@/actions/sales-invoices";
@@ -46,8 +47,8 @@ describe("receipt numbers", () => {
     expect((await getPaymentReceipts()).find((r) => r.id === adv.id)).toMatchObject({ mr_no: `M${tag}`, receipt_purpose: "ADVANCE" });
     const again = await createPaymentReceipt({ receipt_date: today, receipt_type: "RECEIPT", party_id: null, receipt_purpose: "UNIDENTIFIED", payment_mode: "UPI", amount: 1, mr_no: `M${tag}` });
     expect(again.error ?? "").toMatch(/already used/);
-    mustSucceed(await cancelDraftReceipt(adv.id), "cancel draft");
-    expect((await cancelDraftReceipt(adv.id)).error ?? "").toMatch(/Only a draft/);
+    mustSucceed(await cancelEntry("payment_receipts", adv.id, "typed twice"), "cancel draft");
+    expect(await cancelEntry("payment_receipts", adv.id, "typed twice")).toMatchObject({ success: false, error: expect.stringMatching(/already cancelled/i) });
     expect((await make({}, false)).receipt_no).toMatch(/^AR-C\//);
   });
 });

@@ -17,7 +17,11 @@ import { approveCreditOverride } from "@/actions/credit";
 import { isCreditBlock } from "@/lib/credit";
 import CreditNotice from "@/components/sales/CreditNotice";
 import SendInvoice from "@/components/sales/SendInvoice";
+import EntryActions from "@/components/entries/EntryActions";
+import { useEntryEdit, correctedToast, EditBanner, EntryNote } from "@/components/entries/useEntryEdit";
+import type { EntryForEdit, EntryRight } from "@/lib/entries";
 import { formatCurrency, formatDate, cn } from "@/lib/utils";
+import { istToday } from "@/lib/daily-work";
 import { resolvePlaceOfSupply, expectedInterstate, supplyTypeMismatch } from "@/lib/gst";
 
 /* ── types ── */
@@ -45,6 +49,7 @@ type Invoice = {
   amount_received: number | null; outstanding_amount: number | null;
   due_date: string | null; created_at: string; posted_at: string | null;
   so_id: string | null; is_counter_memo: boolean | null; mfms_dd_number: string | null; mfms_receipt_ref: string | null; mfms_receipt_date: string | null;
+  cancelled_at: string | null; cancelled_by_name: string | null; cancel_reason: string | null; corrected_at: string | null;
 };
 type Receivable = {
   customer_id: string; customer_name: string; customer_gstin: string | null;
@@ -53,6 +58,8 @@ type Receivable = {
 };
 type LineItem = {
   id: number; product_id: string;
+  /** the stored item this row corrects */
+  row_id?: string;
   /** "" = the dispatch location of the invoice */
   location_id: string; so_line_id: string; description: string; hsn_code: string;
   batch_id: string; batch_number: string; expiry_date: string;
@@ -77,7 +84,7 @@ function blankLine(id: number): LineItem {
 }
 
 export default function SalesInvoicesClient({
-  initialInvoices, customerReceivables, options, orders, mfmsPending, initialOrderId, isAdmin,
+  initialInvoices, customerReceivables, options, orders, mfmsPending, initialOrderId, isAdmin, right,
 }: {
   initialInvoices: Invoice[];
   customerReceivables: Receivable[];
@@ -87,6 +94,8 @@ export default function SalesInvoicesClient({
   /** ?order=<id>: open the form with this sales order loaded */
   initialOrderId?: string;
   isAdmin: boolean;
+  /** may this user edit / cancel / delete invoices (migration 084) */
+  right: EntryRight;
 }) {
   const router = useRouter();
   const [invoices, setInvoices] = useState(initialInvoices);
@@ -102,6 +111,8 @@ export default function SalesInvoicesClient({
   const [showPanel, setShowPanel] = useState(false);
   const [isInterstate, setIsInterstate] = useState(false);
   const [lines, setLines] = useState<LineItem[]>([blankLine(1)]);
+  const edit = useEntryEdit("sales_invoices");
+  const old = edit.entry?.header;
   const [isPending, startTransition] = useTransition();
   // bill-to / ship-to / dispatch location (Phase C)
   const [cust, setCust] = useState({ id: "", name: "", gstin: "", phone: "", address: "" });
@@ -114,6 +125,8 @@ export default function SalesInvoicesClient({
   const expected = expectedInterstate(options.companyState, effectivePos);
   const supplyMismatch = supplyTypeMismatch(options.companyState, effectivePos, isInterstate);
   useEffect(() => { if (expected !== null) setIsInterstate(expected); }, [expected]);
+  // qty the invoice being corrected holds of a batch: free again once it is taken back
+  const heldBatches = edit.entry && edit.posted ? edit.entry.lines.filter((l) => l.batch_id) : [];
   // saleable stock per location, fetched when a location is first used (dispatch location or a line's own)
   const [stock, setStock] = useState<Record<string, StockRow[]>>({});
   const asked = useRef(new Set<string>());
@@ -159,7 +172,7 @@ export default function SalesInvoicesClient({
     ensureStock(counter.id);
     const next = Math.max(...lines.map((x) => x.id)) + 1;
     setLines((ls) => ls.flatMap((x) => x.id !== lineId ? [x] : parts.map(({ qty, locationId, ...rest }, i) => ({
-      ...rest, id: i === 0 ? x.id : next + i, qty: String(qty),
+      ...rest, id: i === 0 ? x.id : next + i, row_id: i === 0 ? x.row_id : undefined, qty: String(qty),
       location_id: locationId === fromLocation ? "" : locationId,
       ...(locationId !== lineLoc(x) ? { batch_id: "", batch_number: "", expiry_date: "" } : {}),
     }))));
@@ -248,13 +261,33 @@ export default function SalesInvoicesClient({
   }, [lines, isInterstate]);
 
   /* ── add/remove lines ── */
-  const addLine = () => setLines(ls => [...ls, blankLine(ls.length + 1)]);
+  const addLine = () => setLines(ls => [...ls, blankLine(Math.max(0, ...ls.map(l => l.id)) + 1)]);
   const removeLine = (id: number) => setLines(ls => ls.filter(l => l.id !== id));
   const resetForm = () => {
     setLines([blankLine(1)]);
     setCust({ id: "", name: "", gstin: "", phone: "", address: "" });
     setFromLocation(""); setShipToId(""); setPos(""); setCustState(""); setSoId(""); setSaleType(SALE_TYPES[0]); setTerms("0");
+    edit.close();
   };
+  function closePanel() { setShowPanel(false); if (edit.entry) resetForm(); }
+
+  /* ── correct an invoice ── */
+  function fillFrom(e: EntryForEdit) {
+    const h = e.header;
+    setSoId(h.so_id ?? "");
+    setCust({ id: h.customer_id ?? "", name: h.customer_name ?? "", gstin: h.customer_gstin ?? "", phone: h.customer_phone ?? "", address: h.customer_address ?? "" });
+    setCustState(h.customer_state_code ?? ""); setPos(h.place_of_supply ?? ""); setIsInterstate(!!h.is_interstate);
+    setSaleType(h.sale_type); setTerms(String(h.payment_terms_days ?? 0));
+    setFromLocation(h.from_location ?? ""); setShipToId(h.ship_to_customer_id ?? "");
+    for (const loc of [h.from_location, ...e.lines.map((l) => l.location_id)]) if (loc) ensureStock(loc);
+    const t = (v: unknown) => (v === null || v === undefined ? "" : String(v));
+    setLines(e.lines.map((l, i) => ({
+      id: i + 1, row_id: l.id, product_id: l.product_id, location_id: t(l.location_id), so_line_id: t(l.so_line_id), description: t(l.description),
+      hsn_code: t(l.hsn_code), batch_id: t(l.batch_id), batch_number: t(l.batch_number), expiry_date: t(l.expiry_date), qty: t(l.qty),
+      unit_of_measure: l.unit_of_measure, unit_price: t(l.unit_price), mrp: t(l.mrp), discount_percent: t(l.discount_percent), gst_rate: t(l.gst_rate),
+    })));
+    setShowPanel(true);
+  }
 
   /* ── MFMS DD number (after the sale is entered on the MFMS portal) ── */
   function handleMfmsDd(id: string, num: string, current: string | null) {
@@ -299,7 +332,7 @@ export default function SalesInvoicesClient({
     return postSalesInvoice(id);
   }
   function handlePost(id: string, num: string) {
-    if (!confirm(`Post invoice ${num}? This will update stock ledger and cannot be undone.`)) return;
+    if (!confirm(`Post invoice ${num}? Stock and accounts are updated.`)) return;
     startTransition(async () => {
       let res = await postSalesInvoice(id);
       // A fertilizer sale on compliance hold needs a written override from a Super/Branch Admin;
@@ -358,7 +391,9 @@ export default function SalesInvoicesClient({
       return;
     }
     if (soId) fd.set("so_id", soId);
+    if (!edit.apply(fd)) return;
     fd.set("lines", JSON.stringify(lines.map(l => ({
+      id: l.row_id,
       product_id: l.product_id, location_id: l.location_id || undefined, so_line_id: l.so_line_id || undefined,
       description: l.description, hsn_code: l.hsn_code,
       batch_id: l.batch_id || undefined, batch_number: l.batch_number, expiry_date: l.expiry_date,
@@ -368,9 +403,16 @@ export default function SalesInvoicesClient({
     }))));
     startTransition(async () => {
 
-      const res = await createSalesInvoice(undefined as never, fd);
+      let res = await createSalesInvoice(undefined as never, fd);
+      if (edit.entry && !res.success && isAdmin && isCreditBlock(res.error)) {
+        const why = window.prompt(`${res.error}\n\nTo approve it, enter the reason (at least 10 characters):`);
+        if (!why || why.trim().length < 10) { toast.error("Not saved: a reason of at least 10 characters is required."); return; }
+        fd.set("entry_credit_reason", why.trim());
+        res = await createSalesInvoice(undefined as never, fd);
+      }
       if (res.success) {
-        toast.success(`Invoice ${res.invoiceNumber} created.`);
+        if (res.corrected) correctedToast(res.invoiceNumber, res.freed);
+        else toast.success(`Invoice ${res.invoiceNumber} created.`);
         setShowPanel(false);
         resetForm();
         router.refresh();
@@ -392,7 +434,7 @@ export default function SalesInvoicesClient({
           <Link href="/sales/counter" className="btn border border-surface-border text-ink-muted hover:bg-surface-subtle flex items-center gap-2">
             <ReceiptText className="w-4 h-4" /> Counter Sale
           </Link>
-          <button onClick={() => setShowPanel(true)} className="btn btn-primary flex items-center gap-2">
+          <button onClick={() => { if (edit.entry) resetForm(); setShowPanel(true); }} className="btn btn-primary flex items-center gap-2">
             <Plus className="w-4 h-4" /> New Invoice
           </button>
         </div>
@@ -521,7 +563,7 @@ export default function SalesInvoicesClient({
                             </button>
                           )}
                         </td>
-                        <td><span className={cn("badge text-xs", STATUS_CLASS[inv.status] ?? "badge")}>{inv.status}</span></td>
+                        <td><span className={cn("badge text-xs", STATUS_CLASS[inv.status] ?? "badge")}>{inv.status}</span><EntryNote row={inv} /></td>
                         <td className="whitespace-nowrap">
                           {inv.status === "DRAFT" && (
                             <button onClick={() => handlePost(inv.id, inv.invoice_number)} disabled={isPending}
@@ -534,6 +576,8 @@ export default function SalesInvoicesClient({
                             <Printer className="w-4 h-4" />
                           </Link>
                           {inv.status === "POSTED" && <SendInvoice invoiceId={inv.id} invoiceNumber={inv.invoice_number} />}
+                          <EntryActions type="sales_invoices" id={inv.id} number={inv.invoice_number} status={inv.status} right={right}
+                            busy={edit.opening} onEdit={() => edit.open(inv.id, fillFrom)} />
                         </td>
                       </tr>
                     );
@@ -621,20 +665,21 @@ export default function SalesInvoicesClient({
       {/* ── New Invoice Slide-over ── */}
       {showPanel && (
         <>
-          <div className="fixed inset-0 bg-black/40 z-40" onClick={() => setShowPanel(false)} />
+          <div className="fixed inset-0 bg-black/40 z-40" onClick={closePanel} />
           <div className="fixed inset-y-0 right-0 z-50 w-full max-w-2xl bg-white shadow-xl flex flex-col">
             <div className="flex items-center justify-between px-6 py-4 border-b border-surface-border">
               <div>
-                <h2 className="text-base font-semibold text-ink">New Tax Invoice</h2>
+                <h2 className="text-base font-semibold text-ink">{edit.entry ? "Edit Invoice" : "New Tax Invoice"}</h2>
                 <p className="text-xs text-ink-muted">GST type auto-determined from GSTIN + amount</p>
               </div>
-              <button onClick={() => setShowPanel(false)} className="text-ink-muted hover:text-ink">
+              <button onClick={closePanel} aria-label="Close" className="text-ink-muted hover:text-ink">
                 <X className="w-5 h-5" />
               </button>
             </div>
 
-            <form onSubmit={handleCreate} className="flex-1 overflow-y-auto px-6 py-4 space-y-5">
-              {orders.length > 0 && (
+            <form key={edit.entry?.id ?? "new"} onSubmit={handleCreate} className="flex-1 overflow-y-auto px-6 py-4 space-y-5">
+              <EditBanner edit={edit} />
+              {orders.length > 0 && !edit.entry && (
                 <div className="flex items-center gap-3 p-3 rounded-lg border border-surface-border">
                   <ClipboardList className="w-4 h-4 text-ink-muted shrink-0" />
                   <label htmlFor="inv-order" className="text-sm font-medium text-ink whitespace-nowrap">Invoice a sales order</label>
@@ -672,7 +717,7 @@ export default function SalesInvoicesClient({
               <div className="grid grid-cols-2 gap-4">
                 <div>
                   <label className="form-label">Invoice Date *</label>
-                  <input name="invoice_date" type="date" required defaultValue={new Date().toISOString().split("T")[0]}
+                  <input name="invoice_date" type="date" required defaultValue={old?.invoice_date ?? istToday()}
                     className="w-full border border-surface-border rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-leaf-600" />
                 </div>
                 <div>
@@ -715,7 +760,7 @@ export default function SalesInvoicesClient({
                     placeholder={effectivePos ? `${effectivePos} (from customer)` : "e.g. 07"}
                     className="w-full border border-surface-border rounded-lg px-3 py-2 text-sm font-mono focus:outline-none focus:ring-2 focus:ring-leaf-600" />
                 </div>
-                <div>
+                <div className={edit.entry ? "hidden" : undefined}>
                   <label className="form-label" htmlFor="inv-mfms-dd">MFMS DD number</label>
                   <input id="inv-mfms-dd" name="mfms_dd_number" maxLength={30} placeholder="Can be added after posting"
                     className="w-full border border-surface-border rounded-lg px-3 py-2 text-sm font-mono uppercase focus:outline-none focus:ring-2 focus:ring-leaf-600" />
@@ -739,12 +784,12 @@ export default function SalesInvoicesClient({
                     </p>
                     <div>
                       <label className="form-label">Company delivery order / release ref *</label>
-                      <input name="cf_delivery_order_ref" maxLength={100}
+                      <input name="cf_delivery_order_ref" maxLength={100} defaultValue={old?.cf_delivery_order_ref ?? ""}
                         className="w-full border border-surface-border rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-leaf-600" />
                     </div>
                     <div>
                       <label className="form-label">C&amp;F withdrawal request no *</label>
-                      <input name="cf_withdrawal_req_no" maxLength={100}
+                      <input name="cf_withdrawal_req_no" maxLength={100} defaultValue={old?.cf_withdrawal_req_no ?? ""}
                         className="w-full border border-surface-border rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-leaf-600" />
                     </div>
                   </div>
@@ -759,12 +804,12 @@ export default function SalesInvoicesClient({
                 </div>
                 <div>
                   <label className="form-label">E-way bill no</label>
-                  <input name="eway_bill_number" maxLength={20}
+                  <input name="eway_bill_number" maxLength={20} defaultValue={old?.eway_bill_number ?? ""}
                     className="w-full border border-surface-border rounded-lg px-3 py-2 text-sm font-mono focus:outline-none focus:ring-2 focus:ring-leaf-600" />
                 </div>
                 <div className="col-span-2">
                   <label className="form-label">Ship-to address</label>
-                  <input name="ship_to_address" maxLength={500} placeholder="Where the goods are actually delivered"
+                  <input name="ship_to_address" maxLength={500} defaultValue={old?.ship_to_address ?? ""} placeholder="Where the goods are actually delivered"
                     className="w-full border border-surface-border rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-leaf-600" />
                 </div>
                 <div>
@@ -774,18 +819,18 @@ export default function SalesInvoicesClient({
                 </div>
                 <div>
                   <label className="form-label">Other Charges (₹)</label>
-                  <input name="other_charges" type="number" min={0} defaultValue={0} step="0.01"
+                  <input name="other_charges" type="number" min={0} defaultValue={old?.other_charges ?? 0} step="0.01"
                     className="w-full border border-surface-border rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-leaf-600" />
                 </div>
                 <div>
                   <label className="form-label">Round Off (₹)</label>
-                  <input name="round_off" type="number" defaultValue={0} step="0.01"
+                  <input name="round_off" type="number" defaultValue={old?.round_off ?? 0} step="0.01"
                     className="w-full border border-surface-border rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-leaf-600" />
                 </div>
               </div>
               <div>
                 <label className="form-label">Narration</label>
-                <textarea name="narration" rows={2}
+                <textarea name="narration" rows={2} defaultValue={old?.narration ?? ""}
                   className="w-full border border-surface-border rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-leaf-600" />
               </div>
 
@@ -838,7 +883,13 @@ export default function SalesInvoicesClient({
                                 {s.batch_register?.expiry_date ? ` · exp ${formatDate(s.batch_register.expiry_date)}` : ""}
                               </option>
                             ))}
+                            {/* the batch the row has now may be sold out: it is still this invoice's */}
+                            {l.batch_id && !(stock[lineLoc(l)] ?? []).some(s => s.batch_id === l.batch_id) && <option value={l.batch_id}>{l.batch_number || "this invoice's batch"}</option>}
                           </select>
+                          {(() => {
+                            const held = heldBatches.filter(b => b.batch_id === l.batch_id && l.batch_id).reduce((n, b) => n + Number(b.qty), 0);
+                            return held > 0 && <p className="mt-1 text-[11px] text-ink-muted">This invoice already holds {held.toLocaleString("en-IN")} of this batch, on top of what is available.</p>;
+                          })()}
                         </div>
                       </div>
                       <div className="grid grid-cols-4 gap-2">
@@ -939,7 +990,7 @@ export default function SalesInvoicesClient({
             </form>
 
             <div className="px-6 py-4 border-t border-surface-border flex justify-end gap-3">
-              <button type="button" onClick={() => setShowPanel(false)}
+              <button type="button" onClick={closePanel}
                 className="btn border border-surface-border text-ink-muted hover:bg-surface-subtle">Cancel</button>
               <button form="inv-form" type="submit" disabled={isPending}
                 onClick={(e) => {
@@ -948,7 +999,7 @@ export default function SalesInvoicesClient({
                 }}
                 className="btn btn-primary flex items-center gap-2 disabled:opacity-50">
                 <CheckCircle className="w-4 h-4" />
-                {isPending ? "Saving…" : "Create Invoice (Draft)"}
+                {isPending ? "Saving…" : edit.entry ? "Save correction" : "Create Invoice (Draft)"}
               </button>
             </div>
           </div>

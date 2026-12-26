@@ -2,6 +2,7 @@
 
 import { useState, useTransition } from "react";
 import { Plus, X, FileText, AlertTriangle, ChevronRight, Trash2 } from "lucide-react";
+import { useRouter } from "next/navigation";
 import { toast } from "sonner";
 import { formatDate, formatCurrency } from "@/lib/utils";
 import { createCreditNote, postCreditNote } from "@/actions/credit-notes";
@@ -9,10 +10,13 @@ import { getReturnableLines } from "@/actions/sales-returns";
 import type { ReturnableInvoice, ReturnableLine } from "@/actions/sales-returns";
 import type { FormLookups } from "@/actions/lookups";
 import LookupSelect, { locationOptions, productOptions } from "@/components/forms/LookupSelect";
+import EntryActions from "@/components/entries/EntryActions";
+import { EntryNote } from "@/components/entries/useEntryEdit";
+import type { EntryRight } from "@/lib/entries";
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
-type CreditNoteStatus = "DRAFT" | "POSTED";
+type CreditNoteStatus = "DRAFT" | "POSTED" | "CANCELLED";
 
 type CreditNoteReason =
   | "RETURN_OF_GOODS"
@@ -42,6 +46,7 @@ interface CreditNote {
   total_amount: number;
   created_at: string;
   posted_at: string | null;
+  cancelled_at: string | null; cancelled_by_name: string | null; cancel_reason: string | null;
 }
 
 // ─── Constants ────────────────────────────────────────────────────────────────
@@ -64,7 +69,7 @@ const REASON_BADGE_CLASS: Record<CreditNoteReason, string> = {
   OTHER: "badge",
 };
 
-const STATUS_FILTERS = ["ALL", "DRAFT", "POSTED"] as const;
+const STATUS_FILTERS = ["ALL", "DRAFT", "POSTED", "CANCELLED"] as const;
 type FilterStatus = (typeof STATUS_FILTERS)[number];
 
 // ─── Line Item ─────────────────────────────────────────────────────────────────
@@ -113,15 +118,18 @@ function calcLineTotals(lines: LineItem[]) {
 // ─── Main Component ───────────────────────────────────────────────────────────
 
 export default function CreditNotesClient({
-  initialNotes,
+  initialNotes: notes,
   invoices,
   lookups,
+  right,
 }: {
   initialNotes: CreditNote[];
   invoices: ReturnableInvoice[];
   lookups: FormLookups;
+  /** may this user cancel / delete credit notes (migration 084) */
+  right: EntryRight;
 }) {
-  const [notes, setNotes] = useState<CreditNote[]>(initialNotes);
+  const router = useRouter();
   const [filter, setFilter] = useState<FilterStatus>("ALL");
   const [slideOver, setSlideOver] = useState(false);
   const [isPending, startTransition] = useTransition();
@@ -168,13 +176,7 @@ export default function CreditNotesClient({
     startTransition(async () => {
       try {
         await postCreditNote(note.id);
-        setNotes((prev) =>
-          prev.map((n) =>
-            n.id === note.id
-              ? { ...n, status: "POSTED", posted_at: new Date().toISOString() }
-              : n
-          )
-        );
+        router.refresh();
         toast.success("Credit note posted. Stock reversed.");
       } catch (err: unknown) {
         toast.error(err instanceof Error ? err.message : "Failed to post credit note.");
@@ -200,6 +202,7 @@ export default function CreditNotesClient({
         toast.error(result.error);
       } else {
         toast.success(`Credit note ${result.cnNumber ?? ""} created.`);
+        router.refresh();
         setSlideOver(false);
         form.reset();
         setLines([emptyLine()]);
@@ -371,14 +374,15 @@ export default function CreditNotesClient({
                         className={`badge ${
                           note.status === "POSTED"
                             ? "badge-success"
-                            : "badge-warning"
+                            : note.status === "CANCELLED" ? "badge-danger" : "badge-warning"
                         }`}
                       >
                         {note.status}
                       </span>
+                      <EntryNote row={note} />
                     </td>
                     {/* Action */}
-                    <td className="px-4 py-3">
+                    <td className="px-4 py-3 whitespace-nowrap">
                       {note.status === "DRAFT" && (
                         <button
                           onClick={() => handlePost(note)}
@@ -388,6 +392,7 @@ export default function CreditNotesClient({
                           {postingId === note.id ? "Posting…" : "Post"}
                         </button>
                       )}
+                      <EntryActions type="credit_notes" id={note.id} number={note.credit_note_number} status={note.status} right={right} />
                     </td>
                   </tr>
                 );

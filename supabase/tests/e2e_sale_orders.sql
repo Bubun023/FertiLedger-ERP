@@ -108,6 +108,7 @@ SELECT :T, :O, c, n, t::account_type_enum, 'g' FROM (VALUES
  ('4001','COGS Fert','EXPENSE'),('4002','COGS Seeds','EXPENSE'),('4003','COGS Pest','EXPENSE'),
  ('4040','ITC CGST','ASSET'),('4041','ITC SGST','ASSET'),('4042','ITC IGST','ASSET')) v(c,n,t);
 
+INSERT INTO entry_rights(tenant_id, user_id, entry_type, can_edit, can_cancel, can_delete) VALUES (:T, :US, 'sales_orders', true, true, true), (:T, :US, 'sales_invoices', true, false, false);   -- 084
 SET ROLE authenticated;
 SELECT set_config('request.jwt.claim.sub', :U, false);
 
