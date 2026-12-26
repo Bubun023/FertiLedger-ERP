@@ -58,6 +58,8 @@ export const CHECKLIST: { item: string; label: string; href: string; tab?: "mfms
   { item: "ORDER_TASKS",        label: "Order tasks due today or late",                        href: "/daily?tab=tasks",  tab: "tasks",  urgent: true },
   { item: "MFMS_DD",            label: "Fertilizer invoices without an MFMS DD number",        href: "/daily?tab=mfms",   tab: "mfms",   urgent: true },
   { item: "MFMS_RECEIPT",       label: "Dealer sales waiting for the MFMS receipt",            href: "/daily?tab=mfms",   tab: "mfms" },
+  { item: "PURCHASE_REQUESTS",  label: "Purchase requests waiting for approval",               href: "/purchases/requests", urgent: true },
+  { item: "REQUESTS_TO_ORDER",  label: "Approved purchase requests not ordered yet",           href: "/purchases/requests" },
   { item: "DRAFT_SALES",        label: "Sales invoices from earlier days still in draft",      href: "/sales/invoices" },
   { item: "DRAFT_FARMER_SALES", label: "Farmer sales from earlier days still in draft",        href: "/sales/memo" },
   { item: "DRAFT_PURCHASES",    label: "Purchase invoices from earlier days still in draft",   href: "/purchases/invoices" },

@@ -40,6 +40,7 @@ const NAV_GROUPS: NavGroup[] = [
   {
     label: "Purchases",
     items: [
+      { label: "Purchase Requests", href: "/purchases/requests",   icon: ClipboardList },
       { label: "Purchase Orders",  href: "/purchases/orders",      icon: ShoppingCart },
       { label: "Goods Receipts",   href: "/purchases/grn",         icon: Truck },
       { label: "Purchase Invoices",href: "/purchases/invoices",    icon: ReceiptText },

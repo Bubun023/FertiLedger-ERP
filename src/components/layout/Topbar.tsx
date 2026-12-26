@@ -21,6 +21,7 @@ function buildBreadcrumbs(pathname: string): string[] {
     "licences":      "Licences",
     "purchases":     "Purchases",
     "orders":        "Orders",
+    "requests":      "Purchase Requests",
     "grn":           "Goods Receipts",
     "invoices":      "Invoices",
     "memo":          "Memo",

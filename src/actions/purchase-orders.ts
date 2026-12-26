@@ -14,6 +14,8 @@ const POLineSchema = z.object({
   unit_price:    z.number().min(0, "Price must be ≥ 0"),
   discount_percent: z.number().min(0).max(100).default(0),
   gst_rate:      z.number().min(0).max(28).default(0),
+  /** line of the approved purchase request it is bought on (migration 080) */
+  request_line_id: z.string().uuid().nullish(),
 });
 
 const POHeaderSchema = z.object({
@@ -143,6 +145,7 @@ export async function createPurchaseOrder(
         gst_rate:        line.gst_rate,
         gst_amount:      Math.round(gst * 100) / 100,
         total_amount:    Math.round((taxable + gst) * 100) / 100,
+        request_line_id: line.request_line_id ?? null,
       };
     });
 
@@ -171,17 +174,20 @@ export async function updatePOStatus(
     const supabase = createClient();
     const ctx = await getUserContext();
 
-    const { error } = await supabase
+    const { data: changed, error } = await supabase
       .from("purchase_orders")
       .update({ status, updated_by: ctx.userId })
       .eq("id", poId)
       .eq("tenant_id", ctx.tenantId)
-      .not("status", "in", "(CANCELLED,FULLY_RECEIVED)");
+      .not("status", "in", "(CANCELLED,FULLY_RECEIVED)")
+      .select("id");
 
     if (error) throw new Error(error.message);
+    if (!changed?.length) throw new Error("This order is cancelled or fully received, or it no longer exists.");
 
     await writeAuditLog({ ctx, action: "UPDATE", tableName: "purchase_orders", recordId: poId, newValues: { status } });
     revalidatePath("/purchases/orders");
+    revalidatePath("/purchases/requests");
     return { success: true };
   } catch (err: unknown) {
     return { error: err instanceof Error ? err.message : "Failed to update PO status." };
@@ -208,12 +214,13 @@ export async function getPurchaseOrders(filters?: {
         expected_delivery_date,
         total_taxable_amount, total_gst_amount, total_amount,
         payment_terms_days,
-        created_at, created_by
+        created_at, created_by, request_waived_reason,
+        purchase_order_lines(purchase_request_lines(purchase_requests(request_number)))
       `)
       .eq("tenant_id", ctx.tenantId)
       .eq("organisation_id", ctx.organisationId)
       .eq("is_active", true)
-      .order("po_date", { ascending: false })
+      .order("po_date", { ascending: false }).order("created_at", { ascending: false })
       .limit(200);
 
     if (filters?.supplierId) query = query.eq("supplier_id", filters.supplierId);

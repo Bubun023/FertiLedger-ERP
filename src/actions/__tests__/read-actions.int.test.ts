@@ -10,7 +10,7 @@ import { adminClient, signInAs, actAs, type TestUser } from "@/test/int/session"
 
 const MODULES = [
   "accounting", "acr", "admin", "agri", "agri-insights", "bank", "batches", "cf", "cf-dispatch", "cheques", "company-schemes", "credit", "credit-notes", "daily-pack", "daily-work", "dashboard", "farmer-documents", "farmer-sales", "farmers", "fms", "gate-passes",
-  "gst", "inventory", "licences", "locations", "logistics", "lookups", "memo", "order-tasks", "parties", "products", "purchase-invoices", "purchase-orders", "purchase-returns",
+  "gst", "inventory", "licences", "locations", "logistics", "lookups", "memo", "order-tasks", "parties", "products", "purchase-invoices", "purchase-orders", "purchase-requests", "purchase-returns",
   "reports", "sales-invoices", "sales-orders", "sales-returns", "stock-journals", "stock-ledger", "subsidy", "system-check", "tax-profiles",
 ] as const;
 

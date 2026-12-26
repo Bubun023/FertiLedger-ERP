@@ -6,6 +6,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { signInAs, actAs } from "@/test/int/session";
 import { admin, tag, today, form, mustSucceed, tenantId, idByName, stockOf, seedStock, glBalance } from "@/test/int/helpers";
 import { createPurchaseOrder, updatePOStatus } from "@/actions/purchase-orders";
+import { sendPOWithoutRequest } from "@/actions/purchase-requests";
 import { createQuotation, createSalesOrder } from "@/actions/sales-orders";
 import { createTransporter, createDeliveryChallan, getDeliveryChallans } from "@/actions/logistics";
 import { issueGatePass } from "@/actions/gate-passes";
@@ -34,7 +35,8 @@ describe("orders and quotations", () => {
       [{ product_id: stock.product, hsn_code: "3102", ordered_qty: 50, unit_of_measure: "BAG", unit_price: 10, gst_rate: 5 }]));
     mustSucceed(r, "createPurchaseOrder");
     const po = await admin.from("purchase_orders").select("id, status").eq("tenant_id", ids.tenant).order("created_at", { ascending: false }).limit(1).single();
-    mustSucceed(await updatePOStatus(po.data!.id, "SENT"), "updatePOStatus SENT");
+    expect((await updatePOStatus(po.data!.id, "SENT")).error).toMatch(/No approved purchase request/);   // migration 080
+    mustSucceed(await sendPOWithoutRequest(po.data!.id, "Integration test order"), "sendPOWithoutRequest");
     expect((await admin.from("purchase_orders").select("status").eq("id", po.data!.id).single()).data!.status).toBe("SENT");
   });
 

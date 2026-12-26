@@ -2,9 +2,13 @@
 
 import { useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
+import Link from "next/link";
 import { Plus, X, Search, Trash2, Loader2, ShoppingCart } from "lucide-react";
 import { toast } from "sonner";
 import { createPurchaseOrder, updatePOStatus } from "@/actions/purchase-orders";
+import { sendPOWithoutRequest } from "@/actions/purchase-requests";
+import { isRequestBlock, type PurchaseRequest } from "@/lib/purchase-requests";
+import { istToday } from "@/lib/daily-work";
 import { formatDate, formatCurrency } from "@/lib/utils";
 import type { FormLookups } from "@/actions/lookups";
 import LookupSelect, { partyOptions, locationOptions, productOptions } from "@/components/forms/LookupSelect";
@@ -22,7 +26,10 @@ type PO = {
   total_gst_amount: number;
   total_amount: number;
   payment_terms_days: number;
+  request_waived_reason: string | null;
+  purchase_order_lines: { purchase_request_lines: { purchase_requests: { request_number: string } | null } | null }[];
 };
+const requestsOf = (po: PO) => Array.from(new Set(po.purchase_order_lines.map((l) => l.purchase_request_lines?.purchase_requests?.request_number).filter(Boolean)));
 
 type LineItem = {
   id: string; // temp client-side id
@@ -35,6 +42,9 @@ type LineItem = {
   unit_price: number;
   discount_percent: number;
   gst_rate: number;
+  /** set when the line comes from an approved purchase request; max = what is left to order on it */
+  request_line_id?: string | null;
+  max?: number;
 };
 
 const STATUS_BADGE: Record<string, string> = {
@@ -53,16 +63,25 @@ const STATUS_ACTIONS: Record<string, { label: string; next: "SENT" | "ACKNOWLEDG
   ACKNOWLEDGED: [{ label: "Close PO", next: "CLOSED" }],
 };
 
-export default function PurchaseOrdersClient({ initialOrders, lookups }: { initialOrders: PO[]; lookups: FormLookups }) {
+export default function PurchaseOrdersClient({ initialOrders: orders, lookups, request, isAdmin }: {
+  initialOrders: PO[]; lookups: FormLookups;
+  /** approved request to make an order from (?request=<id>) */
+  request?: PurchaseRequest; isAdmin: boolean;
+}) {
   const router = useRouter();
-  const [orders]                     = useState(initialOrders);
   const [search, setSearch]           = useState("");
   const [statusFilter, setStatus]     = useState("ALL");
-  const [isOpen, setIsOpen]           = useState(false);
+  const [isOpen, setIsOpen]           = useState(!!request);
   const [isPending, startTransition]  = useTransition();
 
   // Line items state
-  const [lines, setLines] = useState<LineItem[]>([]);
+  const [lines, setLines] = useState<LineItem[]>(() => (request?.lines ?? []).filter((l) => l.remaining_qty > 0).map((l) => {
+    const p = lookups.products.find((x) => x.id === l.product_id);
+    return { id: l.id, product_id: l.product_id, product_name: l.product, description: l.product, hsn_code: p?.hsn ?? "", ordered_qty: l.remaining_qty,
+             unit_of_measure: l.uom, unit_price: l.est_rate ?? p?.purchasePrice ?? 0, discount_percent: 0, gst_rate: p?.gstRate ?? 0,
+             request_line_id: l.id, max: l.remaining_qty };
+  }));
+  const closeForm = () => { setIsOpen(false); if (request) router.replace("/purchases/orders"); };
   const addLine = () => setLines((prev) => [...prev, {
     id: crypto.randomUUID(), product_id: "", product_name: "", description: "",
     hsn_code: "", ordered_qty: 1, unit_of_measure: "BAG",
@@ -73,8 +92,8 @@ export default function PurchaseOrdersClient({ initialOrders, lookups }: { initi
     setLines((prev) => prev.map((l) => l.id === id ? { ...l, [field]: value } : l));
   const pickProduct = (id: string, productId: string) => {
     const p = lookups.products.find((x) => x.id === productId);
-    setLines((prev) => prev.map((l) => l.id !== id ? l : !p ? { ...l, product_id: productId } : {
-      ...l, product_id: productId, product_name: p.name, description: l.description || p.name, hsn_code: p.hsn || l.hsn_code,
+    setLines((prev) => prev.map((l) => l.id !== id ? l : !p ? { ...l, product_id: productId, request_line_id: null, max: undefined } : {
+      ...l, request_line_id: null, max: undefined, product_id: productId, product_name: p.name, description: l.description || p.name, hsn_code: p.hsn || l.hsn_code,
       gst_rate: p.gstRate, unit_of_measure: p.uom || l.unit_of_measure, unit_price: l.unit_price || p.purchasePrice,
     }));
   };
@@ -106,6 +125,7 @@ export default function PurchaseOrdersClient({ initialOrders, lookups }: { initi
       unit_price:      l.unit_price,
       discount_percent:l.discount_percent,
       gst_rate:        l.gst_rate,
+      request_line_id: l.request_line_id ?? null,
     }));
     formData.set("lines", JSON.stringify(linesPayload));
 
@@ -113,8 +133,8 @@ export default function PurchaseOrdersClient({ initialOrders, lookups }: { initi
       const result = await createPurchaseOrder({}, formData);
       if (result.success) {
         toast.success(`Purchase Order ${result.poNumber} created.`);
-        setIsOpen(false);
         setLines([]);
+        closeForm();
         router.refresh();
       } else if (result.fieldErrors) {
         toast.error(Object.values(result.fieldErrors).flat()[0] ?? "Validation error.");
@@ -127,10 +147,17 @@ export default function PurchaseOrdersClient({ initialOrders, lookups }: { initi
   const handleStatusUpdate = async (poId: string, next: "SENT" | "ACKNOWLEDGED" | "CLOSED" | "CANCELLED") => {
     const res = await updatePOStatus(poId, next);
     if (res.success) { toast.success("PO status updated."); router.refresh(); }
-    else toast.error(res.error ?? "Failed.");
+    else if (isAdmin && next === "SENT" && isRequestBlock(res.error)) {
+      const reason = window.prompt(`${res.error}\n\nAs an admin you can send it without. Reason (at least 10 letters):`)?.trim();
+      if (!reason) return;
+      const sent = await sendPOWithoutRequest(poId, reason);
+      if (sent.success) { toast.success("Order sent without a purchase request; your reason is recorded."); router.refresh(); }
+      else toast.error(sent.error, { duration: 10000 });
+    }
+    else toast.error(res.error ?? "Failed.", { duration: 10000 });
   };
 
-  const today = new Date().toISOString().split("T")[0];
+  const today = istToday();
 
   return (
     <div className="max-w-7xl mx-auto space-y-6">
@@ -191,7 +218,10 @@ export default function PurchaseOrdersClient({ initialOrders, lookups }: { initi
                 </td></tr>
               ) : filteredOrders.map((po) => (
                 <tr key={po.id} className="hover:bg-surface-subtle/50 transition-colors">
-                  <td className="px-4 py-3 font-mono text-xs font-semibold text-leaf-700">{po.po_number}</td>
+                  <td className="px-4 py-3 font-mono text-xs font-semibold text-leaf-700">{po.po_number}
+                    {requestsOf(po).map((r) => <span key={r} className="block font-normal text-ink-muted">{r}</span>)}
+                    {po.request_waived_reason && <span className="block max-w-[180px] font-sans font-normal text-amber-700">No request: {po.request_waived_reason}</span>}
+                  </td>
                   <td className="px-4 py-3 text-xs text-ink-muted whitespace-nowrap">{formatDate(po.po_date)}</td>
                   <td className="px-4 py-3 font-medium text-ink">{po.parties?.name ?? "—"}</td>
                   <td className="px-4 py-3 text-xs text-ink-muted">{po.reference_no ?? "—"}</td>
@@ -218,19 +248,22 @@ export default function PurchaseOrdersClient({ initialOrders, lookups }: { initi
       </div>
 
       {/* Create PO Slide-over */}
-      {isOpen && <div className="fixed inset-0 bg-black/20 z-40" onClick={() => setIsOpen(false)} />}
+      {isOpen && <div className="fixed inset-0 bg-black/20 z-40" onClick={closeForm} />}
       <div className={`fixed inset-y-0 right-0 w-[680px] bg-white shadow-xl z-50 flex flex-col transform transition-transform duration-300 ${isOpen ? "translate-x-0" : "translate-x-full"}`}>
         <div className="flex items-center justify-between px-6 py-4 border-b border-surface-border bg-surface-subtle shrink-0">
           <h2 className="text-base font-semibold text-ink">New Purchase Order</h2>
-          <button onClick={() => setIsOpen(false)}><X className="w-5 h-5 text-ink-muted" /></button>
+          <button onClick={closeForm} aria-label="Close"><X className="w-5 h-5 text-ink-muted" /></button>
         </div>
         <div className="flex-1 overflow-y-auto">
           <form action={handleCreate} className="px-6 py-4 space-y-5">
+            {request
+              ? <p className="rounded-lg border border-leaf-600/30 bg-leaf-50 p-3 text-sm text-ink">From purchase request <b>{request.request_number}</b>: {request.reason}. Remove a product to buy it on another order.</p>
+              : <p className="rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900">An order can only be sent on an approved request. Start from <Link href="/purchases/requests" className="font-medium underline">Purchase Requests</Link>{isAdmin ? ", or give your reason when you mark this order as sent." : "; an admin can send this one without."}</p>}
             {/* Header */}
             <div className="grid grid-cols-2 gap-4">
               <div>
                 <label className="form-label">Supplier *</label>
-                <LookupSelect name="supplier_id" required options={partyOptions(lookups.parties.filter((p) => p.isSupplier))} placeholder="Choose supplier…" />
+                <LookupSelect name="supplier_id" required defaultValue={request?.supplier_id ?? ""} options={partyOptions(lookups.parties.filter((p) => p.isSupplier))} placeholder="Choose supplier…" />
               </div>
               <div>
                 <label className="form-label">PO Date *</label>
@@ -246,7 +279,7 @@ export default function PurchaseOrdersClient({ initialOrders, lookups }: { initi
               </div>
               <div>
                 <label className="form-label">Deliver To Location</label>
-                <LookupSelect name="deliver_to_location" options={locationOptions(lookups.locations)} placeholder="Choose godown / depot…" />
+                <LookupSelect name="deliver_to_location" defaultValue={request?.location_id ?? ""} options={locationOptions(lookups.locations)} placeholder="Choose godown / depot…" />
               </div>
             </div>
             <div className="grid grid-cols-3 gap-4">
@@ -291,7 +324,9 @@ export default function PurchaseOrdersClient({ initialOrders, lookups }: { initi
                   {lines.map((line, i) => (
                     <div key={line.id} className="border border-surface-border rounded-lg p-3 space-y-2 bg-surface-subtle/30">
                       <div className="flex items-center justify-between">
-                        <span className="text-xs font-medium text-ink-muted">Line {i + 1}</span>
+                        <span className="text-xs font-medium text-ink-muted">Line {i + 1}
+                          {line.max !== undefined && <span className={line.ordered_qty > line.max ? "ml-2 text-red-600" : "ml-2 font-normal"}>approved and not yet ordered: {line.max.toLocaleString("en-IN")} {line.unit_of_measure}</span>}
+                        </span>
                         <button type="button" onClick={() => removeLine(line.id)}>
                           <Trash2 className="w-3.5 h-3.5 text-danger-400 hover:text-danger-600" />
                         </button>
@@ -362,7 +397,7 @@ export default function PurchaseOrdersClient({ initialOrders, lookups }: { initi
                 {isPending && <Loader2 className="w-4 h-4 animate-spin" />}
                 Create Purchase Order
               </button>
-              <button type="button" onClick={() => { setIsOpen(false); setLines([]); }}
+              <button type="button" onClick={() => { setLines([]); closeForm(); }}
                 className="px-4 py-2 rounded-lg border border-surface-border text-sm text-ink-muted hover:bg-surface-subtle">
                 Cancel
               </button>
