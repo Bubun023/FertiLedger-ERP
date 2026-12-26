@@ -9,8 +9,8 @@ import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { adminClient, signInAs, actAs, type TestUser } from "@/test/int/session";
 
 const MODULES = [
-  "accounting", "acr", "admin", "agri", "agri-insights", "bank", "batches", "cf", "cf-dispatch", "company-schemes", "credit-notes", "daily-work", "dashboard", "farmer-documents", "farmer-sales", "farmers", "fms", "gate-passes",
-  "gst", "inventory", "licences", "locations", "logistics", "lookups", "memo", "parties", "products", "purchase-invoices", "purchase-orders", "purchase-returns",
+  "accounting", "acr", "admin", "agri", "agri-insights", "bank", "batches", "cf", "cf-dispatch", "cheques", "company-schemes", "credit", "credit-notes", "daily-pack", "daily-work", "dashboard", "farmer-documents", "farmer-sales", "farmers", "fms", "gate-passes",
+  "gst", "inventory", "licences", "locations", "logistics", "lookups", "memo", "order-tasks", "parties", "products", "purchase-invoices", "purchase-orders", "purchase-returns",
   "reports", "sales-invoices", "sales-orders", "sales-returns", "stock-journals", "stock-ledger", "subsidy", "system-check", "tax-profiles",
 ] as const;
 

@@ -4,7 +4,7 @@ import { notFound, redirect } from "next/navigation";
 import { getUserContext } from "@/actions/context";
 import { getInvoiceForPrint } from "@/actions/sales-invoices";
 import { rupeesInWords } from "@/lib/amount-words";
-import PrintButton from "./PrintButton";
+import PrintButton from "@/components/PrintButton";
 
 export const metadata: Metadata = { title: "Print invoice" };
 

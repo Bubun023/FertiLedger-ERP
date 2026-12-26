@@ -191,6 +191,7 @@
 
 /* ─── Print styles ──────────────────────────────────── */
 @media print {
+  html, body { background: #fff !important; }
   .no-print { display: none !important; }
   .data-table tbody tr { break-inside: avoid; }
 }

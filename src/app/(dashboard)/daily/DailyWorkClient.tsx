@@ -4,7 +4,7 @@ import { useState, useTransition } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { toast } from "sonner";
-import { CheckCircle2, Circle, Download, ListPlus } from "lucide-react";
+import { CheckCircle2, Circle, Download, ListPlus, Printer } from "lucide-react";
 import {
   addStandardTasks, carryOverSalesOrder, loadSalesExport, saveWorkTask, setInvoiceMfmsReceipt, setWorkTaskDone,
   type ChecklistRow, type MfmsPending, type OrderDue, type SalesExportRow, type WorkTask, type WorkTaskRow,
@@ -54,6 +54,7 @@ export default function DailyWorkClient({ initialTab, today, canWrite, isAdmin, 
           <h1 className="page-title">Daily Work</h1>
           <p className="page-subtitle">What is waiting today, {formatDate(today)}</p>
         </div>
+        <Link href="/daily/pack" className="btn-secondary"><Printer className="h-4 w-4" /> Print daily pack</Link>
       </div>
       <div className="flex flex-wrap gap-1 border-b border-surface-border">
         {tabs.map(([t, label]) => (
