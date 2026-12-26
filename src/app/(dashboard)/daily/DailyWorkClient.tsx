@@ -9,6 +9,8 @@ import {
   addStandardTasks, carryOverSalesOrder, loadSalesExport, saveWorkTask, setInvoiceMfmsReceipt, setWorkTaskDone,
   type ChecklistRow, type MfmsPending, type OrderDue, type SalesExportRow, type WorkTask, type WorkTaskRow,
 } from "@/actions/daily-work";
+import type { OrderTask } from "@/actions/order-tasks";
+import { OrderTaskItem } from "@/components/sales/OrderTasks";
 import { setInvoiceMfmsDd } from "@/actions/sales-invoices";
 import { downloadCsv } from "@/lib/csv-export";
 import { CHECKLIST, exportRanges, type DailyTab, type Recurrence, type TaskPriority, type TaskTag } from "@/lib/daily-work";
@@ -34,15 +36,16 @@ const EXPORT_COLUMNS: [string, (r: SalesExportRow) => unknown][] = [
 type Props = {
   initialTab: DailyTab; today: string; canWrite: boolean; isAdmin: boolean; checklist: ChecklistRow[]; mfms: MfmsPending[]; orders: OrderDue[];
   tasks: WorkTaskRow[]; taskList: WorkTask[]; people: { id: string; name: string }[];
+  orderTasks: OrderTask[]; userId: string;
 };
 
-export default function DailyWorkClient({ initialTab, today, canWrite, isAdmin, checklist, mfms, orders, tasks, taskList, people }: Props) {
+export default function DailyWorkClient({ initialTab, today, canWrite, isAdmin, checklist, mfms, orders, tasks, taskList, people, orderTasks, userId }: Props) {
   const [tab, setTab] = useState<DailyTab>(initialTab);
   const openTasks = tasks.filter((t) => t.status !== "DONE").length;
   const overdue = orders.filter((o) => o.days_overdue > 0).length;
   const tabs: [DailyTab, string][] = [
     ["checklist", "Morning checklist"], ["mfms", `MFMS (${mfms.length})`], ["orders", `Open orders (${orders.length})`],
-    ["tasks", `Tasks (${openTasks})`], ["export", "Sales export"],
+    ["tasks", `Tasks (${openTasks + orderTasks.filter((t) => t.status === "OPEN").length})`], ["export", "Sales export"],
   ];
   return (
     <div className="max-w-7xl mx-auto space-y-6">
@@ -62,6 +65,7 @@ export default function DailyWorkClient({ initialTab, today, canWrite, isAdmin, 
       {tab === "checklist" && <Checklist rows={checklist} openTasks={openTasks} go={setTab} />}
       {tab === "mfms" && <Mfms rows={mfms} today={today} canWrite={canWrite} />}
       {tab === "orders" && <Orders rows={orders} overdue={overdue} today={today} canWrite={canWrite} />}
+      {tab === "tasks" && <OrderTaskList rows={orderTasks} me={{ userId, isAdmin, canWrite }} />}
       {tab === "tasks" && <Tasks rows={tasks} list={taskList} people={people} today={today} canWrite={canWrite} isAdmin={isAdmin} />}
       {tab === "export" && <SalesExport today={today} />}
     </div>
@@ -87,7 +91,7 @@ function Checklist({ rows, openTasks, go }: { rows: ChecklistRow[]; openTasks: n
   );
   return (
     <ul className="card divide-y divide-surface-border">
-      <li><button type="button" className={row} onClick={() => go("tasks")}>{body("Tasks open or missed", openTasks, null)}</button></li>
+      <li><button type="button" className={row} onClick={() => go("tasks")}>{body("Regular tasks open or missed", openTasks, null)}</button></li>
       {lines.map((l) => (
         <li key={l.item}>
           {l.tab
@@ -215,7 +219,28 @@ function OrderRow({ r, today, canWrite }: { r: OrderDue; today: string; canWrite
   );
 }
 
-// ─── tasks ────────────────────────────────────────────────────
+// ─── tasks of sales orders ────────────────────────────────────
+function OrderTaskList({ rows, me }: { rows: OrderTask[]; me: { userId: string; isAdmin: boolean; canWrite: boolean } }) {
+  const router = useRouter();
+  const [mine, setMine] = useState(false);
+  const shown = mine ? rows.filter((t) => t.assigned_to === me.userId) : rows;
+  return (
+    <section className="card p-5" aria-label="Order tasks">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <h2 className="font-semibold">Order tasks</h2>
+        <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={mine} onChange={(e) => setMine(e.target.checked)} className="h-4 w-4 accent-leaf-700" /> Only mine</label>
+      </div>
+      {shown.length === 0
+        ? <p className="pt-3 text-sm text-ink-muted">{mine ? "No order task is given to you." : "No open order tasks."} Add one from an order in <Link href="/sales/orders" className="text-leaf-700 hover:underline">Sales Orders</Link>.</p>
+        : <ul className="mt-2 divide-y divide-surface-border">{shown.map((t) => (
+            <OrderTaskItem key={t.id} t={t} me={me} onChanged={() => router.refresh()}>
+              <div className="text-xs"><Link href={`/sales/orders?order=${t.so_id}`} className="font-mono text-leaf-700 hover:underline">{t.order_number}</Link> · {t.customer_name ?? "No name"}</div>
+            </OrderTaskItem>))}</ul>}
+    </section>
+  );
+}
+
+// ─── regular tasks ────────────────────────────────────────────────────
 function Tasks({ rows, list, people, today, canWrite, isAdmin }: {
   rows: WorkTaskRow[]; list: WorkTask[]; people: { id: string; name: string }[]; today: string; canWrite: boolean; isAdmin: boolean;
 }) {
@@ -244,6 +269,7 @@ function Tasks({ rows, list, people, today, canWrite, isAdmin }: {
 
   return (
     <div className="space-y-6">
+      <h2 className="font-semibold">Regular tasks</h2>
       {rows.length === 0 ? <Empty>No tasks yet.{isAdmin ? " Add the usual list below, or your own." : " An admin can add them."}</Empty> : (
         <div className="card overflow-x-auto">
           <table className="data-table w-full text-sm">

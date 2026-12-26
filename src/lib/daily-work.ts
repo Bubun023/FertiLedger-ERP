@@ -11,6 +11,19 @@ export function istToday(now: Date = new Date()): string {
 }
 const shift = (iso: string, days: number) => new Date(Date.parse(`${iso}T00:00:00Z`) + days * 864e5).toISOString().slice(0, 10);
 
+/** Suggestions for a task on a sales order (any text can be typed). */
+export const ORDER_TASK_IDEAS = ["Collect the payment", "Arrange a vehicle", "Load and deliver the goods", "Enter the MFMS DD number", "Get the MFMS receipt",
+  "Send the invoice to the party", "Bring stock from another godown"];
+export function dueLabel(due: string, today: string): string {
+  const d = Math.round((Date.parse(due) - Date.parse(today)) / 864e5);
+  if (d < 0) return d === -1 ? "1 day late" : `${-d} days late`;
+  return d === 0 ? "Due today" : d === 1 ? "Due tomorrow" : `Due ${due.split("-").reverse().join("/")}`;
+}
+/** Mirrors set_order_task_status: the person it is given to, whoever added it, an admin; anyone when given to nobody. */
+export function mayCloseTask(t: { assigned_to: string | null; created_by: string | null }, me: { userId: string; isAdmin: boolean; canWrite: boolean }): boolean {
+  return me.canWrite && (!t.assigned_to || t.assigned_to === me.userId || t.created_by === me.userId || me.isAdmin);
+}
+
 /** Quick ranges for the sales export; weeks run Monday to Sunday. */
 export function exportRanges(today: string): { label: string; from: string; to: string }[] {
   const dow = (new Date(`${today}T00:00:00Z`).getUTCDay() + 6) % 7;     // Monday = 0
@@ -40,8 +53,9 @@ export const STANDARD_TASKS: { name: string; description: string; recurrence: Re
   { name: "Bank resolution submitted to admin",     description: "",                                      recurrence: "MONTHLY", priority: "HIGH",   tag: "COMPLIANCE" },
 ];
 
-export const CHECKLIST: { item: string; label: string; href: string; tab?: "mfms" | "orders"; urgent?: boolean }[] = [
+export const CHECKLIST: { item: string; label: string; href: string; tab?: "mfms" | "orders" | "tasks"; urgent?: boolean }[] = [
   { item: "ORDERS_OVERDUE",     label: "Orders past their date, not invoiced or carried over", href: "/daily?tab=orders", tab: "orders", urgent: true },
+  { item: "ORDER_TASKS",        label: "Order tasks due today or late",                        href: "/daily?tab=tasks",  tab: "tasks",  urgent: true },
   { item: "MFMS_DD",            label: "Fertilizer invoices without an MFMS DD number",        href: "/daily?tab=mfms",   tab: "mfms",   urgent: true },
   { item: "MFMS_RECEIPT",       label: "Dealer sales waiting for the MFMS receipt",            href: "/daily?tab=mfms",   tab: "mfms" },
   { item: "DRAFT_SALES",        label: "Sales invoices from earlier days still in draft",      href: "/sales/invoices" },

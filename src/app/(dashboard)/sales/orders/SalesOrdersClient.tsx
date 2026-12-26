@@ -20,6 +20,7 @@ import {
 } from "lucide-react";
 import { formatDate, formatCurrency } from "@/lib/utils";
 import type { FormLookups } from "@/actions/lookups";
+import OrderTasks, { type TaskViewer } from "@/components/sales/OrderTasks";
 import CreditNotice from "@/components/sales/CreditNotice";
 import LookupSelect, { partyOptions, locationOptions, productOptions } from "@/components/forms/LookupSelect";
 import { toast } from "sonner";
@@ -174,18 +175,27 @@ function calcTotals(lines: LineItem[]) {
 export default function SalesOrdersClient({
   initialOrders,
   lookups,
+  openTasks,
+  people,
+  me,
+  initialOrderId,
 }: {
   initialOrders: SO[];
   lookups: FormLookups;
+  openTasks: { so_id: string; late: boolean }[];
+  people: { id: string; name: string }[];
+  me: TaskViewer;
+  /** arriving from a task (?order=<id>): show that order, opened */
+  initialOrderId?: string;
 }) {
   const router = useRouter();
   const [orders, setOrders] = useState<SO[]>(initialOrders);
   useEffect(() => setOrders(initialOrders), [initialOrders]);
-  const [expanded, setExpanded] = useState<string | null>(null);
+  const [expanded, setExpanded] = useState<string | null>(initialOrderId ?? null);
   const [lastResult, setLastResult] = useState<ReservationResult | null>(null);
   const counter = lookups.locations.find((l) => l.isRetailCounter) ?? null;
   const [activeFilter, setActiveFilter] = useState<SOStatus | "ALL">("ALL");
-  const [search, setSearch] = useState("");
+  const [search, setSearch] = useState(initialOrders.find((o) => o.id === initialOrderId)?.order_number ?? "");
   const [slideOpen, setSlideOpen] = useState(false);
   const [isPending, startTransition] = useTransition();
 
@@ -412,6 +422,7 @@ export default function SalesOrdersClient({
                   const pending = sol.filter((l) => !l.is_closed).reduce((t, l) => t + Number(l.pending_qty), 0);
                   const open = order.status === "CONFIRMED" || order.status === "PARTIALLY_INVOICED";
                   const isOpen = expanded === order.id;
+                  const tasks = openTasks.filter((t) => t.so_id === order.id);
                   const result = lastResult && lastResult.order_number === order.order_number ? lastResult : null;
                   return (
                   <Fragment key={order.id}>
@@ -422,6 +433,11 @@ export default function SalesOrdersClient({
                         {isOpen ? <ChevronDown className="h-3.5 w-3.5" /> : <ChevronRight className="h-3.5 w-3.5" />}
                         {order.order_number}
                       </button>
+                      {tasks.length > 0 && (
+                        <div className={`ml-5 font-sans text-[11px] ${tasks.some((t) => t.late) ? "text-danger-600" : "text-ink-muted"}`}>
+                          {tasks.length} open {tasks.length === 1 ? "task" : "tasks"}{tasks.some((t) => t.late) ? ", late" : ""}
+                        </div>
+                      )}
                     </td>
                     <td className="px-4 py-3 text-ink-muted">{formatDate(order.order_date)}</td>
                     <td className="px-4 py-3 text-ink-muted">
@@ -556,6 +572,7 @@ export default function SalesOrdersClient({
                             or invoice what is held and close the order.
                           </p>
                         )}
+                        <OrderTasks orderId={order.id} cancelled={order.status === "CANCELLED"} me={me} people={people} />
                       </td>
                     </tr>
                   )}

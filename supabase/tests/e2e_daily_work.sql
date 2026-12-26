@@ -209,7 +209,7 @@ SELECT t_eq('nothing yesterday', (SELECT count(*) FROM rpt_sales_export(CURRENT_
 
 -- ── 5. viewer reads, never writes; another company sees nothing ──
 SELECT set_config('request.jwt.claim.sub', :UV, false);
-SELECT t_eq('viewer sees the checklist', (SELECT count(*) FROM rpt_daily_checklist()), 16);
+SELECT t_eq('viewer sees the checklist', (SELECT count(*) FROM rpt_daily_checklist()), 17);
 SELECT t_fails('viewer cannot tick', format('SELECT set_work_task_done(%L, ist_today(), true)', current_setting('t.k1')), 'read-only');
 SELECT t_fails('viewer cannot record a receipt', format('SELECT set_invoice_mfms_receipt(%L, %L, CURRENT_DATE)', current_setting('t.f1'), 'RC-2'), 'permission');
 SELECT t_fails('viewer cannot carry over', format('SELECT carry_over_sales_order(%L, ist_today(), %L)', :S1, 'some remark'), 'permission');
