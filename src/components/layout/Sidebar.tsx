@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { cn } from "@/lib/utils";
-import { LayoutDashboard, Users, Package, Warehouse, FileCheck, ShoppingCart, Truck, ReceiptText, FileText, ArrowLeftRight, ClipboardList, BookOpen, CreditCard, Building2, PiggyBank, BarChart3, ScrollText, RefreshCcw, Settings, Shield, FileSearch, ChevronDown, ChevronRight, Sprout, Boxes, FilePlus2, Banknote, Calculator, AlertCircle, Upload, PackageCheck, CalendarCheck, AlertOctagon, Network, Undo2, Fingerprint, Store, Gauge, ListChecks, Activity } from "lucide-react";
+import { LayoutDashboard, Users, Package, Warehouse, FileCheck, ShoppingCart, Truck, ReceiptText, FileText, ArrowLeftRight, ClipboardList, BookOpen, CreditCard, Building2, PiggyBank, BarChart3, ScrollText, RefreshCcw, Settings, Shield, FileSearch, ChevronDown, ChevronRight, Sprout, Boxes, FilePlus2, Banknote, Calculator, AlertCircle, Upload, PackageCheck, CalendarCheck, AlertOctagon, Network, Undo2, Fingerprint, Store, Gauge, ListChecks, Activity, X } from "lucide-react";
 import { useState } from "react";
 
 // ─── Nav structure ─────────────────────────────────────────────────────────
@@ -19,7 +19,7 @@ type NavGroup = {
   items: NavItem[];
 };
 
-const NAV_GROUPS: NavGroup[] = [
+export const NAV_GROUPS: NavGroup[] = [
   {
     label: "Overview",
     items: [
@@ -235,22 +235,26 @@ function NavGroup({
 }
 
 // ─── Sidebar ───────────────────────────────────────────────────────────────
-export default function Sidebar() {
+export default function Sidebar({ open, onClose, userName, userRole }: { open: boolean; onClose: () => void; userName: string; userRole: string }) {
   const pathname = usePathname();
 
   return (
     <aside
       id="sidebar"
       className={cn(
-        "fixed inset-y-0 left-0 z-40 flex flex-col",
-        "w-[var(--sidebar-width)] bg-navy-950 border-r border-navy-800",
-        "animate-slide-in-left"
+        "fixed inset-y-0 left-0 z-50 flex flex-col lg:z-40",
+        "w-72 max-w-[85vw] bg-navy-950 border-r border-navy-800 lg:w-64",
+        // a closed menu is invisible as well as off the screen, so the keyboard and screen readers skip it
+        "transition-[transform,visibility] duration-200 lg:visible lg:translate-x-0",
+        open ? "visible translate-x-0" : "invisible -translate-x-full"
       )}
     >
+      <button type="button" onClick={onClose} aria-label="Close menu"
+        className="absolute right-2 top-3 rounded-md p-2 text-navy-200 hover:bg-navy-800 hover:text-white lg:hidden"><X className="h-5 w-5" /></button>
       {/* Logo / Header block */}
       <Link
         href="/"
-        className="flex items-center justify-center gap-2.5 h-[var(--topbar-height,64px)] px-4 bg-navy-900 border-b border-navy-800 shrink-0 hover:bg-navy-800 transition-colors"
+        className="flex items-center gap-2.5 lg:justify-center h-[var(--topbar-height,64px)] px-4 bg-navy-900 border-b border-navy-800 shrink-0 hover:bg-navy-800 transition-colors"
       >
         {/* FertiLedger brand mark + wordmark */}
         {/* eslint-disable-next-line @next/next/no-img-element */}
@@ -274,6 +278,7 @@ export default function Sidebar() {
 
       {/* Navigation */}
       <nav
+        onClick={(e) => { if ((e.target as HTMLElement).closest("a")) onClose(); }}
         className="flex-1 overflow-y-auto px-3 py-3 space-y-0.5"
         aria-label="Main navigation"
       >
@@ -286,11 +291,11 @@ export default function Sidebar() {
       <div className="px-3 py-3 border-t border-navy-800 shrink-0">
         <div className="flex items-center gap-2 px-3 py-2">
           <div className="w-7 h-7 rounded-full bg-leaf-600/20 flex items-center justify-center text-xs font-semibold text-leaf-400 shrink-0">
-            A
+            {userName.charAt(0).toUpperCase()}
           </div>
           <div className="min-w-0 flex-1">
-            <div className="text-xs font-medium text-white truncate">Admin</div>
-            <div className="text-2xs text-navy-400 truncate">Super Admin</div>
+            <div className="text-xs font-medium text-white truncate">{userName}</div>
+            <div className="text-2xs text-navy-400 truncate">{userRole}</div>
           </div>
         </div>
       </div>

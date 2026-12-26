@@ -48,7 +48,7 @@ export default function PLReportClient({ initialRows }: Props) {
   return (
     <div className="space-y-4">
       {/* Filter Bar */}
-      <div className="bg-white rounded-xl border border-slate-200 p-4 flex items-end gap-4">
+      <div className="bg-white rounded-xl border border-slate-200 p-4 flex flex-wrap items-end gap-4">
         <div>
           <label className="block text-xs font-medium text-slate-500 mb-1">From Month</label>
           <input type="month" value={fromMonth} onChange={e => setFromMonth(e.target.value)}

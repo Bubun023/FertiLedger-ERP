@@ -30,7 +30,7 @@ export default function ReportsTabShell({ plRows, arRows, apRows, stockRows, day
   return (
     <div className="space-y-4">
       {/* Tab Navigation */}
-      <div className="flex gap-2 border-b border-slate-200 pb-2">
+      <div className="tab-row flex gap-2 border-b border-slate-200 pb-2">
         {TABS.map(t => (
           <button key={t.key} onClick={() => setTab(t.key)}
             className={`px-4 py-2 rounded-lg text-sm font-medium transition-colors flex items-center gap-1.5 ${

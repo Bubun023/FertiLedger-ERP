@@ -155,7 +155,7 @@ export default function Gstr1Client({ data, currentPeriod }: Props) {
           <h1 className="page-title">GSTR-1</h1>
           <p className="page-subtitle">Monthly outward supply return — {periodLabel(currentPeriod)}</p>
         </div>
-        <div className="flex gap-2 items-center">
+        <div className="flex flex-wrap gap-2 items-center">
           <input type="month" className="form-input text-sm"
             value={`${period.slice(2)}-${period.slice(0,2)}`}
             onChange={e => { const [y,m] = e.target.value.split("-"); setPeriod(`${m}${y}`); }}
@@ -183,7 +183,7 @@ export default function Gstr1Client({ data, currentPeriod }: Props) {
       </div>
 
       {/* Tabs */}
-      <div className="border-b border-surface flex gap-0">
+      <div className="tab-row border-b border-surface flex gap-0">
         {(["summary", ...sections.map(s => s.key), "hsn"] as TabKey[]).map(t => (
           <button key={t} onClick={() => setActiveTab(t)}
             className={`px-4 py-2 text-sm font-medium border-b-2 -mb-px transition-colors capitalize ${activeTab === t ? "border-leaf-600 text-leaf-700" : "border-transparent text-ink-muted hover:text-ink"}`}>

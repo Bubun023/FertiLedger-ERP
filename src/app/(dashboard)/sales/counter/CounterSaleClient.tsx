@@ -121,7 +121,7 @@ export default function CounterSaleClient({ lookups, recent }: { lookups: FormLo
           </div>
         </div>
 
-        <table className="w-full text-sm">
+        <table className="stack-phone w-full text-sm">
           <thead>
             <tr className="text-left text-xs text-ink-muted">
               <th className="pb-1 font-medium">Item</th>
@@ -150,19 +150,19 @@ export default function CounterSaleClient({ lookups, recent }: { lookups: FormLo
                       </p>
                     )}
                   </td>
-                  <td className="py-2 pr-2">
+                  <td data-label="Qty" className="py-2 pr-2">
                     <input aria-label="Quantity" type="number" min={0} step="any" value={l.qty} onChange={(e) => update(l.key, { qty: e.target.value })}
                       className="input w-full text-right" />
                   </td>
-                  <td className="py-2 pr-2">
+                  <td data-label="Rate" className="py-2 pr-2">
                     <input aria-label="Rate" type="number" min={0} step="any" value={l.unit_price} onChange={(e) => update(l.key, { unit_price: e.target.value })}
                       className="input w-full text-right" />
                   </td>
-                  <td className="py-2 pr-2">
+                  <td data-label="Disc %" className="py-2 pr-2">
                     <input aria-label="Discount percent" type="number" min={0} max={100} step="any" value={l.discount_percent}
                       onChange={(e) => update(l.key, { discount_percent: e.target.value })} className="input w-full text-right" />
                   </td>
-                  <td className="py-2 pr-2 text-right tabular-nums">{formatCurrency(amt)}</td>
+                  <td data-label="Amount" className="py-2 pr-2 text-right tabular-nums">{formatCurrency(amt)}</td>
                   <td className="py-2">
                     {lines.length > 1 && (
                       <button type="button" aria-label="Remove item" onClick={() => setLines((ls) => ls.filter((x) => x.key !== l.key))}

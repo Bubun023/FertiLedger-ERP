@@ -45,7 +45,7 @@ export default async function LicenceCheckPage({
         </p>
       </div>
 
-      <form className="flex gap-3 items-end" method="get">
+      <form className="flex flex-wrap gap-3 items-end" method="get">
         <div>
           <label className="form-label" htmlFor="from">From</label>
           <input id="from" name="from" type="date" defaultValue={from} className="input" />

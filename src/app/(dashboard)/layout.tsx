@@ -1,10 +1,10 @@
 import type { Metadata } from "next";
 import { createClient } from "@/lib/supabase/server";
 import { redirect } from "next/navigation";
-import Sidebar from "@/components/layout/Sidebar";
-import Topbar from "@/components/layout/Topbar";
+import AppShell from "@/components/layout/AppShell";
 import { getUserContext } from "@/actions/context";
 import { signOutAction } from "@/actions/auth";
+import { roleLabel } from "@/lib/invite-email";
 
 export const metadata: Metadata = {
   title: { template: "%s — FertiLedger ERP", default: "FertiLedger ERP" },
@@ -52,26 +52,10 @@ export default async function DashboardLayout({
     );
   }
 
+  const { data: profile } = await supabase.from("user_profiles").select("full_name").eq("id", user.id).maybeSingle();
   return (
-    <div className="min-h-screen bg-surface-bg">
-      {/* Fixed sidebar */}
-      <Sidebar />
-
-      {/* Fixed topbar — positioned to the right of sidebar */}
-      <Topbar />
-
-      {/* Main content area */}
-      <main
-        className="flex-1"
-        style={{
-          marginLeft: "var(--sidebar-width)",
-          marginTop: "var(--topbar-height)",
-          minHeight: "calc(100vh - var(--topbar-height))",
-          padding: "1.5rem",
-        }}
-      >
-        {children}
-      </main>
-    </div>
+    <AppShell userName={profile?.full_name?.trim() || user.email || "User"} userRole={ctx.roleName ? roleLabel(ctx.roleName) : ""}>
+      {children}
+    </AppShell>
   );
 }

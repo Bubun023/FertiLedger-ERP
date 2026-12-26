@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useTransition } from 'react';
+import { useEffect, useState, useTransition } from 'react';
 import { createInvitation, revokeInvitation, toggleUserActive, changeUserRole, sendInvitationEmail } from '@/actions/admin';
 import type { OrgUser, UserInvitation } from '@/actions/admin';
 
@@ -68,8 +68,11 @@ export default function UsersAdminClient({ initialUsers, initialInvitations, ema
     catch { setMsg(`Copy this link and send it to the invited person: ${link}`); }
   }
 
+  const [origin, setOrigin] = useState('');       // the server does not know the site's address
+  useEffect(() => { setOrigin(window.location.origin); }, []);
+
   function mailtoFor(inv: UserInvitation) {
-    const link = `${window.location.origin}/invite/${inv.invite_token}`;
+    const link = `${origin}/invite/${inv.invite_token}`;
     const body = `You have been invited to FertiLedger ERP as ${inv.role_name}.\n\nOpen this link to create your account (valid until ${inv.expires_at?.slice(0, 10)}):\n${link}`;
     return `mailto:${encodeURIComponent(inv.email)}?subject=${encodeURIComponent('Your FertiLedger ERP invitation')}&body=${encodeURIComponent(body)}`;
   }
@@ -114,7 +117,7 @@ export default function UsersAdminClient({ initialUsers, initialInvitations, ema
   return (
     <div className="space-y-6">
       {/* Header */}
-      <div className="flex items-center justify-between">
+      <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex gap-4">
           <div className="bg-white border border-slate-200 rounded-xl px-4 py-3">
             <p className="text-xs text-slate-500">Active Users</p>
@@ -142,7 +145,7 @@ export default function UsersAdminClient({ initialUsers, initialInvitations, ema
       {showInviteForm && (
         <div className="bg-white rounded-xl border border-slate-200 p-5">
           <h3 className="font-semibold text-slate-800 mb-4">Invite a New User</h3>
-          <form onSubmit={handleInvite} className="flex items-end gap-3">
+          <form onSubmit={handleInvite} className="flex flex-col gap-3 sm:flex-row sm:items-end">
             <div className="flex-1">
               <label className="block text-xs font-medium text-slate-500 mb-1">Email Address</label>
               <input type="email" value={inviteEmail} onChange={e => setInviteEmail(e.target.value)}

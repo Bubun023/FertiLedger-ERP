@@ -115,7 +115,7 @@ function RequestCard({ r, mine, canRaise, canDecide, onEdit }: { r: PurchaseRequ
         </div>
       </div>
       <div className="mt-3 overflow-x-auto">
-        <table className="w-full text-sm">
+        <table className="stack-phone w-full text-sm">
           <thead className="border-y border-surface-border bg-surface-subtle text-xs text-ink-muted">
             <tr>
               <th className="px-5 py-2 text-left font-medium">Product</th>
@@ -130,18 +130,18 @@ function RequestCard({ r, mine, canRaise, canDecide, onEdit }: { r: PurchaseRequ
           <tbody className="divide-y divide-surface-border">
             {r.lines.map((l) => (
               <tr key={l.id}>
-                <td className="px-5 py-2">{l.product}{l.note && <span className="block text-xs text-ink-muted">{l.note}</span>}</td>
-                <td className="whitespace-nowrap px-3 py-2 text-right text-ink-muted">{n(l.stock)}</td>
-                <td className="whitespace-nowrap px-3 py-2 text-right">{n(l.qty)} {l.uom}</td>
+                <td className="px-5 py-2 font-medium sm:font-normal">{l.product}{l.note && <span className="block text-xs text-ink-muted">{l.note}</span>}</td>
+                <td data-label="Stock now" className="whitespace-nowrap px-3 py-2 text-right text-ink-muted">{n(l.stock)}</td>
+                <td data-label="Asked" className="whitespace-nowrap px-3 py-2 text-right">{n(l.qty)} {l.uom}</td>
                 {deciding ? (
-                  <td className="px-3 py-1 text-right">
+                  <td data-label="Approved" className="px-3 py-1 text-right">
                     <input type="number" min={0} step="any" value={qty[l.id]} aria-label={`Approved quantity of ${l.product}`} disabled={pending}
                       onChange={(e) => setQty((q) => ({ ...q, [l.id]: e.target.value }))} className="input w-28 py-1 text-right" />
                   </td>
-                ) : decided && <td className={cn("px-3 py-2 text-right font-medium", l.approved_qty !== l.qty && "text-amber-700")}>{l.approved_qty == null ? "—" : n(l.approved_qty)}</td>}
-                {decided && !deciding && <td className="whitespace-nowrap px-3 py-2 text-right">{n(l.ordered_qty)}{l.draft_qty > 0 && <span className="block text-xs text-ink-muted">+{n(l.draft_qty)} in draft</span>}</td>}
-                <td className="px-3 py-2 text-right">{l.est_rate == null ? "—" : formatCurrency(l.est_rate)}</td>
-                <td className={cn("px-5 py-2 text-right", l.est_rate != null && l.last_rate != null && l.est_rate > l.last_rate ? "text-amber-700" : "text-ink-muted")}>{l.last_rate == null ? "—" : formatCurrency(l.last_rate)}</td>
+                ) : decided && <td data-label="Approved" className={cn("px-3 py-2 text-right font-medium", l.approved_qty !== l.qty && "text-amber-700")}>{l.approved_qty == null ? "—" : n(l.approved_qty)}</td>}
+                {decided && !deciding && <td data-label="Ordered" className="whitespace-nowrap px-3 py-2 text-right"><div>{n(l.ordered_qty)}{l.draft_qty > 0 && <span className="block text-xs text-ink-muted">+{n(l.draft_qty)} in draft</span>}</div></td>}
+                <td data-label="Expected rate" className="px-3 py-2 text-right">{l.est_rate == null ? "—" : formatCurrency(l.est_rate)}</td>
+                <td data-label="Last bought at" className={cn("px-5 py-2 text-right", l.est_rate != null && l.last_rate != null && l.est_rate > l.last_rate ? "text-amber-700" : "text-ink-muted")}>{l.last_rate == null ? "—" : formatCurrency(l.last_rate)}</td>
               </tr>
             ))}
           </tbody>

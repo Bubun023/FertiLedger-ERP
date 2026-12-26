@@ -35,18 +35,18 @@ export default function CreditClient({ holds, positions, isAdmin }: { holds: Cre
       <section className="card overflow-x-auto" aria-label="Waiting for approval">
         <h2 className="border-b border-surface-border px-4 py-3 font-semibold">Waiting for approval ({holds.length})</h2>
         {holds.length === 0 ? <p className="px-4 py-8 text-center text-sm text-ink-muted">No draft invoice is over a credit limit.</p> : (
-          <table className="data-table">
+          <table className="data-table stack-phone">
             <thead><tr><th>Invoice</th><th>Customer</th><th className="text-right">Invoice amount</th><th className="text-right">Owes now</th><th className="text-right">Limit</th><th className="text-right">Over by</th><th></th></tr></thead>
             <tbody>
               {holds.map((h) => (
                 <tr key={h.invoice_id}>
                   <td><div className="font-mono text-xs">{h.invoice_number}</div><div className="text-xs text-ink-muted">{formatDate(h.invoice_date)}</div></td>
                   <td className="text-sm font-medium">{h.party_name}{h.overdue > 0 && h.oldest_due && <div className="text-xs font-normal text-red-700">{formatCurrency(h.overdue)} past due since {formatDate(h.oldest_due)}</div>}</td>
-                  <td className="text-right font-mono">{formatCurrency(h.amount)}</td>
-                  <td className="text-right font-mono">{formatCurrency(h.used)}{h.uncleared > 0 && <div className="text-xs text-ink-muted">{formatCurrency(h.uncleared)} in cheques</div>}</td>
-                  <td className="text-right font-mono">{h.cash_only ? "Cash only" : formatCurrency(h.credit_limit)}</td>
-                  <td className="text-right font-mono font-semibold text-red-700">{formatCurrency(h.over_by)}</td>
-                  <td className="text-right">{isAdmin ? <button className="btn-primary btn-sm" onClick={() => setApproving(h)}>Approve</button> : <span className="text-xs text-ink-muted">Ask an admin</span>}</td>
+                  <td data-label="Invoice amount" className="text-right font-mono">{formatCurrency(h.amount)}</td>
+                  <td data-label="Owes now" className="text-right font-mono"><div>{formatCurrency(h.used)}{h.uncleared > 0 && <div className="text-xs text-ink-muted">{formatCurrency(h.uncleared)} in cheques</div>}</div></td>
+                  <td data-label="Limit" className="text-right font-mono">{h.cash_only ? "Cash only" : formatCurrency(h.credit_limit)}</td>
+                  <td data-label="Over by" className="text-right font-mono font-semibold text-red-700">{formatCurrency(h.over_by)}</td>
+                  <td className="text-right">{isAdmin ? <button className="btn-primary btn-sm w-full justify-center sm:w-auto" onClick={() => setApproving(h)}>Approve</button> : <span className="text-xs text-ink-muted">Ask an admin</span>}</td>
                 </tr>
               ))}
             </tbody>

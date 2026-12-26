@@ -108,12 +108,12 @@ export default function AcrClient({ seasons, limits, usage, lookups, seasonId, r
           <div className="flex flex-wrap items-end gap-3">
             <div>
               <label className="form-label" htmlFor="acr-season">Season</label>
-              <select id="acr-season" value={seasonId} onChange={(e) => go(e.target.value, retailerId)} className="input min-w-[220px]">
+              <select id="acr-season" value={seasonId} onChange={(e) => go(e.target.value, retailerId)} className="input w-full sm:min-w-[220px]">
                 {seasons.length === 0 && <option value="">No seasons yet</option>}
                 {seasons.map((s) => <option key={s.id} value={s.id}>{s.name} ({formatDate(s.start_date)} – {formatDate(s.end_date)})</option>)}
               </select>
             </div>
-            <div className="min-w-[260px]">
+            <div className="w-full sm:w-auto sm:min-w-[260px]">
               <label className="form-label">Farmers linked to retailer</label>
               <LookupSelect value={retailerId} onChange={(v) => go(seasonId, v)} options={partyOptions(customers)} placeholder="All farmers" className="input w-full" />
             </div>

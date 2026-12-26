@@ -189,6 +189,60 @@
   }
 }
 
+/* ─── Page area ─────────────────────────────────────── */
+.app-main {
+  margin-top: var(--topbar-height);
+  min-height: calc(100vh - var(--topbar-height));
+  padding: 1rem;
+}
+@media (min-width: 1024px) {
+  .app-main { margin-left: var(--sidebar-width); padding: 1.5rem; }
+}
+
+/* ─── Phones and small tablets ──────────────────────────
+   General rules, so that the many forms and tables need no phone version of their own.
+   They act only on classes without a breakpoint (grid-cols-3, not sm:grid-cols-3). */
+@media screen and (max-width: 1023px) {
+  /* a wide table scrolls sideways inside its own box; the page itself never does */
+  .app-main :has(> table), [role="dialog"] :has(> table), .fixed :has(> table) { overflow-x: auto !important; }
+  .app-main table:has(> thead th:nth-child(4)) { min-width: 30rem; }
+  .app-main table:has(> thead th:nth-child(6)) { min-width: 46rem; }
+  .app-main table:has(> thead th:nth-child(9)) { min-width: 64rem; }
+  .fixed { max-width: 100vw; }
+  .app-main label, .app-main select, .app-main input, .app-main textarea { max-width: 100%; }
+  /* a row of tabs slides sideways */
+  .tab-row { overflow-x: auto; scrollbar-width: none; }
+  .tab-row > * { flex-shrink: 0; margin-bottom: 0; }
+  /* smaller letters make an iPhone zoom in on every tap in a box */
+  input:not([type="checkbox"]):not([type="radio"]), select, textarea { font-size: 16px !important; }
+}
+@media screen and (max-width: 639px) {
+  .page-header { @apply flex-wrap gap-3; }
+  .grid-cols-3, .grid-cols-4, .grid-cols-5, .grid-cols-6 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  form .grid-cols-2, form .grid-cols-3, form .grid-cols-4, form .grid-cols-5, form .grid-cols-6,
+  .fixed .grid-cols-2, .fixed .grid-cols-3, .fixed .grid-cols-4 { grid-template-columns: minmax(0, 1fr); }
+  form .col-span-2, form .col-span-3, .fixed .col-span-2, .fixed .col-span-3 { grid-column: 1 / -1; }
+  .btn-sm { min-height: 2.25rem; }
+  /* pages that bring their own margin would otherwise have two */
+  #main > .p-6 { padding: 0; }
+  .app-main .text-2xl:not(h1) { font-size: 1.125rem; line-height: 1.6rem; overflow-wrap: anywhere; }
+
+  /* a 12-column entry line becomes two columns; .line-full takes the whole width */
+  .line-grid { grid-template-columns: repeat(2, minmax(0, 1fr)) !important; }
+  .line-grid > * { grid-column: auto !important; }
+  .line-grid > .line-full { grid-column: 1 / -1 !important; }
+
+  /* a table whose rows become cards: every cell carries its heading in data-label */
+  table.stack-phone { display: block; min-width: 0 !important; }
+  .stack-phone > thead { display: none; }
+  .stack-phone > tbody, .stack-phone > tbody > tr { display: block; }
+  .stack-phone > tbody > tr { padding: 0.75rem 1rem; }
+  .stack-phone > tbody > tr > td { display: block; width: auto !important; border: 0; padding: 0.2rem 0 !important; text-align: left; }
+  .stack-phone > tbody > tr > td[data-label] { display: flex; align-items: center; justify-content: space-between; gap: 1rem; text-align: right; }
+  .stack-phone > tbody > tr > td[data-label]::before { content: attr(data-label); flex-shrink: 0; font-family: inherit; font-size: 0.75rem; font-weight: 400; color: #64748b; }
+  .stack-phone > tbody > tr > td[data-label] > input { width: 9rem; }
+}
+
 /* ─── Print styles ──────────────────────────────────── */
 @media print {
   html, body { background: #fff !important; }

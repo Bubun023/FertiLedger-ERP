@@ -423,7 +423,7 @@ export default function SalesInvoicesClient({
       </div>
 
       {/* Tabs */}
-      <div className="flex gap-1 border-b border-surface-border">
+      <div className="tab-row flex gap-1 border-b border-surface-border">
         {(["invoices","receivables","mfms"] as const).map(t => (
           <button key={t} onClick={() => setTab(t)}
             className={cn("px-4 py-2 text-sm font-medium border-b-2 -mb-px transition-colors", tab === t
@@ -441,7 +441,7 @@ export default function SalesInvoicesClient({
           <div className="flex flex-wrap gap-3 items-center">
             <input value={search} onChange={e => setSearch(e.target.value)} placeholder="Search invoice, customer, GSTIN…"
               className="border border-surface-border rounded-lg px-3 py-2 text-sm w-72 focus:outline-none focus:ring-2 focus:ring-leaf-600" />
-            <div className="flex gap-1">
+            <div className="flex flex-wrap gap-1">
               {["ALL","DRAFT","POSTED","CANCELLED"].map(s => (
                 <button key={s} onClick={() => setStatusFilter(s)}
                   className={cn("px-3 py-1.5 text-xs font-medium rounded-lg border transition-colors", statusFilter === s
@@ -451,7 +451,7 @@ export default function SalesInvoicesClient({
                 </button>
               ))}
             </div>
-            <div className="flex gap-1">
+            <div className="flex flex-wrap gap-1">
               {["ALL","B2B","B2C_LARGE","B2C_SMALL","EXPORT"].map(t => (
                 <button key={t} onClick={() => setTypeFilter(t)}
                   className={cn("px-3 py-1.5 text-xs font-medium rounded-lg border transition-colors", typeFilter === t

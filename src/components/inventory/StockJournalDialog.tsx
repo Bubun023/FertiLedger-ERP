@@ -103,8 +103,8 @@ export default function StockJournalDialog({ lookups, prefill, onClose, onDone }
         <div className="space-y-2">
           <p className="text-sm font-medium text-danger-600">Stock OUT</p>
           {outLines.map((l, i) => (
-            <div key={i} className="flex gap-2 items-center">
-              <select className="form-input flex-1" value={l.batchId} disabled={!locationId}
+            <div key={i} className="flex flex-wrap gap-2 items-center sm:flex-nowrap">
+              <select className="form-input w-full min-w-0 sm:w-auto sm:flex-1" value={l.batchId} disabled={!locationId}
                 onChange={(e) => setOutLines(outLines.map((x, j) => (j === i ? { ...x, batchId: e.target.value } : x)))}>
                 <option value="">{locationId ? "Select product / batch…" : "Choose the location first"}</option>
                 {batchesHere.map((b) => <option key={b.batch_id} value={b.batch_id}>{b.product_name} · {b.batch_number} · {b.qty} avail @ {b.unit_cost}</option>)}</select>
@@ -119,8 +119,8 @@ export default function StockJournalDialog({ lookups, prefill, onClose, onDone }
         <div className="space-y-2">
           <p className="text-sm font-medium text-leaf-700">Stock IN</p>
           {inLines.map((l, i) => (
-            <div key={i} className="grid grid-cols-12 gap-2 items-center">
-              <select className="form-input col-span-5" value={l.productId} onChange={(e) => setInLines(inLines.map((x, j) => (j === i ? { ...x, productId: e.target.value } : x)))}>
+            <div key={i} className="line-grid grid grid-cols-12 items-center gap-2 border-b border-surface-border pb-3 sm:border-0 sm:pb-0">
+              <select className="line-full form-input col-span-5" value={l.productId} onChange={(e) => setInLines(inLines.map((x, j) => (j === i ? { ...x, productId: e.target.value } : x)))}>
                 <option value="">Select product…</option>{lookups.products.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}</select>
               <input type="number" min="0" step="0.001" placeholder="Qty" className="form-input col-span-2 text-right" value={l.qty}
                 onChange={(e) => setInLines(inLines.map((x, j) => (j === i ? { ...x, qty: e.target.value } : x)))} />

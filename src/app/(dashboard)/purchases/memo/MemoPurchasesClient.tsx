@@ -258,24 +258,24 @@ function NewMemoDialog({ suppliers, products, locations, onClose, onDone }: {
         <label className="text-xs text-ink-muted block">Narration<input className="form-input w-full" value={f.narration} onChange={(e) => setF({ ...f, narration: e.target.value })} /></label>
 
         <div className="space-y-2">
-          <div className="grid grid-cols-12 gap-2 text-xs text-ink-muted px-1"><span className="col-span-3">Product *</span><span className="col-span-1 text-right">Qty</span><span className="col-span-1 text-right">Free</span>
+          <div className="hidden grid-cols-12 gap-2 text-xs text-ink-muted px-1 sm:grid"><span className="col-span-3">Product *</span><span className="col-span-1 text-right">Qty</span><span className="col-span-1 text-right">Free</span>
             <span className="col-span-2 text-right">Rate</span><span className="col-span-1 text-right">Disc %</span><span className="col-span-1 text-right">Disc ₹</span><span className="col-span-2 text-right">Net / unit cost</span></div>
           {lines.map((l, i) => {
             const r = calc[i];
             return (
-              <div key={i} className="grid grid-cols-12 gap-2 items-center">
-                <select className="form-input col-span-3" value={l.product_id} onChange={(e) => upd(i, "product_id", e.target.value)}>
+              <div key={i} className="line-grid grid grid-cols-12 items-end gap-2 border-b border-surface-border pb-3 sm:items-center sm:border-0 sm:pb-0">
+                <select aria-label="Product" className="line-full form-input col-span-3" value={l.product_id} onChange={(e) => upd(i, "product_id", e.target.value)}>
                   <option value="">Select…</option>{products.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}</select>
-                <input type="number" min="0" step="0.001" className="form-input col-span-1 text-right" value={l.qty} onChange={(e) => upd(i, "qty", e.target.value)} />
-                <input type="number" min="0" step="0.001" className="form-input col-span-1 text-right" value={l.free_qty} onChange={(e) => upd(i, "free_qty", e.target.value)} />
-                <input type="number" min="0" step="0.01" className="form-input col-span-2 text-right" value={l.rate} onChange={(e) => upd(i, "rate", e.target.value)} />
-                <input type="number" min="0" max="100" step="0.01" className="form-input col-span-1 text-right" value={l.pct} onChange={(e) => upd(i, "pct", e.target.value)} />
-                <input type="number" min="0" step="0.01" className="form-input col-span-1 text-right" value={l.flat} onChange={(e) => upd(i, "flat", e.target.value)} />
-                <div className="col-span-2 flex items-center justify-end gap-1 text-xs font-mono">
+                <label className="col-span-1 text-xs text-ink-muted"><span className="sm:hidden">Qty</span><input aria-label="Qty" type="number" min="0" step="0.001" className="form-input w-full text-right" value={l.qty} onChange={(e) => upd(i, "qty", e.target.value)} /></label>
+                <label className="col-span-1 text-xs text-ink-muted"><span className="sm:hidden">Free</span><input aria-label="Free" type="number" min="0" step="0.001" className="form-input w-full text-right" value={l.free_qty} onChange={(e) => upd(i, "free_qty", e.target.value)} /></label>
+                <label className="col-span-2 text-xs text-ink-muted"><span className="sm:hidden">Rate</span><input aria-label="Rate" type="number" min="0" step="0.01" className="form-input w-full text-right" value={l.rate} onChange={(e) => upd(i, "rate", e.target.value)} /></label>
+                <label className="col-span-1 text-xs text-ink-muted"><span className="sm:hidden">Disc %</span><input aria-label="Disc %" type="number" min="0" max="100" step="0.01" className="form-input w-full text-right" value={l.pct} onChange={(e) => upd(i, "pct", e.target.value)} /></label>
+                <label className="col-span-1 text-xs text-ink-muted"><span className="sm:hidden">Disc ₹</span><input aria-label="Disc ₹" type="number" min="0" step="0.01" className="form-input w-full text-right" value={l.flat} onChange={(e) => upd(i, "flat", e.target.value)} /></label>
+                <div className="line-full col-span-2 flex items-center justify-end gap-1 text-xs font-mono">
                   {isMemoError(r) || l.qty === "" || l.rate === "" ? <span className="text-ink-faint">—</span> : <span>{formatCurrency(r.net)} · {r.unitCost}</span>}
                   <button onClick={() => setLines(lines.length > 1 ? lines.filter((_, j) => j !== i) : lines)} className="p-1 hover:bg-surface-border rounded" aria-label="Remove line"><Trash2 className="w-3.5 h-3.5 text-ink-faint" /></button>
                 </div>
-                <input placeholder="Batch no (optional — auto if blank)" className="form-input col-span-12 text-xs" value={l.batch} onChange={(e) => upd(i, "batch", e.target.value)} />
+                <input placeholder="Batch no (optional — auto if blank)" className="line-full form-input col-span-12 text-xs" value={l.batch} onChange={(e) => upd(i, "batch", e.target.value)} />
               </div>);
           })}
           <button onClick={() => setLines([...lines, emptyLine()])} className="btn-ghost text-xs flex items-center gap-1"><Plus className="w-3 h-3" />Add line</button>
