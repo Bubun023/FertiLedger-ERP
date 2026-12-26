@@ -9,7 +9,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { adminClient, signInAs, actAs, type TestUser } from "@/test/int/session";
 
 const MODULES = [
-  "accounting", "acr", "admin", "agri", "agri-insights", "bank", "batches", "cf", "cf-dispatch", "cheques", "company-allocations", "company-schemes", "credit", "credit-notes", "daily-pack", "daily-work", "dashboard", "farmer-documents", "farmer-sales", "farmers", "fms", "gate-passes",
+  "accounting", "acr", "admin", "agri", "agri-insights", "audit", "bank", "batches", "cf", "cf-dispatch", "cheques", "company-allocations", "company-schemes", "credit", "credit-notes", "daily-pack", "daily-work", "dashboard", "farmer-documents", "farmer-sales", "farmers", "fms", "gate-passes",
   "gst", "inventory", "licences", "locations", "logistics", "lookups", "memo", "order-tasks", "parties", "products", "purchase-invoices", "purchase-orders", "purchase-requests", "purchase-returns",
   "reports", "sales-invoices", "sales-orders", "sales-returns", "stock-journals", "stock-ledger", "subsidy", "system-check", "tax-profiles",
 ] as const;
@@ -83,6 +83,10 @@ describe("every read action runs clean against the real database", () => {
   });
   it("as a viewer (read-only role)", async () => {
     const { failures } = await runAll("viewer");
+    // the audit log is for Super Admins only: being refused is right
+    const refused = failures.findIndex((f) => f.startsWith("audit.getAuditLog: threw -> You do not have permission"));
+    expect(refused).toBeGreaterThanOrEqual(0);
+    failures.splice(refused, 1);
     expect(failures).toEqual([]);
   });
 });
