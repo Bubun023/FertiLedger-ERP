@@ -39,6 +39,8 @@ describe("audit log through the real actions", () => {
 
   it("is closed to everyone without the permission", async () => {
     actAs("branch");
+    expect((await getAuditLog({}, 0, 1)).total).toBeGreaterThan(0);   // Branch Admins may read it (083)
+    actAs("sales");
     const r = await loadAuditLog({});
     expect("error" in r && r.error).toMatch(/permission/);
     actAs("admin");

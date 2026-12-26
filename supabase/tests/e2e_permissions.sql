@@ -107,7 +107,8 @@ SELECT t_eq('SUPER_ADMIN: sales.post / purchases.post / admin_users.create / adm
 SELECT t_as(:UB);
 SELECT t_eq('BRANCH_ADMIN: sales/purchases/accounting/inventory/fms posting', (has_permission('sales','post'))::int + (has_permission('purchases','post'))::int
   + (has_permission('accounting','post'))::int + (has_permission('inventory','post'))::int + (has_permission('fms','approve'))::int, 5);
-SELECT t_eq('BRANCH_ADMIN: no user admin, no period locks, no audit log', (has_permission('admin_users','create'))::int + (has_permission('admin_periods','approve'))::int + (has_permission('audit_log','read'))::int, 0);
+SELECT t_eq('BRANCH_ADMIN: no user admin, no period locks', (has_permission('admin_users','create'))::int + (has_permission('admin_periods','approve'))::int, 0);
+SELECT t_eq('BRANCH_ADMIN: reads the audit log (083)', (has_permission('audit_log','read'))::int, 1);
 SELECT t_as(:UC);
 SELECT t_eq('ACCOUNTANT: accounting.post + purchases.post + purchases.create + sales.post', (has_permission('accounting','post'))::int + (has_permission('purchases','post'))::int + (has_permission('purchases','create'))::int + (has_permission('sales','post'))::int, 4);
 SELECT t_eq('ACCOUNTANT: not inventory.post', (has_permission('inventory','post'))::int, 0);

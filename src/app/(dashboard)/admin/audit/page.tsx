@@ -19,7 +19,7 @@ export default async function AuditLogPage() {
     return (
       <div className="page-container">
         <h1 className="page-title">Audit Log</h1>
-        <p className="card mt-4 p-6 text-sm text-ink-muted">Only a Super Admin can open the audit log.</p>
+        <p className="card mt-4 p-6 text-sm text-ink-muted">Only a Super Admin or Branch Admin can open the audit log.</p>
       </div>
     );
   }

@@ -83,7 +83,7 @@ describe("every read action runs clean against the real database", () => {
   });
   it("as a viewer (read-only role)", async () => {
     const { failures } = await runAll("viewer");
-    // the audit log is for Super Admins only: being refused is right
+    // the audit log is for admins only: being refused is right
     const refused = failures.findIndex((f) => f.startsWith("audit.getAuditLog: threw -> You do not have permission"));
     expect(refused).toBeGreaterThanOrEqual(0);
     failures.splice(refused, 1);

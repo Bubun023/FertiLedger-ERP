@@ -122,9 +122,13 @@ DELETE FROM audit_logs WHERE tenant_id = :T;
 SELECT ta_is('nobody changes or deletes entries', (SELECT (count(*) > 5 AND count(*) FILTER (WHERE reason = 'x') = 0)::text FROM audit_logs), 'true');
 SELECT ta_fails('internal helpers are closed', format('SELECT _audit_row(''farmers'', %L)', :F), 'permission denied');
 SELECT set_config('request.jwt.claim.sub', :UB, false);
-SELECT ta_fails('Branch Admin: no audit log', 'SELECT rpt_audit_log()', 'permission');
-SELECT ta_is('Branch Admin: not from the table either', (SELECT count(*)::text FROM audit_logs), '0');
-SELECT ta_is('Branch Admin: no people list', (SELECT count(*)::text FROM audit_people()), '0');
+SELECT ta_is('Branch Admin: reads the audit log (083)', ((rpt_audit_log()->>'total')::int > 5)::text, 'true');
+UPDATE audit_logs SET reason = 'x' WHERE tenant_id = :T;
+SELECT ta_is('Branch Admin: cannot change it', (SELECT count(*)::text FROM audit_logs WHERE reason = 'x'), '0');
+SELECT set_config('request.jwt.claim.sub', :US, false);
+SELECT ta_fails('Sales Manager: no audit log', 'SELECT rpt_audit_log()', 'permission');
+SELECT ta_is('Sales Manager: not from the table either', (SELECT count(*)::text FROM audit_logs), '0');
+SELECT ta_is('Sales Manager: no people list', (SELECT count(*)::text FROM audit_people()), '0');
 RESET ROLE;
 DROP FUNCTION public.ta_is(text,text,text), public.ta_fails(text,text,text), public.ta_last(uuid), public.ta_change(uuid,text);
 \echo 'AUDIT LOG TESTS PASSED'
