@@ -7,6 +7,7 @@ import { toast } from "sonner";
 import { Plus, Printer, ReceiptText, Store, Trash2 } from "lucide-react";
 import type { FormLookups } from "@/actions/lookups";
 import { createCounterMemo } from "@/actions/sales-invoices";
+import SendInvoice from "@/components/sales/SendInvoice";
 import LookupSelect, { productOptions } from "@/components/forms/LookupSelect";
 import { describeSplit } from "@/lib/case-split";
 import { formatCurrency } from "@/lib/utils";
@@ -205,6 +206,7 @@ export default function CounterSaleClient({ lookups, recent }: { lookups: FormLo
                   <td>
                     <Link href={`/sales/invoices/${r.id}/print`} target="_blank" aria-label={`Print ${r.invoice_number}`}
                       className="inline-flex rounded p-1 text-ink-muted hover:bg-surface-subtle hover:text-ink"><Printer className="h-4 w-4" /></Link>
+                    {r.status === "POSTED" && <SendInvoice invoiceId={r.id} invoiceNumber={r.invoice_number} />}
                   </td>
                 </tr>
               ))}

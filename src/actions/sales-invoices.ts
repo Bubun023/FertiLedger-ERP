@@ -4,6 +4,8 @@ import { createClient } from "@/lib/supabase/server";
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import { getUserContext, writeAuditLog } from "./context";
+import { dbErrorMessage } from "@/lib/db-error";
+import type { InvoiceSendInfo } from "@/lib/invoice-send";
 import { computeLine, sumLines, resolveInvoiceType, round2, resolvePlaceOfSupply, supplyTypeMismatch, stateFromGstin } from "@/lib/gst";
 
 // ─── Schemas ──────────────────────────────────────────────────
@@ -591,4 +593,35 @@ export async function getInvoiceForPrint(invoiceId: string): Promise<InvoicePrin
     })),
   };
   /* eslint-enable @typescript-eslint/no-explicit-any */
+}
+
+// ─── Send by WhatsApp / email: what the message needs (nothing is sent from the server) ───
+export async function getInvoiceSendInfo(invoiceId: string): Promise<{ info?: InvoiceSendInfo; error?: string }> {
+  if (!z.string().uuid().safeParse(invoiceId).success) return { error: "Invoice not found." };
+  try {
+    const supabase = createClient();
+    const ctx = await getUserContext();
+    const [{ data: inv, error }, { data: org, error: oErr }] = await Promise.all([
+      supabase.from("sales_invoices")
+        .select(`invoice_number, invoice_date, status, sale_type, is_counter_memo, net_receivable, outstanding_amount, due_date,
+                 customer_name, customer_phone, bill_to_name, parties!sales_invoices_customer_id_fkey(display_name, name, phone, alt_phone, email)`)
+        .eq("id", invoiceId).eq("tenant_id", ctx.tenantId).eq("organisation_id", ctx.organisationId).maybeSingle(),
+      supabase.from("organisations").select("legal_name, trade_name").eq("id", ctx.organisationId).maybeSingle(),
+    ]);
+    if (error) throw new Error(error.message);
+    if (oErr) throw new Error(oErr.message);
+    if (!inv) return { error: "Invoice not found." };
+    if (inv.status !== "POSTED") return { error: "Only a posted invoice can be sent to the customer." };
+    const p = inv.parties as unknown as { display_name: string | null; name: string; phone: string | null; alt_phone: string | null; email: string | null } | null;
+    const amount = Number(inv.net_receivable);
+    return { info: {
+      invoiceNumber: inv.invoice_number, invoiceDate: inv.invoice_date, isMemo: !!inv.is_counter_memo, isCash: inv.sale_type === "CASH",
+      amount, balance: Number(inv.outstanding_amount ?? amount), dueDate: inv.due_date,
+      customerName: inv.bill_to_name ?? p?.display_name ?? p?.name ?? inv.customer_name,
+      companyName: org?.trade_name || org?.legal_name || "",
+      phones: [inv.customer_phone, p?.phone, p?.alt_phone].filter((x): x is string => !!x), email: p?.email || null,
+    } };
+  } catch (err) {
+    return { error: dbErrorMessage(err, "Could not load the invoice.") };
+  }
 }

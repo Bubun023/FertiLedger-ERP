@@ -1,3 +1,4 @@
+import { cache } from "react";
 import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
@@ -5,8 +6,16 @@ import { getUserContext } from "@/actions/context";
 import { getInvoiceForPrint } from "@/actions/sales-invoices";
 import { rupeesInWords } from "@/lib/amount-words";
 import PrintButton from "@/components/PrintButton";
+import SendInvoice from "@/components/sales/SendInvoice";
+import { invoiceFileName } from "@/lib/invoice-send";
 
-export const metadata: Metadata = { title: "Print invoice" };
+const load = cache(getInvoiceForPrint);   // the title and the page share one read
+
+/** The title is the file name the browser offers for "Save as PDF". */
+export async function generateMetadata({ params }: { params: { id: string } }): Promise<Metadata> {
+  const d = await load(params.id).catch(() => null);
+  return { title: d ? invoiceFileName(String(d.invoice.invoice_number), d.company.tradeName || d.company.name) : "Print invoice" };
+}
 
 const inr = (n: number) => n.toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const qtyFmt = (n: number) => n.toLocaleString("en-IN", { maximumFractionDigits: 3 });
@@ -18,7 +27,7 @@ const dmy = (d: unknown) => {
 
 export default async function InvoicePrintPage({ params, searchParams }: { params: { id: string }; searchParams?: { auto?: string } }) {
   try { await getUserContext(); } catch { redirect("/login"); }
-  const data = await getInvoiceForPrint(params.id);
+  const data = await load(params.id);
   if (!data) notFound();
   const { company, invoice: inv, customer, shipTo, lines } = data;
   const n = (k: string) => Number(inv[k] ?? 0);
@@ -41,10 +50,13 @@ export default async function InvoicePrintPage({ params, searchParams }: { param
     <div className="min-h-screen bg-surface-subtle print:bg-white">
       <div className="mx-auto flex max-w-4xl items-center justify-between px-4 py-4 print:hidden">
         <Link href={memo ? "/sales/counter" : "/sales/invoices"} className="text-sm text-ink-muted hover:text-ink">← Back</Link>
-        <PrintButton auto={searchParams?.auto === "1"} />
+        <div className="flex gap-2">
+          {!draft && <SendInvoice invoiceId={params.id} invoiceNumber={String(inv.invoice_number)} label onPrintPage />}
+          <PrintButton auto={searchParams?.auto === "1"} />
+        </div>
       </div>
 
-      <article className="mx-auto max-w-4xl bg-white p-8 text-[12px] leading-snug text-black shadow print:max-w-none print:p-0 print:shadow-none">
+      <article className="mx-auto max-w-4xl overflow-x-auto bg-white p-8 text-[12px] leading-snug text-black shadow print:max-w-none print:overflow-visible print:p-0 print:shadow-none">
         {draft && (
           <p className="mb-3 border border-red-400 py-1 text-center text-sm font-bold uppercase tracking-widest text-red-600">
             {inv.status === "DRAFT" ? "Draft: not posted" : inv.status}

@@ -16,6 +16,7 @@ import { approveReinvoiceOverride } from "@/actions/sales-returns";
 import { approveCreditOverride } from "@/actions/credit";
 import { isCreditBlock } from "@/lib/credit";
 import CreditNotice from "@/components/sales/CreditNotice";
+import SendInvoice from "@/components/sales/SendInvoice";
 import { formatCurrency, formatDate, cn } from "@/lib/utils";
 import { resolvePlaceOfSupply, expectedInterstate, supplyTypeMismatch } from "@/lib/gst";
 
@@ -532,6 +533,7 @@ export default function SalesInvoicesClient({
                             className="ml-1 inline-flex items-center rounded p-1 text-ink-muted hover:bg-surface-subtle hover:text-ink">
                             <Printer className="w-4 h-4" />
                           </Link>
+                          {inv.status === "POSTED" && <SendInvoice invoiceId={inv.id} invoiceNumber={inv.invoice_number} />}
                         </td>
                       </tr>
                     );
