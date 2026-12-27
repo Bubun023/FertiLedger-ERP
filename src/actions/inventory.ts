@@ -2,6 +2,7 @@
 
 import { createClient } from '@/lib/supabase/server';
 import { getUserContext, writeAuditLog } from '@/actions/context';
+import { amendEntry, type EditOf } from '@/lib/entries-server';
 import { revalidatePath } from 'next/cache';
 
 // ─── Types ────────────────────────────────────────────────────
@@ -65,6 +66,8 @@ export type StockAdjustment = {
   qty_after: number;
   notes: string | null;
   created_at: string;
+  status: string;
+  cancelled_at: string | null; cancelled_by_name: string | null; cancel_reason: string | null; corrected_at: string | null;
   products?: { product_name: string; product_code: string };
   inventory_batches?: { batch_no: string } | null;
   locations?: { location_name: string } | null;
@@ -214,11 +217,23 @@ export async function createStockAdjustment(payload: {
   reason: string;
   qty_adjustment: number;
   notes?: string;
-}) {
+}, edit?: EditOf): Promise<{ data?: { adjustment_no: string } & Partial<StockAdjustment>; error?: string }> {
   const supabase = createClient();
   const ctx = await getUserContext();
 
   if (!payload.location_id) return { error: 'Select the location whose stock is being adjusted.' };
+
+  if (edit) {
+    try {
+      const r = await amendEntry('stock_adjustments', edit, {
+        adjustment_date: payload.adjustment_date, product_id: payload.product_id, batch_id: payload.batch_id || null, location_id: payload.location_id,
+        reason: payload.reason, qty_adjustment: payload.qty_adjustment, notes: payload.notes ?? null }, null);
+      revalidatePath('/', 'layout');
+      return { data: { adjustment_no: r.number } };
+    } catch (e) {
+      return { error: e instanceof Error ? e.message : 'Could not save the correction' };
+    }
+  }
 
   const { data, error } = await supabase.rpc('post_stock_adjustment', {
     p_organisation_id: ctx.organisationId,

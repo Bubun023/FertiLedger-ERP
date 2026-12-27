@@ -60,6 +60,12 @@ export default function LookupSelect({
   );
 }
 
+/** While an entry is corrected: what it holds stays choosable although it is archived or out of stock by now. */
+export function keepOptions(options: LookupOption[], held: (LookupOption | null | undefined | false)[]): LookupOption[] {
+  const extra = held.filter((h): h is LookupOption => !!h && !!h.value && !options.some((o) => o.value === h.value));
+  return extra.length ? [...extra.filter((h, i) => extra.findIndex((x) => x.value === h.value) === i), ...options] : options;
+}
+
 // ── option builders shared by the forms ─────────────────────────
 type P = { id: string; name: string; code: string | null; gstin: string | null; approval?: string; search?: string };
 export const partyOptions = (rows: P[]): LookupOption[] =>

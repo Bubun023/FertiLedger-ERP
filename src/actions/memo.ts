@@ -4,6 +4,7 @@ import { createClient } from "@/lib/supabase/server";
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import { calcMemoLine, isMemoError } from "@/lib/memo";
+import { amendEntry, type EditOf } from "@/lib/entries-server";
 import { getUserContext, writeAuditLog } from "./context";
 
 // ─── Types ────────────────────────────────────────────────────
@@ -35,6 +36,7 @@ export interface MemoPurchase {
   memo_no: string;
   memo_date: string;
   status: "DRAFT" | "POSTED" | "CANCELLED";
+  cancelled_at: string | null; cancelled_by_name: string | null; cancel_reason: string | null; corrected_at: string | null;
   supplier_ref: string;
   narration: string | null;
   total_value: number;
@@ -185,6 +187,8 @@ export async function getMatchCandidates(supplierId: string): Promise<MatchInvoi
 // ─── Create / post a memo ─────────────────────────────────────
 
 const LineSchema = z.object({
+  /** the stored line, when a memo is corrected */
+  id:               z.string().uuid().optional(),
   product_id:       z.string().uuid("Select a product"),
   qty:              z.number().positive("Quantity must be greater than 0"),
   free_qty:         z.number().min(0).default(0),
@@ -205,7 +209,8 @@ const MemoSchema = z.object({
 });
 export type CreateMemoInput = z.input<typeof MemoSchema>;
 
-export async function createMemoPurchase(input: CreateMemoInput) {
+/** A new DRAFT memo; with `edit` the stored one is corrected instead. */
+export async function createMemoPurchase(input: CreateMemoInput, edit?: EditOf) {
   const p = MemoSchema.safeParse(input);
   if (!p.success) return { success: false as const, error: p.error.issues[0]?.message ?? "Invalid input" };
   const d = p.data;
@@ -224,6 +229,19 @@ export async function createMemoPurchase(input: CreateMemoInput) {
   if (pErr) return { success: false as const, error: pErr.message };
   const uom = new Map((prods ?? []).map((x) => [x.id, x.unit_of_measure as string]));
   if (d.lines.some((l) => !uom.has(l.product_id))) return { success: false as const, error: "A selected product was not found" };
+
+  if (edit) {
+    try {
+      const r = await amendEntry("memo_purchases", edit,
+        { memo_date: d.memo_date, supplier_id: d.supplier_id, received_at_location: d.received_at_location, supplier_ref: d.supplier_ref, narration: d.narration || null },
+        // batch dates are not on the form: a line that is sent without them keeps what is stored
+        d.lines.map((l) => ({ ...l, batch_number: l.batch_number || null, unit_of_measure: uom.get(l.product_id)! })));
+      revalidatePath("/", "layout");
+      return { success: true as const, memoNo: r.number };
+    } catch (e) {
+      return { success: false as const, error: e instanceof Error ? e.message : "Could not save the correction" };
+    }
+  }
 
   // MEMO-<year>-<nnnnn>, retried if two people save at once
   const year = d.memo_date.slice(0, 4);
@@ -267,18 +285,6 @@ export async function postMemoPurchase(memoId: string) {
   if (error) return { success: false as const, error: error.message };
   await writeAuditLog({ ctx, action: "POST", tableName: "memo_purchases", recordId: memoId, newValues: { status: "POSTED" } });
   revalidatePath("/purchases/memo"); revalidatePath("/inventory/ledger"); revalidatePath("/inventory/batches");
-  return { success: true as const };
-}
-
-export async function cancelMemoDraft(memoId: string) {
-  const supabase = createClient();
-  const ctx = await getUserContext();
-  const { data, error } = await supabase.from("memo_purchases").update({ status: "CANCELLED" })
-    .eq("id", memoId).eq("tenant_id", ctx.tenantId).eq("status", "DRAFT").select("id");
-  if (error) return { success: false as const, error: error.message };
-  if (!data?.length) return { success: false as const, error: "Only a draft memo can be cancelled" };
-  await writeAuditLog({ ctx, action: "CANCEL", tableName: "memo_purchases", recordId: memoId });
-  revalidatePath("/purchases/memo");
   return { success: true as const };
 }
 

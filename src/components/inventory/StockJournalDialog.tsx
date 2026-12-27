@@ -6,7 +6,8 @@ import { X, Plus, Trash2, ArrowRightLeft } from "lucide-react";
 import { formatCurrency } from "@/lib/utils";
 import { journalOutValue, journalInUnitCost } from "@/lib/memo";
 import { createStockJournal } from "@/actions/stock-journals";
-import type { JournalStockBatch } from "@/actions/stock-journals";
+import type { JournalStockBatch, StockJournalRow } from "@/actions/stock-journals";
+import { correctedToast, EditBanner, type EntryEdit } from "@/components/entries/useEntryEdit";
 
 export type JournalLookups = {
   locations: { id: string; name: string }[];
@@ -30,16 +31,35 @@ const today = () => new Date().toISOString().slice(0, 10);
  * out is carried onto the incoming batches, so the Stock account does not change. Typical use: the supplier
  * billed product B but physically delivered product A - take B out, bring A in.
  */
-export default function StockJournalDialog({ lookups, prefill, onClose, onDone }: {
-  lookups: JournalLookups; prefill?: JournalPrefill; onClose: () => void; onDone: (journalNo: string) => void;
+export default function StockJournalDialog({ lookups: given, prefill, edit, row, onClose, onDone }: {
+  lookups: JournalLookups; prefill?: JournalPrefill;
+  /** set when a posted journal is corrected; `row` = that journal as listed */
+  edit?: EntryEdit; row?: StockJournalRow; onClose: () => void; onDone: (journalNo: string) => void;
 }) {
-  const [date, setDate] = useState(today());
-  const [locationId, setLocationId] = useState(prefill?.locationId ?? "");
-  const [reason, setReason] = useState(prefill?.reason ?? "");
-  const [outLines, setOutLines] = useState<{ batchId: string; qty: string }[]>(
-    prefill?.out?.length ? prefill.out.map((o) => ({ batchId: o.batchId, qty: String(o.qty) })) : [{ batchId: "", qty: "" }]);
-  const [inLines, setInLines] = useState<{ productId: string; qty: string; batchNumber: string; expiryDate: string }[]>(
-    prefill?.in?.length ? prefill.in.map((i) => ({ productId: i.productId, qty: String(i.qty), batchNumber: "", expiryDate: "" }))
+  const entry = edit?.entry ?? null, h = entry?.header;
+  // what the journal itself took out counts as available again, and its products stay choosable although archived by now
+  const lookups = useMemo<JournalLookups>(() => {
+    if (!row || !h) return given;
+    const stock = given.stock.map((s) => ({ ...s })), products = [...given.products], locations = [...given.locations];
+    if (row.location && !locations.some((l) => l.id === row.location!.id)) locations.unshift(row.location);
+    for (const l of row.lines) {
+      if (l.direction === "IN" && !products.some((p) => p.id === l.product_id)) products.unshift({ id: l.product_id, name: l.product?.name ?? "?", product_code: null });
+      if (l.direction !== "OUT" || !l.batch_id) continue;
+      const s = stock.find((x) => x.batch_id === l.batch_id && x.location_id === h.location_id);
+      if (s) s.qty += Number(l.qty);
+      else stock.push({ batch_id: l.batch_id, batch_number: l.batch?.batch_number ?? "?", product_id: l.product_id, product_name: l.product?.name ?? "?", location_id: h.location_id,
+                        qty: Number(l.qty), unit_cost: Number(l.unit_cost), expiry_date: null });
+    }
+    return { stock, products, locations };
+  }, [given, row, h]);
+  const [date, setDate] = useState<string>(h?.journal_date ?? today());
+  const [locationId, setLocationId] = useState<string>(h?.location_id ?? prefill?.locationId ?? "");
+  const [reason, setReason] = useState<string>(h?.reason ?? prefill?.reason ?? "");
+  const stored = (d: string) => (entry?.lines ?? []).filter((l) => l.direction === d);
+  const [outLines, setOutLines] = useState<{ id?: string; batchId: string; qty: string }[]>(
+    entry ? stored("OUT").map((l) => ({ id: l.id, batchId: l.batch_id, qty: String(Number(l.qty)) })) : prefill?.out?.length ? prefill.out.map((o) => ({ batchId: o.batchId, qty: String(o.qty) })) : [{ batchId: "", qty: "" }]);
+  const [inLines, setInLines] = useState<{ id?: string; productId: string; qty: string; batchNumber: string; expiryDate: string }[]>(
+    entry ? stored("IN").map((l) => ({ id: l.id, productId: l.product_id, qty: String(Number(l.qty)), batchNumber: l.batch_number ?? "", expiryDate: l.expiry_date ?? "" })) : prefill?.in?.length ? prefill.in.map((i) => ({ productId: i.productId, qty: String(i.qty), batchNumber: "", expiryDate: "" }))
       : [{ productId: "", qty: "", batchNumber: "", expiryDate: "" }]);
   const [pending, start] = useTransition();
 
@@ -68,15 +88,17 @@ export default function StockJournalDialog({ lookups, prefill, onClose, onDone }
   if (reason.trim().length < 3) problems.push("Give a reason");
 
   function save() {
+    const how = edit?.details();
+    if (how === null) return;
     start(async () => {
       const res = await createStockJournal({
         date, locationId, reason,
-        out: outLines.map((l) => ({ batchId: l.batchId, qty: Number(l.qty) })),
-        in: inLines.map((l) => ({ productId: l.productId, qty: Number(l.qty), batchNumber: l.batchNumber, expiryDate: l.expiryDate })),
+        out: outLines.map((l) => ({ id: l.id, batchId: l.batchId, qty: Number(l.qty) })),
+        in: inLines.map((l) => ({ id: l.id, productId: l.productId, qty: Number(l.qty), batchNumber: l.batchNumber, expiryDate: l.expiryDate })),
         memoSettlementId: prefill?.memoSettlementId, purchaseInvoiceId: prefill?.purchaseInvoiceId,
-      });
+      }, how);
       if (!res.success) { toast.error(res.error); return; }
-      toast.success(`Stock journal ${res.journalNo} posted.`);
+      if (how) correctedToast(res.journalNo); else toast.success(`Stock journal ${res.journalNo} posted.`);
       onDone(res.journalNo);
     });
   }
@@ -86,9 +108,10 @@ export default function StockJournalDialog({ lookups, prefill, onClose, onDone }
       <div className="fixed inset-0 bg-black/50 z-40" onClick={onClose} aria-hidden />
       <div className="fixed right-0 top-0 h-full w-full max-w-2xl bg-white z-50 shadow-xl p-6 overflow-y-auto space-y-4">
         <div className="flex items-center justify-between">
-          <h2 className="text-lg font-semibold flex items-center gap-2"><ArrowRightLeft className="w-5 h-5" />Stock journal</h2>
+          <h2 className="text-lg font-semibold flex items-center gap-2"><ArrowRightLeft className="w-5 h-5" />{entry ? "Correct stock journal" : "Stock journal"}</h2>
           <button onClick={onClose} className="p-1.5 hover:bg-surface-border rounded-lg" aria-label="Close"><X className="w-5 h-5" /></button>
         </div>
+        {edit && <EditBanner edit={edit} />}
         <p className="text-sm text-ink-muted">Moves stock between products without changing the value of your stock: what goes out is carried onto what comes in.</p>
 
         <div className="grid grid-cols-2 gap-3">
@@ -143,7 +166,7 @@ export default function StockJournalDialog({ lookups, prefill, onClose, onDone }
 
         {problems.length > 0 && <ul className="text-sm text-danger-600 list-disc ml-5">{problems.slice(0, 5).map((p) => <li key={p}>{p}</li>)}</ul>}
         <div className="flex gap-2 pt-1">
-          <button onClick={save} disabled={pending || problems.length > 0} className="btn-primary disabled:opacity-50">{pending ? "Posting…" : "Post stock journal"}</button>
+          <button onClick={save} disabled={pending || problems.length > 0} className="btn-primary disabled:opacity-50">{pending ? "Posting…" : entry ? "Save correction" : "Post stock journal"}</button>
           <button onClick={onClose} className="btn-ghost">Cancel</button>
         </div>
       </div>

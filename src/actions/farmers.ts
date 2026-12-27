@@ -290,23 +290,6 @@ export async function updateFarmer(id: string, _prev: FarmerFormState, formData:
   }
 }
 
-// ─── Archive Farmer (statutory records — never hard-delete) ──
-export async function archiveFarmer(id: string): Promise<FarmerFormState> {
-  try {
-    const supabase = createClient();
-    const ctx = await getUserContext();
-    const { error } = await supabase.from("farmers")
-      .update({ is_active: false, archived_at: new Date().toISOString(), updated_by: ctx.userId })
-      .eq("id", id).eq("tenant_id", ctx.tenantId);
-    if (error) throw new Error(error.message);
-    await writeAuditLog({ ctx, action: "ARCHIVE", tableName: "farmers", recordId: id });
-    revalidatePath("/master-data/farmers");
-    return { success: true };
-  } catch (err: unknown) {
-    return { error: dbErrorMessage(err, "Failed to archive farmer.") };
-  }
-}
-
 // ─── Get Farmers ──────────────────────────────────────────────
 // Never selects the encrypted / fingerprint columns (users cannot read them anyway).
 const FARMER_COLUMNS = [

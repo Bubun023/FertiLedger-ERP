@@ -298,48 +298,6 @@ function firstError(fe: Record<string, string[]>): string {
   return k ? `${k}: ${v?.[0] ?? "invalid"}` : "Check the form";
 }
 
-// ─── Archive Party ────────────────────────────────────────────
-export async function archiveParty(id: string): Promise<PartyFormState> {
-  try {
-    const supabase = createClient();
-    const ctx = await getUserContext();
-
-    const { error } = await supabase
-      .from("parties")
-      .update({ is_active: false, archived_at: new Date().toISOString(), updated_by: ctx.userId })
-      .eq("id", id).eq("tenant_id", ctx.tenantId);
-
-    if (error) throw new Error(error.message);
-
-    await writeAuditLog({ ctx, action: "ARCHIVE", tableName: "parties", recordId: id });
-    revalidatePath("/master-data/parties");
-    return { success: true };
-  } catch (err: unknown) {
-    return { error: dbErrorMessage(err, "Failed to archive party.") };
-  }
-}
-
-// ─── Restore Party ────────────────────────────────────────────
-export async function restoreParty(id: string): Promise<PartyFormState> {
-  try {
-    const supabase = createClient();
-    const ctx = await getUserContext();
-
-    const { error } = await supabase
-      .from("parties")
-      .update({ is_active: true, archived_at: null, updated_by: ctx.userId })
-      .eq("id", id).eq("tenant_id", ctx.tenantId);
-
-    if (error) throw new Error(error.message);
-
-    await writeAuditLog({ ctx, action: "RESTORE", tableName: "parties", recordId: id });
-    revalidatePath("/master-data/parties");
-    return { success: true };
-  } catch (err: unknown) {
-    return { error: dbErrorMessage(err, "Failed to restore party.") };
-  }
-}
-
 // ─── Get Parties ──────────────────────────────────────────────
 export type PartyLoa = {
   id: string; licence_type: "FERTILIZER" | "PESTICIDE" | "SEED"; licence_number: string;

@@ -5,14 +5,15 @@ import { getMemoPurchases, getPendingMemoLines, getPendingBySupplier } from "@/a
 import { getLogisticsFormLookups } from "@/actions/logistics";
 import { getJournalLookups } from "@/actions/stock-journals";
 import MemoPurchasesClient from "./MemoPurchasesClient";
+import { getMyEntryRights } from "@/actions/entries";
 
 export const metadata: Metadata = { title: "Memo Purchases — FertiLedger ERP" };
 export const dynamic = "force-dynamic";
 
 export default async function PurchaseMemoPage() {
   try { await getUserContext(); } catch { redirect("/login"); }
-  const [memos, pendingLines, pendingSuppliers, lookups, journalLookups] = await Promise.all([
-    getMemoPurchases(), getPendingMemoLines(), getPendingBySupplier(), getLogisticsFormLookups(), getJournalLookups(),
+  const [memos, pendingLines, pendingSuppliers, lookups, journalLookups, rights] = await Promise.all([
+    getMemoPurchases(), getPendingMemoLines(), getPendingBySupplier(), getLogisticsFormLookups(), getJournalLookups(), getMyEntryRights(),
   ]);
 
   return (
@@ -31,6 +32,7 @@ export default async function PurchaseMemoPage() {
         products={lookups.products as { id: string; name: string; product_code: string | null; unit_of_measure: string }[]}
         locations={lookups.locations.map((l) => ({ id: l.id, name: l.name }))}
         journalLookups={journalLookups}
+        right={rights.memo_purchases}
       />
     </div>
   );

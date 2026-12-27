@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { ENTRY_TYPES, cancelledText, defaultRight, entryChoices } from "@/lib/entries";
+import { ENTRY_TYPES, cancelledText, defaultRight, entryChoices, justAdded } from "@/lib/entries";
 
 const all = { edit: true, cancel: true, delete: true };
 
@@ -18,6 +18,23 @@ describe("entryChoices", () => {
   it("never edits credit and debit notes", () => {
     expect(entryChoices("credit_notes", "DRAFT", all).edit).toBe(false);
     expect(entryChoices("purchase_returns", "POSTED", all)).toEqual({ edit: false, cancel: true, delete: false });
+  });
+});
+
+describe("master data", () => {
+  it("archives, restores, and leaves the rest to the database", () => {
+    expect(entryChoices("parties", "ACTIVE", all)).toEqual({ edit: true, cancel: true, delete: true, restore: false });
+    expect(entryChoices("parties", "ARCHIVED", all)).toEqual({ edit: false, cancel: false, delete: true, restore: true });
+    expect(entryChoices("farmers", "ARCHIVED", { edit: true, cancel: false, delete: false }).restore).toBe(false);
+  });
+  it("lets a new record be finished for 30 minutes", () => {
+    const now = Date.parse("2026-12-27T10:00:00Z");
+    expect(justAdded("2026-12-27T09:31:00Z", now)).toBe(true);
+    expect(justAdded("2026-12-27T09:29:00Z", now)).toBe(false);
+    expect(justAdded(null, now)).toBe(false);
+  });
+  it("offers nothing on a challan that has arrived", () => {
+    expect(entryChoices("delivery_challans", "DELIVERED", all)).toEqual({ edit: false, cancel: false, delete: false });
   });
 });
 

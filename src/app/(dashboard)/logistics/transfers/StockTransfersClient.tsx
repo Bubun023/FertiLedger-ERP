@@ -1,6 +1,7 @@
 'use client';
 
-import { useState, useTransition } from 'react';
+import { Fragment, useState, useTransition } from 'react';
+import { useRouter } from 'next/navigation';
 import { toast } from 'sonner';
 import { cn } from '@/lib/utils';
 import { formatDate } from '@/lib/utils';
@@ -13,8 +14,12 @@ import {
   dispatchStockTransfer,
 } from '@/actions/logistics';
 import { ApproveTransferDialog, ReceiveTransferDialog } from '@/components/logistics/TransferDialogs';
+import EntryActions from '@/components/entries/EntryActions';
+import { useEntryEdit, correctedToast, EditBanner, EntryNote } from '@/components/entries/useEntryEdit';
+import type { EntryRight } from '@/lib/entries';
+import type { EntryEdit } from '@/components/entries/useEntryEdit';
 import type { FormLookups } from '@/actions/lookups';
-import LookupSelect, { partyOptions, locationOptions, productOptions, batchOptions } from '@/components/forms/LookupSelect';
+import LookupSelect, { keepOptions, partyOptions, locationOptions, productOptions, batchOptions } from '@/components/forms/LookupSelect';
 
 // ─── Types ──────────────────────────────────────────────────────────────────
 type TransferItem = {
@@ -25,6 +30,8 @@ type TransferItem = {
   requested_qty: number;
   dispatched_qty: number | null;
   received_qty: number | null;
+  damaged_qty: number | null;
+  shortage_qty: number | null;
   unit_cost: number;
   product: { id: string; name: string; product_code: string } | null;
   batch: { id: string; batch_number: string; expiry_date: string | null } | null;
@@ -32,6 +39,7 @@ type TransferItem = {
 
 type Transfer = {
   id: string;
+  cancelled_at: string | null; cancelled_by_name: string | null; cancel_reason: string | null; corrected_at: string | null;
   transfer_no: string;
   transfer_date: string;
   transfer_type: string;
@@ -54,6 +62,10 @@ type Transfer = {
 
 // ─── Line item for new transfer form ────────────────────────────────────────
 type FormLine = {
+  /** the stored item, when a transfer is corrected */
+  id?: string;
+  damaged?: number;
+  short?: number;
   product_id: string;
   source_batch_id: string;
   unit_of_measure: string;
@@ -99,13 +111,16 @@ function TypeBadge({ type }: { type: string }) {
 
 // ─── Main Component ──────────────────────────────────────────────────────────
 export default function StockTransfersClient({
-  initialData,
+  initialData: transfers,
   lookups,
+  right,
 }: {
   initialData: Transfer[];
   lookups: FormLookups;
+  right: EntryRight;
 }) {
-  const [transfers, setTransfers] = useState<Transfer[]>(initialData);
+  const router = useRouter();
+  const edit = useEntryEdit('stock_transfers');
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('ALL');
   const [search, setSearch] = useState('');
   const [showSlide, setShowSlide] = useState(false);
@@ -134,9 +149,7 @@ export default function StockTransfersClient({
       const res = await dispatchStockTransfer(id);
       if (res.success) {
         toast.success(`Transfer ${transferNo} dispatched. Stock OUT recorded.`);
-        setTransfers((prev) =>
-          prev.map((t) => (t.id === id ? { ...t, status: 'IN_TRANSIT' } : t))
-        );
+        router.refresh();
       } else {
         toast.error(res.error ?? 'Failed to dispatch');
       }
@@ -235,9 +248,8 @@ export default function StockTransfersClient({
             </thead>
             <tbody>
               {filtered.map((t) => (
-                <>
+                <Fragment key={t.id}>
                   <tr
-                    key={t.id}
                     className="cursor-pointer hover:bg-surface-subtle"
                     onClick={() => setExpandedId(expandedId === t.id ? null : t.id)}
                   >
@@ -264,9 +276,9 @@ export default function StockTransfersClient({
                     <td className="text-center">
                       <span className="badge badge-info">{t.items.length}</span>
                     </td>
-                    <td><StatusBadge status={t.status} /></td>
+                    <td><StatusBadge status={t.status} /><EntryNote row={t} /></td>
                     <td onClick={(e) => e.stopPropagation()}>
-                      <div className="flex gap-2">
+                      <div className="flex items-center gap-2">
                         {t.status === 'DRAFT' && isCnf(t) && (
                           <button
                             onClick={() => setApproving(t)}
@@ -306,11 +318,13 @@ export default function StockTransfersClient({
                           />
                           Items
                         </button>
+                        <EntryActions type="stock_transfers" id={t.id} number={t.transfer_no} status={t.status} right={right} busy={edit.opening}
+                          onEdit={() => edit.open(t.id, () => setShowSlide(true))} />
                       </div>
                     </td>
                   </tr>
                   {expandedId === t.id && (
-                    <tr key={`${t.id}-exp`} className="bg-surface-subtle">
+                    <tr className="bg-surface-subtle">
                       <td colSpan={9} className="px-4 py-3">
                         <div className="text-xs font-semibold text-ink-faint uppercase tracking-wider mb-2">
                           Transfer Items
@@ -326,7 +340,8 @@ export default function StockTransfersClient({
                                 <th className="pb-1 pr-4">UoM</th>
                                 <th className="pb-1 pr-4">Requested</th>
                                 <th className="pb-1 pr-4">Dispatched</th>
-                                <th className="pb-1">Received</th>
+                                <th className="pb-1 pr-4">Received</th>
+                                <th className="pb-1">Damaged / short</th>
                               </tr>
                             </thead>
                             <tbody>
@@ -344,7 +359,8 @@ export default function StockTransfersClient({
                                   <td className="py-1 pr-4">{item.unit_of_measure}</td>
                                   <td className="py-1 pr-4">{item.requested_qty}</td>
                                   <td className="py-1 pr-4">{item.dispatched_qty ?? '—'}</td>
-                                  <td className="py-1">{item.received_qty ?? '—'}</td>
+                                  <td className="py-1 pr-4">{item.received_qty ?? '—'}</td>
+                                  <td className="py-1">{Number(item.damaged_qty) || Number(item.shortage_qty) ? `${Number(item.damaged_qty)} / ${Number(item.shortage_qty)}` : '—'}</td>
                                 </tr>
                               ))}
                             </tbody>
@@ -360,7 +376,7 @@ export default function StockTransfersClient({
                       </td>
                     </tr>
                   )}
-                </>
+                </Fragment>
               ))}
             </tbody>
           </table>
@@ -372,26 +388,24 @@ export default function StockTransfersClient({
         <ApproveTransferDialog
           transfer={approving}
           onClose={() => setApproving(null)}
-          onDone={() => { setTransfers((p) => p.map((x) => (x.id === approving.id ? { ...x, status: 'APPROVED' } : x))); setApproving(null); }}
+          onDone={() => { setApproving(null); router.refresh(); }}
         />
       )}
       {receiving && (
         <ReceiveTransferDialog
           transfer={receiving}
           onClose={() => setReceiving(null)}
-          onDone={() => { setTransfers((p) => p.map((x) => (x.id === receiving.id ? { ...x, status: 'RECEIVED' } : x))); setReceiving(null); }}
+          onDone={() => { setReceiving(null); router.refresh(); }}
         />
       )}
 
       {showSlide && (
         <NewTransferSlideOver
           lookups={lookups}
-          onClose={() => setShowSlide(false)}
-          onCreated={(t) => {
-            setTransfers((prev) => [t as Transfer, ...prev]);
-            setShowSlide(false);
-            toast.success(`Transfer ${t.transfer_no} created.`);
-          }}
+          edit={edit}
+          row={transfers.find((t) => t.id === edit.entry?.id)}
+          onClose={() => { setShowSlide(false); edit.close(); }}
+          onDone={() => { setShowSlide(false); edit.close(); router.refresh(); }}
         />
       )}
     </div>
@@ -401,16 +415,26 @@ export default function StockTransfersClient({
 // ─── New Transfer Slide-Over ─────────────────────────────────────────────────
 function NewTransferSlideOver({
   lookups,
+  edit,
+  row,
   onClose,
-  onCreated,
+  onDone,
 }: {
   lookups: FormLookups;
+  edit: EntryEdit;
+  /** the transfer being corrected, as listed (its names) */
+  row?: Transfer;
   onClose: () => void;
-  onCreated: (t: { id: string; transfer_no: string; [k: string]: unknown }) => void;
+  onDone: () => void;
 }) {
+  const h = edit.entry?.header, received = edit.entry?.status === 'RECEIVED';
+  const text = (k: string) => (h?.[k] as string | null) ?? '';
   const [isPending, startTransition] = useTransition();
   const [error, setError] = useState('');
-  const [lines, setLines] = useState<FormLine[]>([
+  const [lines, setLines] = useState<FormLine[]>(edit.entry ? edit.entry.lines.map((l) => ({
+    id: l.id, product_id: l.product_id, source_batch_id: l.source_batch_id ?? '', unit_of_measure: l.unit_of_measure, requested_qty: Number(l.requested_qty),
+    unit_cost: Number(l.unit_cost ?? 0), remarks: l.remarks ?? '', damaged: Number(l.damaged_qty ?? 0), short: Number(l.shortage_qty ?? 0),
+  })) : [
     { product_id: '', source_batch_id: '', unit_of_measure: '', requested_qty: 1, unit_cost: 0, remarks: '' },
   ]);
 
@@ -428,8 +452,10 @@ function NewTransferSlideOver({
   function updateLine(i: number, field: keyof FormLine, value: string | number) {
     setLines((l) => l.map((row, idx) => (idx === i ? { ...row, [field]: value } : row)));
   }
-  const [sourceId, setSourceId] = useState('');
-  const locOpts = locationOptions(lookups.locations);
+  const [sourceId, setSourceId] = useState(text('source_location_id'));
+  const [destId, setDestId] = useState(text('destination_location_id'));
+  const locOpts = keepOptions(locationOptions(lookups.locations), [row?.source_location, row?.destination_location].map((l) => l && { value: l.id, label: l.name }));
+  const products = keepOptions(productOptions(lookups.products), (row?.items ?? []).map((i) => i.product && { value: i.product.id, label: i.product.name }));
   function pickProduct(i: number, productId: string) {
     const p = lookups.products.find((x) => x.id === productId);
     setLines((l) => l.map((row, idx) => idx !== i ? row : { ...row, product_id: productId, source_batch_id: '', unit_of_measure: p?.uom ?? row.unit_of_measure }));
@@ -439,7 +465,8 @@ function NewTransferSlideOver({
     setLines((l) => l.map((row, idx) => idx !== i ? row : { ...row, source_batch_id: batchId, unit_cost: b ? b.cost : row.unit_cost }));
   }
   const batchesFor = (productId: string) =>
-    batchOptions(lookups.batches.filter((b) => b.productId === productId && (!sourceId || b.locationId === sourceId)));
+    keepOptions(batchOptions(lookups.batches.filter((b) => b.productId === productId && (!sourceId || b.locationId === sourceId))),
+      sourceId === row?.source_location_id ? (row?.items ?? []).map((i) => i.product_id === productId && i.batch && { value: i.batch.id, label: i.batch.batch_number, hint: 'on this transfer' }) : []);
 
   function handleSubmit(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
@@ -464,6 +491,8 @@ function NewTransferSlideOver({
       eway_bill_no: String(fd.get('eway_bill_no') ?? '') || null,
       remarks: String(fd.get('remarks') ?? '') || null,
       items: lines.map((l) => ({
+        id: l.id,
+        ...(received ? { damaged_qty: l.damaged ?? 0, shortage_qty: l.short ?? 0 } : {}),
         product_id: l.product_id,
         source_batch_id: l.source_batch_id,
         unit_of_measure: l.unit_of_measure,
@@ -474,12 +503,12 @@ function NewTransferSlideOver({
     };
 
     startTransition(async () => {
-      const res = await createStockTransfer(input);
-      if (res.success && res.data) {
-        onCreated(res.data as { id: string; transfer_no: string });
-      } else {
-        setError(res.error ?? 'Failed to create transfer');
-      }
+      const how = edit.details();
+      if (how === null) return;
+      const res = await createStockTransfer(input, how);
+      if (!res.success) { setError(res.error ?? 'Failed to save the transfer'); return; }
+      if (how) correctedToast(edit.entry?.number); else toast.success(`Transfer ${input.transfer_no.trim().toUpperCase()} created.`);
+      onDone();
     });
   }
 
@@ -496,7 +525,7 @@ function NewTransferSlideOver({
         {/* Header */}
         <div className="flex items-center justify-between px-6 py-4 border-b border-surface-border bg-surface-subtle shrink-0">
           <div>
-            <h2 className="text-base font-semibold text-navy-950">New Stock Transfer</h2>
+            <h2 className="text-base font-semibold text-navy-950">{edit.entry ? 'Correct Stock Transfer' : 'New Stock Transfer'}</h2>
             <p className="text-xs text-ink-muted mt-0.5">
               Move stock between locations — dispatch creates a TRANSFER OUT stock ledger entry.
             </p>
@@ -509,6 +538,7 @@ function NewTransferSlideOver({
         {/* Body */}
         <form onSubmit={handleSubmit} className="flex-1 overflow-y-auto">
           <div className="px-6 py-5 space-y-6">
+            <EditBanner edit={edit} />
             {error && (
               <div className="flex items-center gap-2 p-3 bg-red-50 border border-red-200 rounded-lg text-sm text-red-700">
                 <AlertCircle className="w-4 h-4 shrink-0" />
@@ -524,15 +554,15 @@ function NewTransferSlideOver({
               <div className="grid grid-cols-2 gap-4">
                 <div>
                   <label className="form-label">Transfer No *</label>
-                  <input name="transfer_no" className="form-input" placeholder="STK-2025-001" required />
+                  <input name="transfer_no" className="form-input" placeholder="STK-2025-001" required defaultValue={text('transfer_no')} readOnly={!!h} />
                 </div>
                 <div>
                   <label className="form-label">Transfer Date *</label>
-                  <input name="transfer_date" type="date" className="form-input" defaultValue={new Date().toISOString().split('T')[0]} required />
+                  <input name="transfer_date" type="date" className="form-input" defaultValue={text('transfer_date') || new Date().toISOString().split('T')[0]} required />
                 </div>
                 <div className="col-span-2">
                   <label className="form-label">Transfer Type *</label>
-                  <select name="transfer_type" className="form-input" required>
+                  <select name="transfer_type" className="form-input" required defaultValue={text('transfer_type') || undefined}>
                     {TRANSFER_TYPES.map((t) => (
                       <option key={t.value} value={t.value}>{t.label}</option>
                     ))}
@@ -545,23 +575,24 @@ function NewTransferSlideOver({
                 </div>
                 <div>
                   <label className="form-label">Destination Location *</label>
-                  <LookupSelect name="destination_location_id" required options={locOpts.filter((o) => o.value !== sourceId)} placeholder="To…" />
+                  <LookupSelect name="destination_location_id" required value={destId} onChange={setDestId} options={locOpts.filter((o) => o.value !== sourceId)} placeholder="To…" />
                 </div>
                 <div>
                   <label className="form-label">C&amp;F Agent</label>
-                  <LookupSelect name="cf_agent_id" options={partyOptions(lookups.parties.filter((p) => p.isCfAgent))} placeholder="If applicable" />
+                  <LookupSelect name="cf_agent_id" defaultValue={text('cf_agent_id')}
+                    options={keepOptions(partyOptions(lookups.parties.filter((p) => p.isCfAgent)), [{ value: text('cf_agent_id'), label: 'Agent on this transfer' }])} placeholder="If applicable" />
                 </div>
                 <div>
                   <label className="form-label">C&amp;F Withdrawal Req No</label>
-                  <input name="cnf_withdrawal_req_no" className="form-input" placeholder="WDL-2025-001" />
+                  <input name="cnf_withdrawal_req_no" defaultValue={text('cnf_withdrawal_req_no')} className="form-input" placeholder="WDL-2025-001" />
                 </div>
                 <div>
                   <label className="form-label">C&amp;F Company Approval Ref</label>
-                  <input name="cnf_company_approval_ref" className="form-input" placeholder="Approval reference" />
+                  <input name="cnf_company_approval_ref" defaultValue={text('cnf_company_approval_ref')} className="form-input" placeholder="Approval reference" />
                 </div>
                 <div>
                   <label className="form-label">C&amp;F Delivery Order No</label>
-                  <input name="cnf_delivery_order_no" className="form-input" placeholder="DO-2025-001" />
+                  <input name="cnf_delivery_order_no" defaultValue={text('cnf_delivery_order_no')} className="form-input" placeholder="DO-2025-001" />
                 </div>
               </div>
             </section>
@@ -574,31 +605,32 @@ function NewTransferSlideOver({
               <div className="grid grid-cols-2 gap-4">
                 <div>
                   <label className="form-label">Transporter</label>
-                  <LookupSelect name="transporter_id" options={lookups.transporters.map((t) => ({ value: t.id, label: t.name, hint: t.code }))} placeholder="Optional" />
+                  <LookupSelect name="transporter_id" defaultValue={text('transporter_id')}
+                    options={keepOptions(lookups.transporters.map((t) => ({ value: t.id, label: t.name, hint: t.code })), [row?.transporter && { value: row.transporter.id, label: row.transporter.legal_name }])} placeholder="Optional" />
                 </div>
                 <div>
                   <label className="form-label">Vehicle No</label>
-                  <input name="vehicle_no" className="form-input" placeholder="MH-01-AB-1234" />
+                  <input name="vehicle_no" defaultValue={text('vehicle_no')} className="form-input" placeholder="MH-01-AB-1234" />
                 </div>
                 <div>
                   <label className="form-label">Driver Name</label>
-                  <input name="driver_name" className="form-input" placeholder="Driver name" />
+                  <input name="driver_name" defaultValue={text('driver_name')} className="form-input" placeholder="Driver name" />
                 </div>
                 <div>
                   <label className="form-label">Driver Mobile</label>
-                  <input name="driver_mobile" className="form-input" placeholder="+91 98765 43210" />
+                  <input name="driver_mobile" defaultValue={text('driver_mobile')} className="form-input" placeholder="+91 98765 43210" />
                 </div>
                 <div>
                   <label className="form-label">LR / RR No</label>
-                  <input name="lr_rr_no" className="form-input" placeholder="Lorry receipt number" />
+                  <input name="lr_rr_no" defaultValue={text('lr_rr_no')} className="form-input" placeholder="Lorry receipt number" />
                 </div>
                 <div>
                   <label className="form-label">E-Way Bill No</label>
-                  <input name="eway_bill_no" className="form-input font-mono" placeholder="EWB-XXXXXXXXXXXXXXXX" />
+                  <input name="eway_bill_no" defaultValue={text('eway_bill_no')} className="form-input font-mono" placeholder="EWB-XXXXXXXXXXXXXXXX" />
                 </div>
                 <div className="col-span-2">
                   <label className="form-label">Remarks</label>
-                  <textarea name="remarks" className="form-input" rows={2} placeholder="Any additional notes…" />
+                  <textarea name="remarks" defaultValue={text('remarks')} className="form-input" rows={2} placeholder="Any additional notes…" />
                 </div>
               </div>
             </section>
@@ -632,7 +664,7 @@ function NewTransferSlideOver({
                       <div>
                         <label className="form-label text-xs">Product *</label>
                         <LookupSelect required value={line.product_id} onChange={(v) => pickProduct(i, v)}
-                          options={productOptions(lookups.products)} placeholder="Choose product…" className="form-input text-xs" />
+                          options={products} placeholder="Choose product…" className="form-input text-xs" />
                       </div>
                       <div>
                         <label className="form-label text-xs">Batch *</label>
@@ -666,7 +698,7 @@ function NewTransferSlideOver({
                         <input
                           type="number"
                           min={0}
-                          step={0.01}
+                          step="any"
                           value={line.unit_cost}
                           onChange={(e) => updateLine(i, 'unit_cost', Number(e.target.value))}
                           className="form-input text-sm"
@@ -681,6 +713,12 @@ function NewTransferSlideOver({
                           placeholder="Optional"
                         />
                       </div>
+                      {received && ([['damaged', 'Damaged on the way'], ['short', 'Short on arrival']] as const).map(([k, label]) => (
+                        <div key={k}>
+                          <label className="form-label text-xs" htmlFor={`${k}-${i}`}>{label}</label>
+                          <input id={`${k}-${i}`} type="number" min={0} step={0.001} value={line[k] ?? 0} onChange={(e) => updateLine(i, k, Number(e.target.value))} className="form-input text-sm" />
+                        </div>
+                      ))}
                     </div>
                   </div>
                 ))}
@@ -699,7 +737,7 @@ function NewTransferSlideOver({
               className="btn-primary flex items-center gap-2"
             >
               <Truck className={cn('w-4 h-4', isPending && 'animate-spin')} />
-              {isPending ? 'Creating…' : 'Create Transfer'}
+              {isPending ? 'Saving…' : edit.entry ? 'Save correction' : 'Create Transfer'}
             </button>
           </div>
         </form>

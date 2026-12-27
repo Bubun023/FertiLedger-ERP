@@ -52,11 +52,12 @@ export function EditBanner({ edit }: { edit: EntryEdit }) {
     <div className="space-y-2 rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900">
       <p className="flex items-start gap-2"><Pencil className="mt-0.5 h-4 w-4 shrink-0" />
         <span>Correcting <b className="font-mono">{edit.entry.number}</b>. {edit.posted
-          ? "It keeps its number; stock and accounts follow the corrected figures. The Audit Log keeps the old and the new values."
+          ? edit.entry.status === "APPROVED" ? "It keeps its number and goes back to draft, because it was approved with the old figures: approve it again before the goods leave."
+            : "It keeps its number; stock and accounts follow the corrected figures. The Audit Log keeps the old and the new values."
           : "It is not posted yet, so nothing in stock or accounts changes."}</span></p>
       {edit.entry.blocker && (
         <p className="flex items-start gap-2 font-medium"><AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
-          <span>Goods, amounts and party can no longer be changed: {edit.entry.blocker}. Remarks, references and payment terms still can.</span></p>
+          <span>Goods, amounts and party can no longer be changed: {edit.entry.blocker}. Remarks and references still can.</span></p>
       )}
       {edit.posted && (
         <div>

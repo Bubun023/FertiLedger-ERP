@@ -285,39 +285,6 @@ export async function updateProduct(
   }
 }
 
-// ─── Archive / Restore ────────────────────────────────────────
-export async function archiveProduct(id: string): Promise<ProductFormState> {
-  try {
-    const supabase = createClient();
-    const ctx = await getUserContext();
-    const { error } = await supabase.from("products")
-      .update({ is_active: false, archived_at: new Date().toISOString(), updated_by: ctx.userId })
-      .eq("id", id).eq("tenant_id", ctx.tenantId);
-    if (error) throw new Error(error.message);
-    await writeAuditLog({ ctx, action: "ARCHIVE", tableName: "products", recordId: id });
-    revalidatePath("/master-data/products");
-    return { success: true };
-  } catch (err: unknown) {
-    return { error: dbErrorMessage(err, "Failed to archive product.") };
-  }
-}
-
-export async function restoreProduct(id: string): Promise<ProductFormState> {
-  try {
-    const supabase = createClient();
-    const ctx = await getUserContext();
-    const { error } = await supabase.from("products")
-      .update({ is_active: true, archived_at: null, updated_by: ctx.userId })
-      .eq("id", id).eq("tenant_id", ctx.tenantId);
-    if (error) throw new Error(error.message);
-    await writeAuditLog({ ctx, action: "RESTORE", tableName: "products", recordId: id });
-    revalidatePath("/master-data/products");
-    return { success: true };
-  } catch (err: unknown) {
-    return { error: dbErrorMessage(err, "Failed to restore product.") };
-  }
-}
-
 // ─── Get Products ─────────────────────────────────────────────
 export async function getProducts(includeArchived = false) {
   try {

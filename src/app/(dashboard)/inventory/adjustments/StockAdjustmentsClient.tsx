@@ -1,13 +1,19 @@
 'use client';
 
 import { useState, useTransition } from 'react';
-import { createStockAdjustment, getBatchesForProduct, getStockAdjustments } from '@/actions/inventory';
+import { useRouter } from 'next/navigation';
+import { createStockAdjustment, getBatchesForProduct } from '@/actions/inventory';
 import type { StockAdjustment } from '@/actions/inventory';
+import EntryActions from '@/components/entries/EntryActions';
+import { useEntryEdit, EditBanner, EntryNote } from '@/components/entries/useEntryEdit';
+import type { EntryRight } from '@/lib/entries';
+import { istToday } from '@/lib/daily-work';
 
 type Props = {
   initialRows: StockAdjustment[];
   products:    { id: string; product_name: string; product_code: string }[];
   locations:   { id: string; location_name: string }[];
+  right:       EntryRight;
 };
 
 const REASONS = [
@@ -28,10 +34,12 @@ const REASON_COLORS: Record<string, string> = {
   OTHER:        'bg-slate-100 text-slate-700',
 };
 
-const today = new Date().toISOString().split('T')[0];
-
-export default function StockAdjustmentsClient({ initialRows, products, locations }: Props) {
-  const [rows, setRows] = useState<StockAdjustment[]>(initialRows);
+export default function StockAdjustmentsClient({ initialRows: rows, products: productRows, locations: locationRows, right }: Props) {
+  const router = useRouter();
+  const edit = useEntryEdit('stock_adjustments');
+  const row = rows.find((r) => r.id === edit.entry?.id);
+  const products = row?.products && !productRows.some((p) => p.id === row.product_id) ? [{ id: row.product_id, ...row.products }, ...productRows] : productRows;
+  const locations = row?.locations && row.location_id && !locationRows.some((l) => l.id === row.location_id) ? [{ id: row.location_id, ...row.locations }, ...locationRows] : locationRows;
   const [showForm, setShowForm] = useState(false);
   const [isPending, startTransition] = useTransition();
   const [error, setError]     = useState('');
@@ -39,23 +47,34 @@ export default function StockAdjustmentsClient({ initialRows, products, location
   const [batches, setBatches] = useState<{ id: string; batch_no: string; expiry_date: string | null; current_qty: number }[]>([]);
 
   // Form state
-  const [form, setForm] = useState({
-    adjustment_date: today,
+  const empty = {
+    adjustment_date: istToday(),
     product_id:      '',
     location_id:     '',
     batch_id:        '',
     reason:          'RECOUNT',
     qty_adjustment:  '',
     notes:           '',
-  });
+  };
+  const [form, setForm] = useState(empty);
+
+  function loadBatches(product: string) {
+    setBatches([]);
+    if (product) getBatchesForProduct(product).then(b => setBatches(b as typeof batches)).catch(() => setBatches([]));
+  }
+  function close() { setShowForm(false); setError(''); setForm(empty); setBatches([]); edit.close(); }
+  function openEdit(id: string) {
+    setError(''); setSuccess('');
+    edit.open(id, ({ header: h }) => {
+      setForm({ adjustment_date: h.adjustment_date, product_id: h.product_id, location_id: h.location_id ?? '', batch_id: h.batch_id ?? '', reason: h.reason, qty_adjustment: String(Number(h.qty_adjustment)), notes: h.notes ?? '' });
+      loadBatches(h.product_id); setShowForm(true); window.scrollTo({ top: 0, behavior: 'smooth' });
+    });
+  }
 
   function handleChange(e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>) {
     const { name, value } = e.target;
     setForm(prev => ({ ...prev, [name]: value, ...(name === 'product_id' ? { batch_id: '' } : {}) }));
-    if (name === 'product_id') {
-      setBatches([]);
-      if (value) getBatchesForProduct(value).then(b => setBatches(b as typeof batches)).catch(() => setBatches([]));
-    }
+    if (name === 'product_id') loadBatches(value);
   }
 
   function handleSubmit(e: React.FormEvent) {
@@ -67,6 +86,8 @@ export default function StockAdjustmentsClient({ initialRows, products, location
     if (!form.location_id) { setError('Select a location.'); return; }
     if (isNaN(qty) || qty === 0) { setError('Qty adjustment cannot be zero.'); return; }
 
+    const how = edit.details();
+    if (how === null) return;
     startTransition(async () => {
       const result = await createStockAdjustment({
         adjustment_date: form.adjustment_date,
@@ -76,17 +97,14 @@ export default function StockAdjustmentsClient({ initialRows, products, location
         reason:          form.reason,
         qty_adjustment:  qty,
         notes:           form.notes || undefined,
-      });
+      }, how);
 
       if (result.error) {
         setError(result.error);
       } else {
-        setSuccess(`Adjustment ${result.data?.adjustment_no} created successfully.`);
-        setShowForm(false);
-        setForm({ adjustment_date: today, product_id: '', location_id: '', batch_id: '', reason: 'RECOUNT', qty_adjustment: '', notes: '' });
-        setBatches([]);
-        // Refresh list by prepending new row
-        getStockAdjustments().then(setRows).catch(() => {});
+        setSuccess(`Adjustment ${result.data?.adjustment_no} ${how ? 'corrected' : 'created successfully'}.`);
+        close();
+        router.refresh();
       }
     });
   }
@@ -99,7 +117,7 @@ export default function StockAdjustmentsClient({ initialRows, products, location
           <p className="text-sm text-slate-500">{rows.length} adjustment(s) recorded</p>
         </div>
         <button
-          onClick={() => { setShowForm(true); setError(''); setSuccess(''); }}
+          onClick={() => { close(); setShowForm(true); setSuccess(''); }}
           className="px-4 py-2 bg-green-700 text-white text-sm font-medium rounded-lg hover:bg-green-800"
         >
           + New Adjustment
@@ -116,8 +134,9 @@ export default function StockAdjustmentsClient({ initialRows, products, location
       {/* New Adjustment Form */}
       {showForm && (
         <div className="bg-white rounded-xl border border-slate-200 p-6">
-          <h2 className="text-base font-semibold text-slate-800 mb-4">New Stock Adjustment</h2>
+          <h2 className="text-base font-semibold text-slate-800 mb-4">{edit.entry ? 'Correct Stock Adjustment' : 'New Stock Adjustment'}</h2>
           <form onSubmit={handleSubmit} className="space-y-4">
+            <EditBanner edit={edit} />
             <div className="grid grid-cols-2 md:grid-cols-3 gap-4">
               <div>
                 <label className="block text-xs font-medium text-slate-500 mb-1">Date *</label>
@@ -206,10 +225,10 @@ export default function StockAdjustmentsClient({ initialRows, products, location
                 type="submit" disabled={isPending}
                 className="px-5 py-2 bg-green-700 text-white text-sm font-medium rounded-lg hover:bg-green-800 disabled:opacity-50"
               >
-                {isPending ? 'Saving…' : 'Save Adjustment'}
+                {isPending ? 'Saving…' : edit.entry ? 'Save correction' : 'Save Adjustment'}
               </button>
               <button
-                type="button" onClick={() => { setShowForm(false); setError(''); }}
+                type="button" onClick={close}
                 className="px-5 py-2 bg-slate-100 text-slate-700 text-sm rounded-lg hover:bg-slate-200"
               >
                 Cancel
@@ -235,12 +254,14 @@ export default function StockAdjustmentsClient({ initialRows, products, location
                 <th className="px-4 py-3 text-right text-xs font-semibold text-slate-600">Adjustment</th>
                 <th className="px-4 py-3 text-right text-xs font-semibold text-slate-600">After</th>
                 <th className="px-4 py-3 text-left text-xs font-semibold text-slate-600">Notes</th>
+                <th className="px-4 py-3 text-left text-xs font-semibold text-slate-600">Status</th>
+                <th className="px-4 py-3" />
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
               {rows.length === 0 ? (
                 <tr>
-                  <td colSpan={10} className="px-4 py-12 text-center text-slate-400">
+                  <td colSpan={12} className="px-4 py-12 text-center text-slate-400">
                     No adjustments recorded yet
                   </td>
                 </tr>
@@ -266,6 +287,8 @@ export default function StockAdjustmentsClient({ initialRows, products, location
                     </td>
                     <td className="px-4 py-3 text-right font-semibold text-slate-900">{Number(r.qty_after).toFixed(3)}</td>
                     <td className="px-4 py-3 text-xs text-slate-400">{r.notes ?? '—'}</td>
+                    <td className="px-4 py-3"><span className={`badge text-2xs ${r.status === 'CANCELLED' ? 'badge-gray' : 'badge-success'}`}>{r.status}</span><EntryNote row={r} /></td>
+                    <td className="whitespace-nowrap px-4 py-3 text-right"><EntryActions type="stock_adjustments" id={r.id} number={r.adjustment_no} status={r.status} right={right} busy={edit.opening} onEdit={() => openEdit(r.id)} /></td>
                   </tr>
                 ))
               )}

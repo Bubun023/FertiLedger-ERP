@@ -64,6 +64,8 @@ INSERT INTO parties(id, tenant_id, organisation_id, name, party_type, is_custome
                                                                                          (:PX, :T2, :O2, 'Elsewhere', 'CUSTOMER', true);
 SELECT t_txt('a party already on file is approved', (SELECT approval_status FROM parties WHERE id = :PO), 'APPROVED');
 
+-- since 085 staff change master data only with the right given to them
+INSERT INTO entry_rights(tenant_id, user_id, entry_type, can_edit, can_cancel) VALUES (:T, :US, 'parties', true, true), (:T, :US, 'farmers', true, true);
 SET ROLE authenticated;
 SELECT set_config('request.jwt.claim.sub', :US, false);
 

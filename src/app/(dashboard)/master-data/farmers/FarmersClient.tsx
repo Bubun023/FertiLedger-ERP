@@ -8,14 +8,17 @@ import { useRouter } from "next/navigation";
 import { useFormState, useFormStatus } from "react-dom";
 import { toast } from "sonner";
 import { istToday } from "@/lib/daily-work";
-import { Plus, Search, X, Sprout, Pencil, Archive, Eye, ShieldCheck, Lock, Download, FileText } from "lucide-react";
+import { Plus, Search, X, Sprout, Eye, ShieldCheck, Lock, Download, FileText } from "lucide-react";
 import {
-  addFarmer, updateFarmer, archiveFarmer, revealFarmerKyc, getFarmerConsents, recordFarmerConsent, withdrawFarmerConsent,
+  addFarmer, updateFarmer,  revealFarmerKyc, getFarmerConsents, recordFarmerConsent, withdrawFarmerConsent,
   authoriseFarmerExport, type FarmerConsent, type FarmerFormState, type KycRights,
 } from "@/actions/farmers";
 import { maskAadhaar, formatDate } from "@/lib/utils";
 import { downloadCsv } from "@/lib/csv-export";
 import FarmerDocumentsPanel from "./FarmerDocumentsPanel";
+import { MasterActions } from "@/components/entries/EntryActions";
+import ArchivedToggle from "@/components/entries/ArchivedToggle";
+import type { EntryRight } from "@/lib/entries";
 
 // ─── Types ─────────────────────────────────────────────────────
 export type Farmer = {
@@ -31,6 +34,9 @@ export type Farmer = {
 };
 
 interface Props {
+  right: EntryRight;
+  /** the list shows what was archived */
+  archived: boolean;
   initialData: Farmer[];
   rights: KycRights;
   /** active customers without an LOA: the only parties a farmer can be linked to */
@@ -345,8 +351,7 @@ function ConsentsPanel({ farmer, canEdit, onClose }: { farmer: Farmer; canEdit: 
 }
 
 // ─── Main Client Component ─────────────────────────────────────
-export default function FarmersClient({ initialData, rights, retailers }: Props) {
-  const router = useRouter();
+export default function FarmersClient({ initialData, rights, retailers, right, archived }: Props) {
   const [search, setSearch] = useState("");
   const [isOpen, setIsOpen] = useState(false);
   const [editItem, setEditItem] = useState<Farmer | null>(null);
@@ -365,13 +370,6 @@ export default function FarmersClient({ initialData, rights, retailers }: Props)
     const t = setTimeout(() => setRevealed(null), 30000);
     return () => clearTimeout(t);
   }, [revealed]);
-
-  const handleArchive = async (id: string, name: string) => {
-    if (!confirm(`Archive farmer "${name}"? Statutory records are retained.`)) return;
-    const res = await archiveFarmer(id);
-    if (res.success) { toast.success("Farmer archived"); router.refresh(); }
-    else toast.error(res.error ?? "Failed");
-  };
 
   function reveal(f: Farmer, field: "AADHAAR" | "PAN") {
     const purpose = window.prompt(`Show the full ${field === "AADHAAR" ? "Aadhaar" : "PAN"} of ${f.first_name} (${f.farmer_code}).\nThis is logged. Purpose (at least 10 characters):`);
@@ -424,6 +422,8 @@ export default function FarmersClient({ initialData, rights, retailers }: Props)
         </div>
       </div>
 
+      <ArchivedToggle archived={archived} />
+
       <div className="relative max-w-md">
         <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-ink-muted" />
         <input type="text" value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Search by name, code, phone or village…"
@@ -448,8 +448,8 @@ export default function FarmersClient({ initialData, rights, retailers }: Props)
                 <tr>
                   <td colSpan={9} className="py-16 text-center">
                     <Sprout className="mx-auto mb-3 h-10 w-10 text-ink-faint" />
-                    <p className="text-sm font-medium text-ink">{search ? "No farmers match your search" : "No farmers registered yet"}</p>
-                    {!search && rights.can_create && <button onClick={openAdd} className="mt-3 text-xs text-leaf-600 hover:underline">Add your first farmer</button>}
+                    <p className="text-sm font-medium text-ink">{search ? "No farmers match your search" : archived ? "Nothing is archived" : "No farmers registered yet"}</p>
+                    {!search && !archived && rights.can_create && <button onClick={openAdd} className="mt-3 text-xs text-leaf-600 hover:underline">Add your first farmer</button>}
                   </td>
                 </tr>
               ) : (
@@ -499,11 +499,7 @@ export default function FarmersClient({ initialData, rights, retailers }: Props)
                         )}
                         {(rights.can_update || rights.can_create) && (
                           <>
-                            <button onClick={() => openEdit(f)} className="p-1.5 rounded hover:bg-surface-subtle text-ink-muted hover:text-ink" aria-label={`Edit ${f.first_name}`}>
-                              <Pencil className="w-4 h-4" /></button>
-                            <button onClick={() => handleArchive(f.id, `${f.first_name} ${f.last_name ?? ""}`)}
-                              className="p-1.5 rounded hover:bg-danger-50 text-ink-muted hover:text-danger-600" aria-label={`Archive ${f.first_name}`}>
-                              <Archive className="w-4 h-4" /></button>
+                            <MasterActions type="farmers" id={f.id} name={[f.first_name, f.last_name].filter(Boolean).join(" ")} active={f.is_active} createdAt={f.created_at} right={right} onEdit={() => openEdit(f)} />
                           </>
                         )}
                       </div>

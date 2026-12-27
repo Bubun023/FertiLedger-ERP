@@ -7,11 +7,10 @@ import { useState, useEffect, useCallback, useMemo, useRef, useTransition } from
 import { useRouter } from "next/navigation";
 import { useFormState, useFormStatus } from "react-dom";
 import { toast } from "sonner";
-import { Plus, Search, X, Users, Pencil, Archive, Check, Ban, FileText } from "lucide-react";
+import { Plus, Search, X, Users, Check, Ban, FileText } from "lucide-react";
 import {
   addParty,
   updateParty,
-  archiveParty,
   approveParties,
   rejectParty,
   type PartyFormState,
@@ -21,10 +20,16 @@ import {
 import { formatCurrency } from "@/lib/utils";
 import { LOA_TYPES, LOA_LABEL, LOA_PREFIX, matchesSearch, panFromGstin, partyDisplayName, partyGstName, partySearchText, type LoaType } from "@/lib/party-master";
 import PartyFilePanel from "./PartyFilePanel";
+import { MasterActions } from "@/components/entries/EntryActions";
+import ArchivedToggle from "@/components/entries/ArchivedToggle";
+import type { EntryRight } from "@/lib/entries";
 
 type Party = PartyRecord;
 
 interface Props {
+  right: EntryRight;
+  /** the list shows what was archived */
+  archived: boolean;
   initialData: Party[];
   canVerify: boolean;
 }
@@ -526,7 +531,7 @@ function PartySlideOver({ isOpen, editItem, onClose, canVerify }: {
 }
 
 // ─── Main Client Component ─────────────────────────────────────
-export default function PartiesClient({ initialData, canVerify }: Props) {
+export default function PartiesClient({ initialData, canVerify, right, archived }: Props) {
   const router = useRouter();
   const [search, setSearch] = useState("");
   const [district, setDistrict] = useState("");
@@ -541,17 +546,6 @@ export default function PartiesClient({ initialData, canVerify }: Props) {
   const openAdd = useCallback(() => { setEditItem(null); setOpened((x) => x + 1); setIsOpen(true); }, []);
   const openEdit = useCallback((p: Party) => { setEditItem(p); setOpened((x) => x + 1); setIsOpen(true); }, []);
   const closePanel = useCallback(() => setIsOpen(false), []);
-
-  const handleArchive = async (id: string, name: string) => {
-    if (!confirm(`Archive "${name}"? It will no longer appear in active lists.`)) return;
-    const res = await archiveParty(id);
-    if (res.success) {
-      toast.success("Party archived");
-      router.refresh();
-    } else {
-      toast.error(res.error ?? "Failed to archive");
-    }
-  };
 
   // complete parties are approved straight away; for the others a note is asked for and they are tried once more
   const handleApprove = (rows: Party[]) => startTransition(async () => {
@@ -618,6 +612,8 @@ export default function PartiesClient({ initialData, canVerify }: Props) {
         </button>
       </div>
 
+      <ArchivedToggle archived={archived} />
+
       <div className="flex flex-wrap items-center gap-3">
         <div className="relative w-full max-w-md">
           <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-ink-muted" />
@@ -676,9 +672,9 @@ export default function PartiesClient({ initialData, canVerify }: Props) {
                   <td colSpan={10} className="py-16 text-center">
                     <Users className="mx-auto mb-3 h-10 w-10 text-ink-faint" />
                     <p className="text-sm font-medium text-ink">
-                      {search || district || subDivision || approval ? "No parties match your filters" : "No parties yet"}
+                      {search || district || subDivision || approval ? "No parties match your filters" : archived ? "Nothing is archived" : "No parties yet"}
                     </p>
-                    {!search && !district && !subDivision && !approval && (
+                    {!search && !archived && !district && !subDivision && !approval && (
                       <button onClick={openAdd} className="mt-3 text-xs text-leaf-600 hover:underline">
                         Add your first party
                       </button>
@@ -745,20 +741,7 @@ export default function PartiesClient({ initialData, canVerify }: Props) {
                                 className="p-1.5 rounded hover:bg-surface-subtle text-ink-muted hover:text-ink" aria-label={`Documents and history of ${p.name}`}>
                           <FileText className="w-4 h-4" />
                         </button>
-                        <button
-                          onClick={() => openEdit(p)}
-                          className="p-1.5 rounded hover:bg-surface-subtle text-ink-muted hover:text-ink transition-colors"
-                          aria-label={`Edit ${p.name}`}
-                        >
-                          <Pencil className="w-4 h-4" />
-                        </button>
-                        <button
-                          onClick={() => handleArchive(p.id, p.display_name ?? p.name)}
-                          className="p-1.5 rounded hover:bg-danger-50 text-ink-muted hover:text-danger-600 transition-colors"
-                          aria-label={`Archive ${p.name}`}
-                        >
-                          <Archive className="w-4 h-4" />
-                        </button>
+                        <MasterActions type="parties" id={p.id} name={p.display_name ?? p.name} active={p.is_active} createdAt={p.created_at} right={right} onEdit={() => openEdit(p)} />
                       </div>
                     </td>
                   </tr>

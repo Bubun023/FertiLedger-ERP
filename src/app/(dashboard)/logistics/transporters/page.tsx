@@ -6,8 +6,12 @@ import { toast } from 'sonner';
 import {
   getTransporters,
   createTransporter,
+  updateTransporter,
   type CreateTransporterInput,
 } from '@/actions/logistics';
+import { getMyEntryRights } from '@/actions/entries';
+import { MasterActions } from '@/components/entries/EntryActions';
+import { NO_RIGHT, type EntryRight } from '@/lib/entries';
 
 interface TransporterRow {
   id: string;
@@ -19,8 +23,15 @@ interface TransporterRow {
   contact_person: string | null;
   mobile: string | null;
   state_code: string | null;
+  address: string | null;
   is_active: boolean;
+  created_at: string;
 }
+
+const EMPTY: CreateTransporterInput = {
+  transporter_code: '', legal_name: '', trade_name: '', gstin: '', pan: '', contact_person: '', mobile: '', address: '',
+  state_code: '19', // Default West Bengal
+};
 
 export default function TransportersPage() {
   const [transporters, setTransporters] = useState<TransporterRow[]>([]);
@@ -29,23 +40,24 @@ export default function TransportersPage() {
   const [showModal, setShowModal] = useState(false);
   const [isPending, startTransition] = useTransition();
 
-  const [form, setForm] = useState<CreateTransporterInput>({
-    transporter_code: '',
-    legal_name: '',
-    trade_name: '',
-    gstin: '',
-    pan: '',
-    contact_person: '',
-    mobile: '',
-    address: '',
-    state_code: '19', // Default West Bengal
-  });
+  const [form, setForm] = useState<CreateTransporterInput>(EMPTY);
+  const [editId, setEditId] = useState<string | null>(null);
+  const [archived, setArchived] = useState(false);
+  const [right, setRight] = useState<EntryRight>(NO_RIGHT);
+
+  function openForm(t?: TransporterRow) {
+    setEditId(t?.id ?? null);
+    setForm(t ? { transporter_code: t.transporter_code, legal_name: t.legal_name, trade_name: t.trade_name ?? '', gstin: t.gstin ?? '', pan: t.pan ?? '',
+      contact_person: t.contact_person ?? '', mobile: t.mobile ?? '', address: t.address ?? '', state_code: t.state_code ?? '' } : EMPTY);
+    setShowModal(true);
+  }
 
   async function loadData() {
     try {
       setLoading(true);
-      const data = await getTransporters();
+      const [data, rights] = await Promise.all([getTransporters(), getMyEntryRights()]);
       setTransporters(data as TransporterRow[]);
+      setRight(rights.transporters);
     } catch (err: unknown) {
       toast.error(err instanceof Error ? err.message : 'Failed to load transporters');
     } finally {
@@ -60,33 +72,23 @@ export default function TransportersPage() {
   function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
     startTransition(async () => {
-      const res = await createTransporter(form);
+      const res = editId ? await updateTransporter(editId, form) : await createTransporter(form);
       if (!res.success) {
-        toast.error(res.error || 'Could not create transporter');
+        toast.error(res.error || 'Could not save the transporter');
         return;
       }
-      toast.success('Transporter registered');
+      toast.success(editId ? 'Transporter updated' : 'Transporter registered');
       setShowModal(false);
-      setForm({
-        transporter_code: '',
-        legal_name: '',
-        trade_name: '',
-        gstin: '',
-        pan: '',
-        contact_person: '',
-        mobile: '',
-        address: '',
-        state_code: '19',
-      });
       await loadData();
     });
   }
 
   const filtered = transporters.filter(
     (t) =>
+      t.is_active === !archived && (
       t.legal_name.toLowerCase().includes(searchQuery.toLowerCase()) ||
       t.transporter_code.toLowerCase().includes(searchQuery.toLowerCase()) ||
-      (t.gstin && t.gstin.toLowerCase().includes(searchQuery.toLowerCase()))
+      (t.gstin && t.gstin.toLowerCase().includes(searchQuery.toLowerCase())))
   );
 
   return (
@@ -114,7 +116,7 @@ export default function TransportersPage() {
             Refresh
           </button>
           <button
-            onClick={() => setShowModal(true)}
+            onClick={() => openForm()}
             className="inline-flex items-center gap-2 rounded-lg bg-[#15803D] px-4 py-2 text-sm font-semibold text-white hover:bg-green-800"
           >
             <Plus className="h-4 w-4" />
@@ -138,9 +140,16 @@ export default function TransportersPage() {
         <div className="flex items-center justify-between rounded-lg border border-slate-200 bg-white px-4 py-2.5">
           <span className="text-sm font-medium text-[#475569]">Active Transporters</span>
           <span className="rounded-full bg-green-100 px-3 py-0.5 text-sm font-bold text-[#15803D]">
-            {transporters.length}
+            {transporters.filter((t) => t.is_active).length}
           </span>
         </div>
+      </div>
+
+      <div className="mb-3 flex gap-2 text-xs font-medium" role="group" aria-label="Which records">
+        {([['In use', false], ['Archived', true]] as const).map(([label, v]) => (
+          <button key={label} onClick={() => setArchived(v)} aria-pressed={archived === v}
+            className={`rounded-full border px-3 py-1.5 ${archived === v ? 'border-[#15803D] bg-[#15803D] text-white' : 'border-slate-300 bg-white text-[#475569]'}`}>{label}</button>
+        ))}
       </div>
 
       {/* Table */}
@@ -156,19 +165,20 @@ export default function TransportersPage() {
                 <th className="px-4 py-3.5">Contact Person</th>
                 <th className="px-4 py-3.5">State</th>
                 <th className="px-4 py-3.5">Status</th>
+                <th className="px-4 py-3.5" />
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-200">
               {loading ? (
                 <tr>
-                  <td colSpan={7} className="py-12 text-center text-slate-400">
+                  <td colSpan={8} className="py-12 text-center text-slate-400">
                     Loading transporters...
                   </td>
                 </tr>
               ) : filtered.length === 0 ? (
                 <tr>
-                  <td colSpan={7} className="py-12 text-center text-slate-500">
-                    No transporters found. Click &ldquo;Add Transporter&rdquo; to register one.
+                  <td colSpan={8} className="py-12 text-center text-slate-500">
+                    {archived ? 'Nothing is archived.' : 'No transporters found. Click “Add Transporter” to register one.'}
                   </td>
                 </tr>
               ) : (
@@ -206,9 +216,13 @@ export default function TransportersPage() {
                     </td>
                     <td className="px-4 py-3 text-xs text-[#475569]">{t.state_code || '—'}</td>
                     <td className="px-4 py-3">
-                      <span className="inline-flex rounded-full bg-green-50 px-2.5 py-0.5 text-xs font-medium text-[#15803D]">
-                        Active
+                      <span className={`inline-flex rounded-full px-2.5 py-0.5 text-xs font-medium ${t.is_active ? 'bg-green-50 text-[#15803D]' : 'bg-slate-100 text-slate-600'}`}>
+                        {t.is_active ? 'Active' : 'Archived'}
                       </span>
+                    </td>
+                    <td className="whitespace-nowrap px-4 py-3 text-right">
+                      <MasterActions type="transporters" id={t.id} name={t.legal_name} active={t.is_active} createdAt={t.created_at} right={right}
+                        onEdit={() => openForm(t)} onDone={loadData} />
                     </td>
                   </tr>
                 ))
@@ -225,7 +239,7 @@ export default function TransportersPage() {
             <div className="mb-4 flex items-center justify-between border-b border-slate-200 pb-3">
               <div className="flex items-center gap-2">
                 <Building2 className="h-5 w-5 text-[#15803D]" />
-                <h2 className="text-lg font-bold text-[#0F172A]">Register Transporter</h2>
+                <h2 className="text-lg font-bold text-[#0F172A]">{editId ? 'Correct Transporter' : 'Register Transporter'}</h2>
               </div>
               <button
                 onClick={() => setShowModal(false)}

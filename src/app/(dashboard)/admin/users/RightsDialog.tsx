@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useTransition } from 'react';
+import { Fragment, useState, useTransition } from 'react';
 import { useRouter } from 'next/navigation';
 import { X } from 'lucide-react';
 import { toast } from 'sonner';
@@ -8,7 +8,7 @@ import { saveEntryRights } from '@/actions/entries';
 import type { OrgUser } from '@/actions/admin';
 import { ENTRY_TYPES, defaultRight, type EntryRight, type EntryRights, type EntryType } from '@/lib/entries';
 
-const WHAT = [['edit', 'Edit'], ['cancel', 'Cancel'], ['delete', 'Delete']] as const;
+const WHAT = [['edit', 'Edit'], ['cancel', 'Cancel / archive'], ['delete', 'Delete']] as const;
 
 const rightsOf = (role: string, saved: Partial<EntryRights> | undefined) =>
   Object.fromEntries(ENTRY_TYPES.map((t) => [t.type, saved?.[t.type] ?? defaultRight(role, t.type)])) as EntryRights;
@@ -60,7 +60,7 @@ export default function RightsDialog({ user, saved, onClose }: { user: OrgUser; 
             <thead>
               <tr className="border-b border-slate-200 text-xs text-slate-600">
                 <th className="py-2 text-left font-semibold">Kind of entry</th>
-                {WHAT.map(([k, label]) => <th key={k} className="w-16 py-2 text-center font-semibold">{label}</th>)}
+                {WHAT.map(([k, label]) => <th key={k} className="w-20 px-1 py-2 text-center font-semibold">{label}</th>)}
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
@@ -70,8 +70,12 @@ export default function RightsDialog({ user, saved, onClose }: { user: OrgUser; 
                   <td key={k} className="text-center"><input type="checkbox" className="h-4 w-4" aria-label={`${label}: all`} checked={allOn(k)} onChange={(e) => setAll(k, e.target.checked)} /></td>
                 ))}
               </tr>
-              {ENTRY_TYPES.map((t) => (
-                <tr key={t.type}>
+              {ENTRY_TYPES.map((t, i) => (
+                <Fragment key={t.type}>
+                {t.group !== ENTRY_TYPES[i - 1]?.group && (
+                  <tr><td colSpan={4} className="pb-1 pl-1 pt-4 text-xs font-semibold uppercase tracking-wide text-slate-500">{t.group}</td></tr>
+                )}
+                <tr>
                   <td className="py-2 pl-1 text-slate-800">{t.name}</td>
                   {WHAT.map(([k, label]) => (
                     <td key={k} className="text-center">
@@ -80,6 +84,7 @@ export default function RightsDialog({ user, saved, onClose }: { user: OrgUser; 
                     </td>
                   ))}
                 </tr>
+                </Fragment>
               ))}
             </tbody>
           </table>
@@ -87,6 +92,7 @@ export default function RightsDialog({ user, saved, onClose }: { user: OrgUser; 
             <li><b>Edit</b>: a posted entry keeps its number; stock and accounts follow the correction. This also needs the role&apos;s permission to post that kind of entry.</li>
             <li><b>Cancel</b>: stock and accounts are reversed; the entry stays in the list as cancelled.</li>
             <li><b>Delete</b>: drafts only.</li>
+            <li>Master data: <b>Cancel</b> means archive or restore, and <b>Delete</b> works only for a record that was never used. Whoever adds a record can still correct it for 30 minutes.</li>
             <li>Credit and debit notes are cancelled and made again, not edited.</li>
           </ul>
           {error && <p role="alert" className="mt-3 rounded-lg border border-red-200 bg-red-50 p-2 text-sm text-red-700">{error}</p>}

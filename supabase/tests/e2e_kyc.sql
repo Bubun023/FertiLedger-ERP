@@ -64,6 +64,8 @@ INSERT INTO user_roles(tenant_id, user_id, role_id) SELECT :T2, :U2, id FROM rol
 INSERT INTO farmers(id, tenant_id, organisation_id, first_name, last_name, farmer_code, phone, created_at)
   VALUES (:F3, :T, :O, 'Old', 'Farmer', 'FRM-OLD', '9000000003', now() - interval '10 years');
 
+-- since 085 staff change master data only with the right given to them
+INSERT INTO entry_rights(tenant_id, user_id, entry_type, can_edit, can_cancel) VALUES (:T, :US, 'parties', true, true), (:T, :US, 'farmers', true, true);
 SET ROLE authenticated;
 
 -- ── 1. who may register farmers ──

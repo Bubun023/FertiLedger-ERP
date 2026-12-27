@@ -66,6 +66,8 @@ INSERT INTO parties(id, tenant_id, organisation_id, name, party_type, is_custome
 INSERT INTO products(id, tenant_id, organisation_id, name, category, hsn_code, unit_of_measure, gst_rate)
   VALUES (:PR, :T, :O, 'PM Urea 45kg', 'FERTILIZER', '3102', 'BAG', 5);
 
+-- since 085 staff change master data only with the right given to them
+INSERT INTO entry_rights(tenant_id, user_id, entry_type, can_edit, can_cancel) VALUES (:T, :US, 'parties', true, true), (:T, :US, 'farmers', true, true);
 SET ROLE authenticated;
 SELECT set_config('request.jwt.claim.sub', :US, false);
 
@@ -219,7 +221,7 @@ SELECT set_config('request.jwt.claim.sub', :UV, false);
 SELECT t_eq('viewer reads parties', (SELECT count(*) FROM parties WHERE id = :PA), 1);
 SELECT t_eq('viewer reads farmer PO', (SELECT count(*) FROM farmers WHERE post_office = 'Nadanghat'), 1);
 SELECT t_fails('viewer cannot save LOAs',
-  format('SELECT save_party_loas(%L, false, NULL)', :PA), 'read-only');
+  format('SELECT save_party_loas(%L, false, NULL)', :PA), 'do not have the right');
 SELECT t_fails('viewer cannot link farmers',
   format('UPDATE farmers SET farmer_type = %L, linked_retailer_id = %L WHERE id = %L', 'LINKED', :PD, :F1), 'read-only');
 

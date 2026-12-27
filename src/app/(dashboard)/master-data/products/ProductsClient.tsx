@@ -6,14 +6,16 @@ import { useState, useEffect, useCallback } from "react";
 import { useRouter } from "next/navigation";
 import { useFormState, useFormStatus } from "react-dom";
 import { toast } from "sonner";
-import { Plus, Search, X, Package, Pencil, Archive, Layers, Clock } from "lucide-react";
+import { Plus, Search, X, Package, Layers, Clock } from "lucide-react";
 import {
   addProduct,
   updateProduct,
-  archiveProduct,
   type ProductFormState,
 } from "@/actions/products";
 import { formatCurrency } from "@/lib/utils";
+import { MasterActions } from "@/components/entries/EntryActions";
+import ArchivedToggle from "@/components/entries/ArchivedToggle";
+import type { EntryRight } from "@/lib/entries";
 
 // ─── Types ─────────────────────────────────────────────────────
 type Product = {
@@ -45,6 +47,9 @@ type Product = {
 };
 
 interface Props {
+  right: EntryRight;
+  /** the list shows what was archived */
+  archived: boolean;
   initialData: Product[];
 }
 
@@ -387,8 +392,7 @@ function ProductSlideOver({
 }
 
 // ─── Main Client Component ─────────────────────────────────────
-export default function ProductsClient({ initialData }: Props) {
-  const router = useRouter();
+export default function ProductsClient({ initialData, right, archived }: Props) {
   const [search, setSearch] = useState("");
   const [isOpen, setIsOpen] = useState(false);
   const [editItem, setEditItem] = useState<Product | null>(null);
@@ -396,13 +400,6 @@ export default function ProductsClient({ initialData }: Props) {
   const openAdd = useCallback(() => { setEditItem(null); setIsOpen(true); }, []);
   const openEdit = useCallback((p: Product) => { setEditItem(p); setIsOpen(true); }, []);
   const closePanel = useCallback(() => setIsOpen(false), []);
-
-  const handleArchive = async (id: string, name: string) => {
-    if (!confirm(`Archive "${name}"?`)) return;
-    const res = await archiveProduct(id);
-    if (res.success) { toast.success("Product archived"); router.refresh(); }
-    else toast.error(res.error ?? "Failed");
-  };
 
   const filtered = initialData.filter(
     (p) =>
@@ -422,6 +419,8 @@ export default function ProductsClient({ initialData }: Props) {
           <Plus className="w-4 h-4" /> Add Product
         </button>
       </div>
+
+      <ArchivedToggle archived={archived} />
 
       <div className="relative max-w-md">
         <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-ink-muted" />
@@ -458,9 +457,9 @@ export default function ProductsClient({ initialData }: Props) {
                   <td colSpan={10} className="py-16 text-center">
                     <Package className="mx-auto mb-3 h-10 w-10 text-ink-faint" />
                     <p className="text-sm font-medium text-ink">
-                      {search ? "No products match your search" : "No products yet"}
+                      {search ? "No products match your search" : archived ? "Nothing is archived" : "No products yet"}
                     </p>
-                    {!search && (
+                    {!search && !archived && (
                       <button onClick={openAdd} className="mt-3 text-xs text-leaf-600 hover:underline">
                         Add your first product
                       </button>
@@ -507,20 +506,7 @@ export default function ProductsClient({ initialData }: Props) {
                     </td>
                     <td>
                       <div className="flex items-center justify-end gap-1">
-                        <button
-                          onClick={() => openEdit(p)}
-                          className="p-1.5 rounded hover:bg-surface-subtle text-ink-muted hover:text-ink transition-colors"
-                          aria-label={`Edit ${p.name}`}
-                        >
-                          <Pencil className="w-4 h-4" />
-                        </button>
-                        <button
-                          onClick={() => handleArchive(p.id, p.name)}
-                          className="p-1.5 rounded hover:bg-danger-50 text-ink-muted hover:text-danger-600 transition-colors"
-                          aria-label={`Archive ${p.name}`}
-                        >
-                          <Archive className="w-4 h-4" />
-                        </button>
+                        <MasterActions type="products" id={p.id} name={p.name} active={p.is_active} createdAt={p.created_at} right={right} onEdit={() => openEdit(p)} />
                       </div>
                     </td>
                   </tr>

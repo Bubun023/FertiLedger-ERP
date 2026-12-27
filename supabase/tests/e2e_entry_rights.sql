@@ -108,7 +108,7 @@ SELECT t84_fails('and cannot write the table', format('INSERT INTO entry_rights(
 SELECT set_config('request.jwt.claim.sub', :U, false);
 SELECT t84_fails('a viewer gets none', format('SELECT save_entry_rights(%L, %L)', :UV, '{"sales_invoices":{"edit":true}}'), 'only read');
 SELECT t84_fails('a Super Admin keeps all', format('SELECT save_entry_rights(%L, %L)', :U, '{"sales_invoices":{"edit":false}}'), 'always has all');
-SELECT t84_fails('unknown type', format('SELECT save_entry_rights(%L, %L)', :US, '{"parties":{"edit":true}}'), 'Unknown entry type');
+SELECT t84_fails('unknown type', format('SELECT save_entry_rights(%L, %L)', :US, '{"farmer_sales":{"edit":true}}'), 'Unknown entry type');
 SELECT t84_eq('rights saved', save_entry_rights(:US, '{"sales_invoices":{"edit":true,"cancel":false,"delete":false},"credit_notes":{"edit":true,"cancel":true}}'), 2);
 SELECT save_entry_rights(:UB, '{"journal_vouchers":{"edit":true,"cancel":false,"delete":true}}');
 SELECT t84_is('the audit log names the kind', (SELECT count(*)::text FROM audit_logs WHERE table_name = 'entry_rights' AND tenant_id = :T AND user_id = :U AND record_label LIKE '% - Invoice'), '1');

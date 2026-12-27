@@ -1,6 +1,7 @@
 'use client';
 
-import { useState, useTransition } from 'react';
+import { Fragment, useState, useTransition } from 'react';
+import { useRouter } from 'next/navigation';
 import { toast } from 'sonner';
 import { cn } from '@/lib/utils';
 import { formatDate } from '@/lib/utils';
@@ -9,8 +10,12 @@ import {
   MapPin, AlertCircle, Truck,
 } from 'lucide-react';
 import { createDeliveryChallan } from '@/actions/logistics';
+import EntryActions from '@/components/entries/EntryActions';
+import { useEntryEdit, correctedToast, EditBanner, EntryNote } from '@/components/entries/useEntryEdit';
+import type { EntryRight } from '@/lib/entries';
+import type { EntryEdit } from '@/components/entries/useEntryEdit';
 import type { FormLookups } from '@/actions/lookups';
-import LookupSelect, { partyOptions, locationOptions, productOptions, batchOptions } from '@/components/forms/LookupSelect';
+import LookupSelect, { keepOptions, partyOptions, locationOptions, productOptions, batchOptions } from '@/components/forms/LookupSelect';
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 type ChallanItem = {
@@ -27,6 +32,7 @@ type ChallanItem = {
 
 type Challan = {
   id: string;
+  cancelled_at: string | null; cancelled_by_name: string | null; cancel_reason: string | null; corrected_at: string | null;
   challan_no: string;
   challan_date: string;
   purpose: PurposeType;
@@ -81,6 +87,8 @@ const STATUS_FILTERS = ['ALL', 'DISPATCHED', 'DELIVERED', 'RETURNED', 'CANCELLED
 type StatusFilter = typeof STATUS_FILTERS[number];
 
 type FormLine = {
+  /** the stored item, when a challan is corrected */
+  id?: string;
   product_id: string;
   batch_id: string;
   unit_of_measure: string;
@@ -109,13 +117,16 @@ function StatusBadge({ status }: { status: Challan['status'] }) {
 
 // ─── Main component ────────────────────────────────────────────────────────────
 export default function ChallansClient({
-  initialData,
+  initialData: challans,
   lookups,
+  right,
 }: {
   initialData: Challan[];
   lookups: FormLookups;
+  right: EntryRight;
 }) {
-  const [challans, setChallans] = useState<Challan[]>(initialData);
+  const router = useRouter();
+  const edit = useEntryEdit('delivery_challans');
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('ALL');
   const [search, setSearch] = useState('');
   const [showSlide, setShowSlide] = useState(false);
@@ -227,9 +238,8 @@ export default function ChallansClient({
             </thead>
             <tbody>
               {filtered.map((c) => (
-                <>
+                <Fragment key={c.id}>
                   <tr
-                    key={c.id}
                     className="cursor-pointer hover:bg-surface-subtle"
                     onClick={() => setExpandedId(expandedId === c.id ? null : c.id)}
                   >
@@ -259,8 +269,9 @@ export default function ChallansClient({
                     <td className="text-center">
                       <span className="badge badge-info">{c.items.length}</span>
                     </td>
-                    <td><StatusBadge status={c.status} /></td>
-                    <td>
+                    <td><StatusBadge status={c.status} /><EntryNote row={c} /></td>
+                    <td onClick={(e) => e.stopPropagation()}>
+                      <div className="flex items-center gap-1">
                       <button
                         onClick={(e) => {
                           e.stopPropagation();
@@ -276,10 +287,13 @@ export default function ChallansClient({
                         />
                         Details
                       </button>
+                      <EntryActions type="delivery_challans" id={c.id} number={c.challan_no} status={c.status} right={right} busy={edit.opening}
+                        onEdit={() => edit.open(c.id, () => setShowSlide(true))} />
+                      </div>
                     </td>
                   </tr>
                   {expandedId === c.id && (
-                    <tr key={`${c.id}-exp`} className="bg-surface-subtle">
+                    <tr className="bg-surface-subtle">
                       <td colSpan={11} className="px-4 py-4">
                         <div className="grid grid-cols-2 gap-6">
                           {/* Left: party / address info */}
@@ -360,7 +374,7 @@ export default function ChallansClient({
                       </td>
                     </tr>
                   )}
-                </>
+                </Fragment>
               ))}
             </tbody>
           </table>
@@ -371,12 +385,10 @@ export default function ChallansClient({
       {showSlide && (
         <NewChallanSlideOver
           lookups={lookups}
-          onClose={() => setShowSlide(false)}
-          onCreated={(challan) => {
-            setChallans((prev) => [challan as Challan, ...prev]);
-            setShowSlide(false);
-            toast.success(`Delivery Challan ${challan.challan_no} created.`);
-          }}
+          edit={edit}
+          row={challans.find((c) => c.id === edit.entry?.id)}
+          onClose={() => { setShowSlide(false); edit.close(); }}
+          onDone={() => { setShowSlide(false); edit.close(); router.refresh(); }}
         />
       )}
     </div>
@@ -386,16 +398,25 @@ export default function ChallansClient({
 // ─── New Challan Slide-Over ────────────────────────────────────────────────────
 function NewChallanSlideOver({
   lookups,
+  edit,
+  row,
   onClose,
-  onCreated,
+  onDone,
 }: {
   lookups: FormLookups;
+  edit: EntryEdit;
+  /** the challan being corrected, as listed (its names) */
+  row?: Challan;
   onClose: () => void;
-  onCreated: (c: { id: string; challan_no: string; [k: string]: unknown }) => void;
+  onDone: () => void;
 }) {
+  const h = edit.entry?.header;
+  const text = (k: string) => (h?.[k] == null ? '' : String(h[k]));
   const [isPending, startTransition] = useTransition();
   const [error, setError] = useState('');
-  const [lines, setLines] = useState<FormLine[]>([
+  const [lines, setLines] = useState<FormLine[]>(edit.entry ? edit.entry.lines.map((l) => ({
+    id: l.id, product_id: l.product_id, batch_id: l.batch_id ?? '', unit_of_measure: l.unit_of_measure, qty: Number(l.qty), declared_unit_rate: Number(l.declared_unit_rate ?? 0), remarks: l.remarks ?? '',
+  })) : [
     { product_id: '', batch_id: '', unit_of_measure: '', qty: 1, declared_unit_rate: 0, remarks: '' },
   ]);
 
@@ -413,10 +434,11 @@ function NewChallanSlideOver({
   function updateLine(i: number, field: keyof FormLine, value: string | number) {
     setLines((l) => l.map((row, idx) => (idx === i ? { ...row, [field]: value } : row)));
   }
-  const [fromId, setFromId] = useState('');
-  const [consignee, setConsignee] = useState('');
-  const [gstin, setGstin] = useState('');
-  const partyOpts = partyOptions(lookups.parties);
+  const [fromId, setFromId] = useState(text('from_location'));
+  const [consignee, setConsignee] = useState(text('consignee_name') || text('party_name'));
+  const [gstin, setGstin] = useState(text('consignee_gstin'));
+  const partyOpts = keepOptions(partyOptions(lookups.parties), [row?.bill_to_party, row?.ship_to_party].map((p) => p && { value: p.id, label: p.name }));
+  const products = keepOptions(productOptions(lookups.products), (row?.items ?? []).map((i) => i.product && { value: i.product.id, label: i.product.name }));
   function pickBillTo(id: string) {
     const p = lookups.parties.find((x) => x.id === id);
     if (p) { if (!consignee) setConsignee(p.name); if (!gstin && p.gstin) setGstin(p.gstin); }
@@ -426,7 +448,8 @@ function NewChallanSlideOver({
     setLines((l) => l.map((row, idx) => idx !== i ? row : { ...row, product_id: productId, batch_id: '', unit_of_measure: p?.uom ?? row.unit_of_measure }));
   }
   const batchesFor = (productId: string) =>
-    batchOptions(lookups.batches.filter((b) => b.productId === productId && (!fromId || b.locationId === fromId)));
+    keepOptions(batchOptions(lookups.batches.filter((b) => b.productId === productId && (!fromId || b.locationId === fromId))),
+      fromId === text('from_location') ? (row?.items ?? []).map((i) => i.product_id === productId && i.batch && { value: i.batch.id, label: i.batch.batch_number, hint: 'on this challan' }) : []);
 
   function handleSubmit(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
@@ -452,6 +475,7 @@ function NewChallanSlideOver({
       eway_bill_no:            String(fd.get('eway_bill_no') ?? '') || null,
       remarks:                 String(fd.get('remarks') ?? '') || null,
       items: lines.map((l) => ({
+        id:                l.id,
         product_id:        l.product_id,
         batch_id:          l.batch_id,
         unit_of_measure:   l.unit_of_measure,
@@ -462,12 +486,12 @@ function NewChallanSlideOver({
     };
 
     startTransition(async () => {
-      const res = await createDeliveryChallan(input);
-      if (res.success && res.data) {
-        onCreated(res.data as { id: string; challan_no: string });
-      } else {
-        setError(res.error ?? 'Failed to create challan');
-      }
+      const how = edit.details();
+      if (how === null) return;
+      const res = await createDeliveryChallan(input, how);
+      if (!res.success) { setError(res.error ?? 'Failed to save the challan'); return; }
+      if (how) correctedToast(edit.entry?.number); else toast.success(`Delivery Challan ${input.challan_no.trim().toUpperCase()} created.`);
+      onDone();
     });
   }
 
@@ -480,7 +504,7 @@ function NewChallanSlideOver({
         {/* Header */}
         <div className="flex items-center justify-between px-6 py-4 border-b border-surface-border bg-surface-subtle shrink-0">
           <div>
-            <h2 className="text-base font-semibold text-navy-950">New Delivery Challan</h2>
+            <h2 className="text-base font-semibold text-navy-950">{edit.entry ? 'Correct Delivery Challan' : 'New Delivery Challan'}</h2>
             <p className="text-xs text-ink-muted mt-0.5">
               Document stock movement — required for all transfers &gt; ₹50,000 or crossing state borders.
             </p>
@@ -493,6 +517,7 @@ function NewChallanSlideOver({
         {/* Body */}
         <form onSubmit={handleSubmit} className="flex-1 overflow-y-auto">
           <div className="px-6 py-5 space-y-6">
+            <EditBanner edit={edit} />
             {error && (
               <div className="flex items-center gap-2 p-3 bg-red-50 border border-red-200 rounded-lg text-sm text-red-700">
                 <AlertCircle className="w-4 h-4 shrink-0" />
@@ -508,7 +533,7 @@ function NewChallanSlideOver({
               <div className="grid grid-cols-2 gap-4">
                 <div>
                   <label className="form-label">Challan No *</label>
-                  <input name="challan_no" className="form-input" placeholder="DC-2025-001" required />
+                  <input name="challan_no" className="form-input" placeholder="DC-2025-001" required defaultValue={text('challan_number')} readOnly={!!h} />
                 </div>
                 <div>
                   <label className="form-label">Challan Date *</label>
@@ -516,13 +541,13 @@ function NewChallanSlideOver({
                     name="challan_date"
                     type="date"
                     className="form-input"
-                    defaultValue={new Date().toISOString().split('T')[0]}
+                    defaultValue={text('challan_date') || new Date().toISOString().split('T')[0]}
                     required
                   />
                 </div>
                 <div className="col-span-2">
                   <label className="form-label">Purpose *</label>
-                  <select name="purpose" className="form-input" required>
+                  <select name="purpose" className="form-input" required defaultValue={text('purpose') || undefined}>
                     {PURPOSES.map((p) => (
                       <option key={p.value} value={p.value}>{p.label}</option>
                     ))}
@@ -530,7 +555,7 @@ function NewChallanSlideOver({
                 </div>
                 <div className="col-span-2">
                   <label className="form-label">Dispatch Location *</label>
-                  <LookupSelect name="dispatch_location_id" required value={fromId} options={locationOptions(lookups.locations)}
+                  <LookupSelect name="dispatch_location_id" required value={fromId} options={keepOptions(locationOptions(lookups.locations), [row?.dispatch_location && { value: row.dispatch_location.id, label: row.dispatch_location.name }])}
                     placeholder="Dispatch warehouse / branch…"
                     onChange={(v) => { setFromId(v); setLines((l) => l.map((row) => ({ ...row, batch_id: '' }))); }} />
                 </div>
@@ -545,11 +570,11 @@ function NewChallanSlideOver({
               <div className="grid grid-cols-2 gap-4">
                 <div>
                   <label className="form-label">Bill-to Party</label>
-                  <LookupSelect name="bill_to_party_id" options={partyOpts} placeholder="Optional" onChange={pickBillTo} />
+                  <LookupSelect name="bill_to_party_id" defaultValue={text('bill_to_party_id')} options={partyOpts} placeholder="Optional" onChange={pickBillTo} />
                 </div>
                 <div>
                   <label className="form-label">Ship-to Party</label>
-                  <LookupSelect name="ship_to_party_id" options={partyOpts} placeholder="Optional" />
+                  <LookupSelect name="ship_to_party_id" defaultValue={text('ship_to_party_id')} options={partyOpts} placeholder="Optional" />
                 </div>
                 <div>
                   <label className="form-label">Consignee Name *</label>
@@ -561,11 +586,11 @@ function NewChallanSlideOver({
                 </div>
                 <div className="col-span-2">
                   <label className="form-label">Delivery Address *</label>
-                  <textarea name="delivery_address" className="form-input" rows={2} placeholder="Full delivery address" required />
+                  <textarea name="delivery_address" defaultValue={text('delivery_address')} className="form-input" rows={2} placeholder="Full delivery address" required />
                 </div>
                 <div className="col-span-2">
                   <label className="form-label">Place of Supply State *</label>
-                  <input name="place_of_supply_state" className="form-input" placeholder="Maharashtra / Gujarat…" required />
+                  <input name="place_of_supply_state" defaultValue={text('place_of_supply_state')} className="form-input" placeholder="Maharashtra / Gujarat…" required />
                 </div>
               </div>
             </section>
@@ -578,31 +603,32 @@ function NewChallanSlideOver({
               <div className="grid grid-cols-2 gap-4">
                 <div>
                   <label className="form-label">Transporter</label>
-                  <LookupSelect name="transporter_id" options={lookups.transporters.map((t) => ({ value: t.id, label: t.name, hint: t.code }))} placeholder="Optional" />
+                  <LookupSelect name="transporter_id" defaultValue={text('transporter_id')}
+                    options={keepOptions(lookups.transporters.map((t) => ({ value: t.id, label: t.name, hint: t.code })), [row?.transporter && { value: row.transporter.id, label: row.transporter.legal_name }])} placeholder="Optional" />
                 </div>
                 <div>
                   <label className="form-label">Vehicle No</label>
-                  <input name="vehicle_no" className="form-input" placeholder="MH-01-AB-1234" />
+                  <input name="vehicle_no" defaultValue={text('vehicle_number')} className="form-input" placeholder="MH-01-AB-1234" />
                 </div>
                 <div>
                   <label className="form-label">Driver Name</label>
-                  <input name="driver_name" className="form-input" placeholder="Driver full name" />
+                  <input name="driver_name" defaultValue={text('driver_name')} className="form-input" placeholder="Driver full name" />
                 </div>
                 <div>
                   <label className="form-label">Driver Mobile</label>
-                  <input name="driver_mobile" className="form-input" placeholder="+91 98765 43210" />
+                  <input name="driver_mobile" defaultValue={text('driver_mobile')} className="form-input" placeholder="+91 98765 43210" />
                 </div>
                 <div>
                   <label className="form-label">Distance (km)</label>
-                  <input name="distance_km" type="number" min={0} step={1} className="form-input" placeholder="0" />
+                  <input name="distance_km" defaultValue={text('distance_km')} type="number" min={0} step={1} className="form-input" placeholder="0" />
                 </div>
                 <div>
                   <label className="form-label">E-Way Bill No</label>
-                  <input name="eway_bill_no" className="form-input font-mono" placeholder="EWB-XXXXXXXXXXXXXXXX" />
+                  <input name="eway_bill_no" defaultValue={text('eway_bill_number')} className="form-input font-mono" placeholder="EWB-XXXXXXXXXXXXXXXX" />
                 </div>
                 <div className="col-span-2">
                   <label className="form-label">Remarks</label>
-                  <textarea name="remarks" className="form-input" rows={2} placeholder="Any additional notes…" />
+                  <textarea name="remarks" defaultValue={text('narration')} className="form-input" rows={2} placeholder="Any additional notes…" />
                 </div>
               </div>
             </section>
@@ -636,7 +662,7 @@ function NewChallanSlideOver({
                       <div>
                         <label className="form-label text-xs">Product *</label>
                         <LookupSelect required value={line.product_id} onChange={(v) => pickProduct(i, v)}
-                          options={productOptions(lookups.products)} placeholder="Choose product…" className="form-input text-xs" />
+                          options={products} placeholder="Choose product…" className="form-input text-xs" />
                       </div>
                       <div>
                         <label className="form-label text-xs">Batch *</label>
@@ -670,7 +696,7 @@ function NewChallanSlideOver({
                         <input
                           type="number"
                           min={0}
-                          step={0.01}
+                          step="any"
                           value={line.declared_unit_rate}
                           onChange={(e) => updateLine(i, 'declared_unit_rate', Number(e.target.value))}
                           className="form-input text-sm"
@@ -704,7 +730,7 @@ function NewChallanSlideOver({
               className="btn-primary flex items-center gap-2"
             >
               <Truck className={cn('w-4 h-4', isPending && 'animate-spin')} />
-              {isPending ? 'Creating…' : 'Issue Challan'}
+              {isPending ? 'Saving…' : edit.entry ? 'Save correction' : 'Issue Challan'}
             </button>
           </div>
         </form>

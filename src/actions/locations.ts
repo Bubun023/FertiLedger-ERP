@@ -164,23 +164,6 @@ export async function updateLocation(
   }
 }
 
-// ─── Archive Location ─────────────────────────────────────────
-export async function archiveLocation(id: string): Promise<LocationFormState> {
-  try {
-    const supabase = createClient();
-    const ctx = await getUserContext();
-    const { error } = await supabase.from("locations")
-      .update({ is_active: false, archived_at: new Date().toISOString(), updated_by: ctx.userId })
-      .eq("id", id).eq("tenant_id", ctx.tenantId);
-    if (error) throw new Error(error.message);
-    await writeAuditLog({ ctx, action: "ARCHIVE", tableName: "locations", recordId: id });
-    revalidatePath("/master-data/locations");
-    return { success: true };
-  } catch (err: unknown) {
-    return { error: dbErrorMessage(err, "Failed to archive location.") };
-  }
-}
-
 // ─── Get Locations ────────────────────────────────────────────
 export async function getLocations(includeArchived = false) {
   try {

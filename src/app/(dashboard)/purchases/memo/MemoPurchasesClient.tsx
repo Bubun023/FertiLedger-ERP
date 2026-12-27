@@ -7,10 +7,15 @@ import { Plus, X, Trash2, FileClock, ChevronDown, ChevronRight, AlertCircle } fr
 import { cn, formatCurrency, formatDate } from "@/lib/utils";
 import { calcMemoLine, isMemoError } from "@/lib/memo";
 import {
-  createMemoPurchase, postMemoPurchase, cancelMemoDraft, getMatchCandidates, settleMemo, closeMemoUnits,
+  createMemoPurchase, postMemoPurchase, getMatchCandidates, settleMemo, closeMemoUnits,
 } from "@/actions/memo";
 import type { MemoPurchase, PendingMemoLine, PendingSupplier, MatchInvoice, JournalSuggestion } from "@/actions/memo";
 import StockJournalDialog, { type JournalLookups, type JournalPrefill } from "@/components/inventory/StockJournalDialog";
+
+import EntryActions from "@/components/entries/EntryActions";
+import { useEntryEdit, correctedToast, EditBanner, EntryNote } from "@/components/entries/useEntryEdit";
+import type { EntryEdit } from "@/components/entries/useEntryEdit";
+import type { EntryRight } from "@/lib/entries";
 
 const AGE_ALERT_DAYS = 30;
 const today = () => new Date().toISOString().slice(0, 10);
@@ -20,12 +25,13 @@ type Product = { id: string; name: string; product_code: string | null; unit_of_
 type Location = { id: string; name: string };
 type Props = {
   memos: MemoPurchase[]; pendingLines: PendingMemoLine[]; pendingSuppliers: PendingSupplier[];
-  parties: Party[]; products: Product[]; locations: Location[]; journalLookups: JournalLookups;
+  parties: Party[]; products: Product[]; locations: Location[]; journalLookups: JournalLookups; right: EntryRight;
 };
 
 const STATUS_BADGE = { DRAFT: "badge-warning", POSTED: "badge-success", CANCELLED: "badge-gray" } as const;
 
-export default function MemoPurchasesClient({ memos, pendingLines, pendingSuppliers, parties, products, locations, journalLookups }: Props) {
+export default function MemoPurchasesClient({ memos, pendingLines, pendingSuppliers, parties, products, locations, journalLookups, right }: Props) {
+  const edit = useEntryEdit("memo_purchases");
   const router = useRouter();
   const [tab, setTab] = useState<"pending" | "memos">(pendingSuppliers.length > 0 ? "pending" : "memos");
   const [pendingTx, start] = useTransition();
@@ -45,14 +51,6 @@ export default function MemoPurchasesClient({ memos, pendingLines, pendingSuppli
       const r = await postMemoPurchase(m.id);
       if (!r.success) { toast.error(r.error); return; }
       toast.success(`${m.memo_no} posted. It now appears under Pending invoices.`); refresh();
-    });
-  }
-  function cancel(m: MemoPurchase) {
-    if (!confirm(`Cancel draft ${m.memo_no}?`)) return;
-    start(async () => {
-      const r = await cancelMemoDraft(m.id);
-      if (!r.success) { toast.error(r.error); return; }
-      toast.success(`${m.memo_no} cancelled.`); refresh();
     });
   }
 
@@ -146,10 +144,10 @@ export default function MemoPurchasesClient({ memos, pendingLines, pendingSuppli
                         <td className="font-mono text-xs">{m.supplier_ref}</td>
                         <td className="text-right font-mono text-sm">{m.status === "POSTED" ? formatCurrency(Number(m.total_value)) : "—"}</td>
                         <td><span className={cn("badge text-2xs", STATUS_BADGE[m.status])}>{m.status}</span>
-                          {m.status === "POSTED" && <div className="text-xs text-ink-faint">{pend > 0 ? `${pend} unit(s) awaiting invoice` : "fully matched"}</div>}</td>
+                          {m.status === "POSTED" && <div className="text-xs text-ink-faint">{pend > 0 ? `${pend} unit(s) awaiting invoice` : "fully matched"}</div>}<EntryNote row={m} /></td>
                         <td className="text-right whitespace-nowrap">
-                          {m.status === "DRAFT" && <><button onClick={() => post(m)} disabled={pendingTx} className="btn-primary text-xs px-3 py-1">Post</button>
-                            <button onClick={() => cancel(m)} disabled={pendingTx} className="btn-ghost text-xs text-danger-600">Cancel</button></>}
+                          {m.status === "DRAFT" && <button onClick={() => post(m)} disabled={pendingTx} className="btn-primary mr-1 text-xs px-3 py-1">Post</button>}
+                          <EntryActions type="memo_purchases" id={m.id} number={m.memo_no} status={m.status} right={right} busy={edit.opening} onEdit={() => edit.open(m.id, () => setShowNew(true))} />
                         </td>
                       </tr>
                       {openMemo === m.id && (
@@ -175,8 +173,9 @@ export default function MemoPurchasesClient({ memos, pendingLines, pendingSuppli
         </div>
       )}
 
-      {showNew && <NewMemoDialog suppliers={suppliers} products={products} locations={locations} onClose={() => setShowNew(false)}
-        onDone={(no) => { setShowNew(false); toast.success(`${no} saved as a draft. Review it and post it to bring the stock in.`); setTab("memos"); refresh(); }} />}
+      {showNew && <NewMemoDialog suppliers={suppliers} products={products} locations={locations} edit={edit} row={memos.find((m) => m.id === edit.entry?.id)}
+        onClose={() => { setShowNew(false); edit.close(); }}
+        onDone={(no) => { setShowNew(false); const was = edit.entry; edit.close(); if (was) correctedToast(no); else toast.success(`${no} saved as a draft. Review it and post it to bring the stock in.`); setTab("memos"); refresh(); }} />}
 
       {matching && <MatchDialog target={matching} lines={pendingLines.filter((l) => l.memo_id === matching.memoId)}
         onClose={() => setMatching(null)}
@@ -204,14 +203,22 @@ export default function MemoPurchasesClient({ memos, pendingLines, pendingSuppli
 
 // ─── New memo ────────────────────────────────────────────────
 
-type FormLine = { product_id: string; qty: string; free_qty: string; rate: string; pct: string; flat: string; batch: string };
+type FormLine = { id?: string; product_id: string; qty: string; free_qty: string; rate: string; pct: string; flat: string; batch: string };
 const emptyLine = (): FormLine => ({ product_id: "", qty: "", free_qty: "", rate: "", pct: "", flat: "", batch: "" });
 
-function NewMemoDialog({ suppliers, products, locations, onClose, onDone }: {
-  suppliers: Party[]; products: Product[]; locations: Location[]; onClose: () => void; onDone: (memoNo: string) => void;
+/** A list for the form, with what a corrected memo holds although it is archived by now. */
+const withHeld = <T extends { id: string; name: string }>(rows: T[], held: ({ id: string; name: string } | null | undefined)[]): { id: string; name: string }[] =>
+  [...held.filter((h, i): h is { id: string; name: string } => !!h && !rows.some((r) => r.id === h.id) && held.findIndex((x) => x?.id === h.id) === i), ...rows];
+
+function NewMemoDialog({ suppliers: supplierRows, products: productRows, locations: locationRows, edit, row, onClose, onDone }: {
+  suppliers: Party[]; products: Product[]; locations: Location[]; edit: EntryEdit; row?: MemoPurchase; onClose: () => void; onDone: (memoNo: string) => void;
 }) {
-  const [f, setF] = useState({ supplier: "", location: "", date: today(), ref: "", narration: "" });
-  const [lines, setLines] = useState<FormLine[]>([emptyLine()]);
+  const h = edit.entry?.header;
+  const suppliers = withHeld(supplierRows, [row?.supplier]), locations = withHeld(locationRows, [row?.location]), products = withHeld(productRows, (row?.lines ?? []).map((l) => l.product));
+  const [f, setF] = useState({ supplier: h?.supplier_id ?? "", location: h?.received_at_location ?? "", date: h?.memo_date ?? today(), ref: h?.supplier_ref ?? "", narration: h?.narration ?? "" });
+  const num = (v: unknown) => (Number(v) ? String(Number(v)) : "");
+  const [lines, setLines] = useState<FormLine[]>(edit.entry ? edit.entry.lines.map((l) => ({ id: l.id, product_id: l.product_id, qty: String(Number(l.qty)), free_qty: num(l.free_qty),
+    rate: String(Number(l.rate)), pct: num(l.discount_percent), flat: num(l.discount_amount), batch: l.batch_number ?? "" })) : [emptyLine()]);
   const [pending, start] = useTransition();
 
   const calc = lines.map((l) => calcMemoLine({ qty: Number(l.qty), freeQty: Number(l.free_qty) || 0, rate: Number(l.rate), discountPercent: Number(l.pct) || 0, discountAmount: Number(l.flat) || 0 }));
@@ -229,12 +236,14 @@ function NewMemoDialog({ suppliers, products, locations, onClose, onDone }: {
   });
 
   function save() {
+    const how = edit.details();
+    if (how === null) return;
     start(async () => {
       const res = await createMemoPurchase({
         supplier_id: f.supplier, received_at_location: f.location, memo_date: f.date, supplier_ref: f.ref, narration: f.narration,
-        lines: lines.map((l) => ({ product_id: l.product_id, qty: Number(l.qty), free_qty: Number(l.free_qty) || 0, rate: Number(l.rate),
+        lines: lines.map((l) => ({ id: l.id, product_id: l.product_id, qty: Number(l.qty), free_qty: Number(l.free_qty) || 0, rate: Number(l.rate),
           discount_percent: Number(l.pct) || 0, discount_amount: Number(l.flat) || 0, batch_number: l.batch })),
-      });
+      }, how);
       if (!res.success) { toast.error(res.error); return; }
       onDone(res.memoNo);
     });
@@ -244,8 +253,9 @@ function NewMemoDialog({ suppliers, products, locations, onClose, onDone }: {
     <>
       <div className="fixed inset-0 bg-black/50 z-40" onClick={onClose} aria-hidden />
       <div className="fixed right-0 top-0 h-full w-full max-w-3xl bg-white z-50 shadow-xl p-6 overflow-y-auto space-y-4">
-        <div className="flex items-center justify-between"><h2 className="text-lg font-semibold">New memo receipt</h2>
+        <div className="flex items-center justify-between"><h2 className="text-lg font-semibold">{edit.entry ? "Correct memo receipt" : "New memo receipt"}</h2>
           <button onClick={onClose} className="p-1.5 hover:bg-surface-border rounded-lg" aria-label="Close"><X className="w-5 h-5" /></button></div>
+        <EditBanner edit={edit} />
         <p className="text-sm text-ink-muted">Goods received without an invoice. Stock comes in at <strong>rate less discount</strong> with <strong>no GST</strong>; the supplier&apos;s invoice is then tracked as pending.</p>
         <div className="grid grid-cols-2 gap-3">
           <label className="text-xs text-ink-muted">Supplier *<select className="form-input w-full" value={f.supplier} onChange={(e) => setF({ ...f, supplier: e.target.value })}>
@@ -283,7 +293,7 @@ function NewMemoDialog({ suppliers, products, locations, onClose, onDone }: {
 
         <div className="border border-surface-border rounded-lg p-3 bg-surface-subtle text-sm flex justify-between"><span>Total memo value (no GST)</span><strong>{formatCurrency(total)}</strong></div>
         {problems.length > 0 && <ul className="text-sm text-danger-600 list-disc ml-5">{problems.slice(0, 5).map((p) => <li key={p}>{p}</li>)}</ul>}
-        <div className="flex gap-2"><button onClick={save} disabled={pending || problems.length > 0} className="btn-primary disabled:opacity-50">{pending ? "Saving…" : "Save as draft"}</button>
+        <div className="flex gap-2"><button onClick={save} disabled={pending || problems.length > 0} className="btn-primary disabled:opacity-50">{pending ? "Saving…" : edit.entry ? "Save correction" : "Save as draft"}</button>
           <button onClick={onClose} className="btn-ghost">Cancel</button></div>
       </div>
     </>

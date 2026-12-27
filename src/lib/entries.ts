@@ -1,15 +1,26 @@
-// Edit / cancel / delete of entries by user rights (migration 084). Pure helpers shared by screens and actions.
+// Edit / cancel / delete of entries (migration 084) and of stock documents and master data (085) by user rights. Pure helpers shared by screens and actions.
+type Kind = { type: string; name: string; one: string; edit: boolean; group: "Sales and accounts" | "Stock and transport" | "Master data"; master?: true };
 export const ENTRY_TYPES = [
-  { type: "sales_invoices",    name: "Sales invoices and counter memos", one: "invoice",          edit: true },
-  { type: "sales_orders",      name: "Sales orders",                     one: "order",            edit: true },
-  { type: "sales_quotations",  name: "Quotations",                       one: "quotation",        edit: true },
-  { type: "credit_notes",      name: "Credit notes",                     one: "credit note",      edit: false },
-  { type: "purchase_invoices", name: "Purchase invoices",                one: "purchase invoice", edit: true },
-  { type: "purchase_orders",   name: "Purchase orders",                  one: "purchase order",   edit: true },
-  { type: "purchase_returns",  name: "Debit notes",                      one: "debit note",       edit: false },
-  { type: "payment_receipts",  name: "Receipts and payments",            one: "entry",            edit: true },
-  { type: "journal_vouchers",  name: "Journal vouchers",                 one: "voucher",          edit: true },
-] as const;
+  { type: "sales_invoices",    name: "Sales invoices and counter memos", one: "invoice",          edit: true, group: "Sales and accounts" },
+  { type: "sales_orders",      name: "Sales orders",                     one: "order",            edit: true, group: "Sales and accounts" },
+  { type: "sales_quotations",  name: "Quotations",                       one: "quotation",        edit: true, group: "Sales and accounts" },
+  { type: "credit_notes",      name: "Credit notes",                     one: "credit note",      edit: false, group: "Sales and accounts" },
+  { type: "purchase_invoices", name: "Purchase invoices",                one: "purchase invoice", edit: true, group: "Sales and accounts" },
+  { type: "purchase_orders",   name: "Purchase orders",                  one: "purchase order",   edit: true, group: "Sales and accounts" },
+  { type: "purchase_returns",  name: "Debit notes",                      one: "debit note",       edit: false, group: "Sales and accounts" },
+  { type: "payment_receipts",  name: "Receipts and payments",            one: "entry",            edit: true, group: "Sales and accounts" },
+  { type: "journal_vouchers",  name: "Journal vouchers",                 one: "voucher",          edit: true, group: "Sales and accounts" },
+  { type: "memo_purchases",    name: "Memo purchases",                   one: "memo",             edit: true,  group: "Stock and transport" },
+  { type: "stock_transfers",   name: "Stock transfers",                  one: "transfer",         edit: true,  group: "Stock and transport" },
+  { type: "stock_adjustments", name: "Stock adjustments",                one: "adjustment",       edit: true,  group: "Stock and transport" },
+  { type: "stock_journals",    name: "Stock journals",                   one: "stock journal",    edit: true,  group: "Stock and transport" },
+  { type: "delivery_challans", name: "Delivery challans",                one: "challan",          edit: true,  group: "Stock and transport" },
+  { type: "parties",           name: "Parties",                          one: "party",            edit: true,  group: "Master data", master: true },
+  { type: "farmers",           name: "Farmers",                          one: "farmer",           edit: true,  group: "Master data", master: true },
+  { type: "products",          name: "Products",                         one: "product",          edit: true,  group: "Master data", master: true },
+  { type: "locations",         name: "Locations",                        one: "location",         edit: true,  group: "Master data", master: true },
+  { type: "transporters",      name: "Transporters",                     one: "transporter",      edit: true,  group: "Master data", master: true },
+] as const satisfies readonly Kind[];
 export type EntryType = (typeof ENTRY_TYPES)[number]["type"];
 export type EntryRight = { edit: boolean; cancel: boolean; delete: boolean };
 export type EntryRights = Record<EntryType, EntryRight>;
@@ -24,10 +35,18 @@ export type EntryForEdit = {
   header: Record<string, any>; lines: Record<string, any>[];
 };
 
-const ENDED = ["CANCELLED", "CONVERTED", "FULLY_RECEIVED", "FULLY_INVOICED", "CLOSED"];
-/** What the row's buttons may offer: the user's right and the state of the entry. */
-export function entryChoices(type: EntryType, status: string, right: EntryRight | undefined): EntryRight {
+export const isMaster = (type: EntryType): boolean => (ENTRY_TYPES as readonly Kind[]).some((t) => t.type === type && t.master);
+/** Whoever added a record may finish it for half an hour without the edit right (the database checks who it was). */
+export const justAdded = (createdAt: string | null | undefined, now = Date.now()): boolean => !!createdAt && now - Date.parse(createdAt) < 30 * 60_000;
+
+const ENDED = ["CANCELLED", "CONVERTED", "FULLY_RECEIVED", "FULLY_INVOICED", "CLOSED", "DELIVERED", "RETURNED", "INVOICED"];
+/** What the row's buttons may offer: the user's right and the state of the entry. Master data: "cancel" = archive, status ACTIVE / ARCHIVED. */
+export function entryChoices(type: EntryType, status: string, right: EntryRight | undefined): EntryRight & { restore?: boolean } {
   const r = right ?? NO_RIGHT, live = !ENDED.includes(status);
+  if (isMaster(type)) {
+    const active = status !== "ARCHIVED";
+    return { edit: r.edit && active, cancel: r.cancel && active, delete: r.delete, restore: r.cancel && !active };
+  }
   return {
     edit: r.edit && live && ENTRY_TYPES.some((t) => t.type === type && t.edit),
     cancel: r.cancel && live,

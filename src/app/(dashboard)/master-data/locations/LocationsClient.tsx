@@ -6,13 +6,15 @@ import { useState, useEffect, useCallback } from "react";
 import { useRouter } from "next/navigation";
 import { useFormState, useFormStatus } from "react-dom";
 import { toast } from "sonner";
-import { Plus, Search, X, Warehouse, Pencil, Archive } from "lucide-react";
+import { Plus, Search, X, Warehouse } from "lucide-react";
 import {
   addLocation,
   updateLocation,
-  archiveLocation,
   type LocationFormState,
 } from "@/actions/locations";
+import { MasterActions } from "@/components/entries/EntryActions";
+import ArchivedToggle from "@/components/entries/ArchivedToggle";
+import type { EntryRight } from "@/lib/entries";
 
 // ─── Types ─────────────────────────────────────────────────────
 type Location = {
@@ -31,6 +33,9 @@ type Location = {
 };
 
 interface Props {
+  right: EntryRight;
+  /** the list shows what was archived */
+  archived: boolean;
   initialData: Location[];
 }
 
@@ -252,8 +257,7 @@ function LocationSlideOver({
 }
 
 // ─── Main Client Component ─────────────────────────────────────
-export default function LocationsClient({ initialData }: Props) {
-  const router = useRouter();
+export default function LocationsClient({ initialData, right, archived }: Props) {
   const [search, setSearch] = useState("");
   const [isOpen, setIsOpen] = useState(false);
   const [editItem, setEditItem] = useState<Location | null>(null);
@@ -261,13 +265,6 @@ export default function LocationsClient({ initialData }: Props) {
   const openAdd = useCallback(() => { setEditItem(null); setIsOpen(true); }, []);
   const openEdit = useCallback((l: Location) => { setEditItem(l); setIsOpen(true); }, []);
   const closePanel = useCallback(() => setIsOpen(false), []);
-
-  const handleArchive = async (id: string, name: string) => {
-    if (!confirm(`Archive location "${name}"?`)) return;
-    const res = await archiveLocation(id);
-    if (res.success) { toast.success("Location archived"); router.refresh(); }
-    else toast.error(res.error ?? "Failed");
-  };
 
   const filtered = initialData.filter(
     (l) =>
@@ -287,6 +284,8 @@ export default function LocationsClient({ initialData }: Props) {
           <Plus className="w-4 h-4" /> Add Location
         </button>
       </div>
+
+      <ArchivedToggle archived={archived} />
 
       <div className="relative max-w-md">
         <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-ink-muted" />
@@ -321,9 +320,9 @@ export default function LocationsClient({ initialData }: Props) {
                   <td colSpan={8} className="py-16 text-center">
                     <Warehouse className="mx-auto mb-3 h-10 w-10 text-ink-faint" />
                     <p className="text-sm font-medium text-ink">
-                      {search ? "No locations match your search" : "No locations yet"}
+                      {search ? "No locations match your search" : archived ? "Nothing is archived" : "No locations yet"}
                     </p>
-                    {!search && (
+                    {!search && !archived && (
                       <button onClick={openAdd} className="mt-3 text-xs text-leaf-600 hover:underline">
                         Add your first location
                       </button>
@@ -357,20 +356,7 @@ export default function LocationsClient({ initialData }: Props) {
                     </td>
                     <td>
                       <div className="flex items-center justify-end gap-1">
-                        <button
-                          onClick={() => openEdit(l)}
-                          className="p-1.5 rounded hover:bg-surface-subtle text-ink-muted hover:text-ink transition-colors"
-                          aria-label={`Edit ${l.name}`}
-                        >
-                          <Pencil className="w-4 h-4" />
-                        </button>
-                        <button
-                          onClick={() => handleArchive(l.id, l.name)}
-                          className="p-1.5 rounded hover:bg-danger-50 text-ink-muted hover:text-danger-600 transition-colors"
-                          aria-label={`Archive ${l.name}`}
-                        >
-                          <Archive className="w-4 h-4" />
-                        </button>
+                        <MasterActions type="locations" id={l.id} name={l.name} active={l.is_active} createdAt={l.created_at} right={right} onEdit={() => openEdit(l)} />
                       </div>
                     </td>
                   </tr>

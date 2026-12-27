@@ -6,7 +6,8 @@ import { dbErrorMessage } from "@/lib/db-error";
 import { getUserContext } from "./context";
 import { ENTRY_TYPES, NO_RIGHT, defaultRight, type EntryForEdit, type EntryRight, type EntryRights, type EntryType } from "@/lib/entries";
 
-const TABLES: Record<EntryType, { num: string; lines?: string; fk?: string }> = {
+/** Entries with a form of their own that opens them by getEntryForEdit; master data is edited on its own screens. */
+const TABLES: Partial<Record<EntryType, { num: string; lines?: string; fk?: string }>> = {
   sales_invoices:    { num: "invoice_number",     lines: "sales_invoice_lines",    fk: "invoice_id" },
   purchase_invoices: { num: "invoice_number",     lines: "purchase_invoice_lines", fk: "invoice_id" },
   sales_orders:      { num: "order_number",       lines: "sales_order_lines",      fk: "so_id" },
@@ -16,8 +17,13 @@ const TABLES: Record<EntryType, { num: string; lines?: string; fk?: string }> = 
   payment_receipts:  { num: "receipt_no" },
   credit_notes:      { num: "credit_note_number" },
   purchase_returns:  { num: "return_number" },
+  memo_purchases:    { num: "memo_no",            lines: "memo_purchase_lines",    fk: "memo_id" },
+  stock_transfers:   { num: "transfer_no",        lines: "stock_transfer_items",   fk: "transfer_id" },
+  stock_adjustments: { num: "adjustment_no" },
+  stock_journals:    { num: "journal_no",         lines: "stock_journal_lines",    fk: "journal_id" },
+  delivery_challans: { num: "challan_number",     lines: "delivery_challan_items", fk: "challan_id" },
 };
-const isType = (t: string): t is EntryType => Object.prototype.hasOwnProperty.call(TABLES, t);
+const isType = (t: string): t is EntryType => ENTRY_TYPES.some((x) => x.type === t);
 
 /** What the signed-in user may do with each kind of entry. */
 export async function getMyEntryRights(): Promise<EntryRights> {
@@ -32,8 +38,9 @@ export async function getMyEntryRights(): Promise<EntryRights> {
 /** An entry with its items as stored, for the form that corrects it. */
 export async function getEntryForEdit(type: EntryType, id: string): Promise<{ entry?: EntryForEdit; error?: string }> {
   try {
-    if (!isType(type)) return { error: "Unknown entry type" };
-    const t = TABLES[type], supabase = createClient(), ctx = await getUserContext();
+    const t = isType(type) ? TABLES[type] : undefined;
+    if (!t) return { error: "Unknown entry type" };
+    const supabase = createClient(), ctx = await getUserContext();
     const [head, lines, block] = await Promise.all([
       supabase.from(type).select("*").eq("id", id).eq("tenant_id", ctx.tenantId).maybeSingle(),
       t.lines ? supabase.from(t.lines).select("*").eq(t.fk!, id).order("line_no") : Promise.resolve({ data: [], error: null }),
@@ -51,7 +58,7 @@ export async function getEntryForEdit(type: EntryType, id: string): Promise<{ en
 
 export type EntryState = { success: true; number: string; freed: number } | { success: false; error: string };
 
-/** Stock and accounts are reversed; the entry stays in the list as cancelled, with who and why. */
+/** Stock and accounts are reversed; the entry stays in the list as cancelled, with who and why. A master record is archived. */
 export async function cancelEntry(type: EntryType, id: string, reason: string): Promise<EntryState> {
   const { data, error } = await createClient().rpc("cancel_entry", { p_type: type, p_id: id, p_reason: reason });
   if (error) return { success: false, error: dbErrorMessage(new Error(error.message), "Could not cancel the entry") };
@@ -60,10 +67,18 @@ export async function cancelEntry(type: EntryType, id: string, reason: string): 
   return { success: true, number: r.number, freed: Number(r.freed) };
 }
 
-/** Drafts only. */
+/** Drafts, and master data that was never used. */
 export async function deleteEntry(type: EntryType, id: string, reason?: string): Promise<EntryState> {
   const { data, error } = await createClient().rpc("delete_entry", { p_type: type, p_id: id, p_reason: reason?.trim() || null });
   if (error) return { success: false, error: dbErrorMessage(new Error(error.message), "Could not delete the entry") };
+  revalidatePath("/", "layout");
+  return { success: true, number: data as string, freed: 0 };
+}
+
+/** An archived master record is in use again. */
+export async function restoreEntry(type: EntryType, id: string): Promise<EntryState> {
+  const { data, error } = await createClient().rpc("restore_entry", { p_type: type, p_id: id });
+  if (error) return { success: false, error: dbErrorMessage(new Error(error.message), "Could not restore the record") };
   revalidatePath("/", "layout");
   return { success: true, number: data as string, freed: 0 };
 }

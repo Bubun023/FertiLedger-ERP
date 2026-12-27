@@ -4,6 +4,7 @@ import { z } from 'zod';
 import { revalidatePath } from 'next/cache';
 import { createClient } from '@/lib/supabase/server';
 import { getUserContext, writeAuditLog } from '@/actions/context';
+import { amendEntry, type EditOf } from '@/lib/entries-server';
 
 // ============================================================================
 // 1. ZOD VALIDATION SCHEMAS (Server-Side Validation)
@@ -30,11 +31,16 @@ const transporterSchema = z.object({
 });
 
 const stockTransferItemSchema = z.object({
+  /** the stored item, when a transfer is corrected */
+  id: z.string().uuid().optional(),
   product_id: z.string().uuid('Select a valid product'),
   source_batch_id: z.string().uuid('Select a valid batch'),
   unit_of_measure: z.string().min(1, 'UoM is required'),
   requested_qty: z.coerce.number().positive('Quantity must be greater than 0'),
   unit_cost: z.coerce.number().min(0, 'Unit cost cannot be negative'),
+  /** only when a RECEIVED transfer is corrected */
+  damaged_qty: z.coerce.number().min(0, 'Damaged cannot be negative').optional(),
+  shortage_qty: z.coerce.number().min(0, 'Short cannot be negative').optional(),
   remarks: z.string().optional().nullable(),
 });
 
@@ -70,6 +76,7 @@ const createStockTransferSchema = z
   });
 
 const deliveryChallanItemSchema = z.object({
+  id: z.string().uuid().optional(),
   product_id: z.string().uuid(),
   batch_id: z.string().uuid(),
   unit_of_measure: z.string().min(1),
@@ -133,6 +140,32 @@ export async function getTransporters() {
   return data ?? [];
 }
 
+const transporterRow = (d: CreateTransporterInput) => ({
+  transporter_code: d.transporter_code.trim().toUpperCase(),
+  legal_name: d.legal_name.trim(),
+  trade_name: d.trade_name || null,
+  gstin: d.gstin || null,
+  pan: d.pan || null,
+  contact_person: d.contact_person || null,
+  mobile: d.mobile || null,
+  address: d.address || null,
+  state_code: d.state_code || null,
+});
+
+export async function updateTransporter(id: string, input: CreateTransporterInput): Promise<{ success: boolean; error?: string }> {
+  const parsed = transporterSchema.safeParse(input);
+  if (!parsed.success) return { success: false, error: parsed.error.issues[0]?.message ?? 'Invalid input' };
+  const supabase = createClient();
+  const ctx = await getUserContext();
+  const { data, error } = await supabase.from('transporters').update({ ...transporterRow(parsed.data), updated_by: ctx.userId })
+    .eq('id', id).eq('tenant_id', ctx.tenantId).select('id');
+  if (error) return { success: false, error: error.message };
+  if (!data?.length) return { success: false, error: 'Transporter not found' };
+  revalidatePath('/logistics/transporters');
+  revalidatePath('/logistics/transfers');
+  return { success: true };
+}
+
 export async function createTransporter(input: CreateTransporterInput) {
   const parsed = transporterSchema.safeParse(input);
   if (!parsed.success) {
@@ -148,15 +181,7 @@ export async function createTransporter(input: CreateTransporterInput) {
       tenant_id: ctx.tenantId,
       organisation_id: ctx.organisationId,
       branch_id: ctx.branchId,
-      transporter_code: parsed.data.transporter_code.trim().toUpperCase(),
-      legal_name: parsed.data.legal_name.trim(),
-      trade_name: parsed.data.trade_name || null,
-      gstin: parsed.data.gstin || null,
-      pan: parsed.data.pan || null,
-      contact_person: parsed.data.contact_person || null,
-      mobile: parsed.data.mobile || null,
-      address: parsed.data.address || null,
-      state_code: parsed.data.state_code || null,
+      ...transporterRow(parsed.data),
       created_by: ctx.userId,
       updated_by: ctx.userId,
     })
@@ -184,20 +209,22 @@ export async function getStockTransfers() {
       destination_location:locations!stock_transfers_destination_location_id_fkey(id, name, location_type),
       transporter:transporters(id, legal_name, gstin),
       items:stock_transfer_items(
-        id, product_id, source_batch_id, unit_of_measure,
-        requested_qty, dispatched_qty, received_qty, unit_cost,
+        id, line_no, product_id, source_batch_id, unit_of_measure,
+        requested_qty, dispatched_qty, received_qty, damaged_qty, shortage_qty, unit_cost,
         product:products(id, name, product_code),
         batch:batch_register!stock_transfer_items_source_batch_id_fkey(id, batch_number, expiry_date)
       )
     `)
     .eq('tenant_id', ctx.tenantId)
-    .order('created_at', { ascending: false });
+    .order('created_at', { ascending: false })
+    .order('line_no', { referencedTable: 'stock_transfer_items' });
 
   if (error) throw new Error(error.message);
   return data ?? [];
 }
 
-export async function createStockTransfer(input: CreateStockTransferInput) {
+/** A new DRAFT transfer; with `edit` the stored one is corrected instead. */
+export async function createStockTransfer(input: CreateStockTransferInput, edit?: EditOf) {
   const parsed = createStockTransferSchema.safeParse(input);
   if (!parsed.success) {
     return { success: false, error: parsed.error.issues[0]?.message ?? 'Validation failed' };
@@ -206,6 +233,33 @@ export async function createStockTransfer(input: CreateStockTransferInput) {
   const supabase = createClient();
   const ctx = await getUserContext();
   const payload = parsed.data;
+  const header = {
+    transfer_date: payload.transfer_date,
+    transfer_type: payload.transfer_type,
+    source_location_id: payload.source_location_id,
+    destination_location_id: payload.destination_location_id,
+    cf_agent_id: payload.cf_agent_id || null,
+    cnf_withdrawal_req_no: payload.cnf_withdrawal_req_no || null,
+    cnf_company_approval_ref: payload.cnf_company_approval_ref || null,
+    cnf_delivery_order_no: payload.cnf_delivery_order_no || null,
+    transporter_id: payload.transporter_id || null,
+    vehicle_no: payload.vehicle_no?.toUpperCase() || null,
+    driver_name: payload.driver_name || null,
+    driver_mobile: payload.driver_mobile || null,
+    lr_rr_no: payload.lr_rr_no || null,
+    eway_bill_no: payload.eway_bill_no || null,
+    remarks: payload.remarks || null,
+  };
+
+  if (edit) {
+    try {
+      const r = await amendEntry('stock_transfers', edit, header, payload.items.map((i) => ({ ...i, remarks: i.remarks || null })));
+      revalidatePath('/', 'layout');
+      return { success: true, corrected: r.number };
+    } catch (e) {
+      return { success: false, error: e instanceof Error ? e.message : 'Could not save the correction' };
+    }
+  }
 
   const { data: transfer, error: headerErr } = await supabase
     .from('stock_transfers')
@@ -214,22 +268,8 @@ export async function createStockTransfer(input: CreateStockTransferInput) {
       organisation_id: ctx.organisationId,
       branch_id: ctx.branchId,
       transfer_no: payload.transfer_no.trim().toUpperCase(),
-      transfer_date: payload.transfer_date,
-      transfer_type: payload.transfer_type,
       status: 'DRAFT',
-      source_location_id: payload.source_location_id,
-      destination_location_id: payload.destination_location_id,
-      cf_agent_id: payload.cf_agent_id || null,
-      cnf_withdrawal_req_no: payload.cnf_withdrawal_req_no || null,
-      cnf_company_approval_ref: payload.cnf_company_approval_ref || null,
-      cnf_delivery_order_no: payload.cnf_delivery_order_no || null,
-      transporter_id: payload.transporter_id || null,
-      vehicle_no: payload.vehicle_no?.toUpperCase() || null,
-      driver_name: payload.driver_name || null,
-      driver_mobile: payload.driver_mobile || null,
-      lr_rr_no: payload.lr_rr_no || null,
-      eway_bill_no: payload.eway_bill_no || null,
-      remarks: payload.remarks || null,
+      ...header,
       created_by: ctx.userId,
       updated_by: ctx.userId,
     })
@@ -347,7 +387,7 @@ export async function getDeliveryChallans() {
       ship_to_party:parties!delivery_challans_ship_to_party_id_fkey(id, name, gstin),
       transporter:transporters(id, legal_name, gstin),
       items:delivery_challan_items(
-        id, product_id, batch_id, unit_of_measure, qty, declared_unit_rate,
+        id, line_no, product_id, batch_id, unit_of_measure, qty, declared_unit_rate, remarks,
         product:products(id, name, product_code),
         batch:batch_register(id, batch_number)
       )
@@ -355,6 +395,7 @@ export async function getDeliveryChallans() {
     .eq('tenant_id', ctx.tenantId)
     .eq('organisation_id', ctx.organisationId)
     .order('created_at', { ascending: false })
+    .order('line_no', { referencedTable: 'delivery_challan_items' })
     .limit(500);
 
   if (error) throw new Error(error.message);
@@ -372,7 +413,8 @@ export async function getDeliveryChallans() {
   }));
 }
 
-export async function createDeliveryChallan(input: CreateDeliveryChallanInput) {
+/** A new challan; with `edit` the stored one is corrected instead. */
+export async function createDeliveryChallan(input: CreateDeliveryChallanInput, edit?: EditOf) {
   const parsed = createDeliveryChallanSchema.safeParse(input);
   if (!parsed.success) {
     return { success: false, error: parsed.error.issues[0]?.message ?? 'Validation failed' };
@@ -382,6 +424,39 @@ export async function createDeliveryChallan(input: CreateDeliveryChallanInput) {
   const ctx = await getUserContext();
   const payload = parsed.data;
 
+  const header = {
+    challan_date: payload.challan_date,
+    purpose: payload.purpose,
+    from_location: payload.dispatch_location_id,
+    bill_to_party_id: payload.bill_to_party_id || null,
+    ship_to_party_id: payload.ship_to_party_id || null,
+    party_id: payload.ship_to_party_id || payload.bill_to_party_id || null,
+    party_name: payload.consignee_name.trim(),
+    consignee_name: payload.consignee_name.trim(),
+    consignee_gstin: payload.consignee_gstin || null,
+    delivery_address: payload.delivery_address.trim(),
+    place_of_supply_state: payload.place_of_supply_state.trim(),
+    transporter_id: payload.transporter_id || null,
+    vehicle_number: payload.vehicle_no?.toUpperCase() || null,
+    driver_name: payload.driver_name || null,
+    driver_mobile: payload.driver_mobile || null,
+    distance_km: payload.distance_km ?? null,
+    eway_bill_number: payload.eway_bill_no || null,
+    total_qty: payload.items.reduce((s, i) => s + i.qty, 0),
+    approximate_value: Math.round(payload.items.reduce((s, i) => s + i.qty * i.declared_unit_rate, 0) * 100) / 100,
+    narration: payload.remarks || null,
+  };
+
+  if (edit) {
+    try {
+      const r = await amendEntry('delivery_challans', edit, header, payload.items.map((i) => ({ ...i, remarks: i.remarks || null })));
+      revalidatePath('/logistics/challans');
+      return { success: true, corrected: r.number };
+    } catch (e) {
+      return { success: false, error: e instanceof Error ? e.message : 'Could not save the correction' };
+    }
+  }
+
   const { data: challan, error: headerErr } = await supabase
     .from('delivery_challans')
     .insert({
@@ -389,28 +464,9 @@ export async function createDeliveryChallan(input: CreateDeliveryChallanInput) {
       organisation_id: ctx.organisationId,
       branch_id: ctx.branchId,
       challan_number: payload.challan_no.trim().toUpperCase(),
-      challan_date: payload.challan_date,
-      purpose: payload.purpose,
       status: 'DISPATCHED',
       dispatched_at: new Date().toISOString(),
-      from_location: payload.dispatch_location_id,
-      bill_to_party_id: payload.bill_to_party_id || null,
-      ship_to_party_id: payload.ship_to_party_id || null,
-      party_id: payload.ship_to_party_id || payload.bill_to_party_id || null,
-      party_name: payload.consignee_name.trim(),
-      consignee_name: payload.consignee_name.trim(),
-      consignee_gstin: payload.consignee_gstin || null,
-      delivery_address: payload.delivery_address.trim(),
-      place_of_supply_state: payload.place_of_supply_state.trim(),
-      transporter_id: payload.transporter_id || null,
-      vehicle_number: payload.vehicle_no?.toUpperCase() || null,
-      driver_name: payload.driver_name || null,
-      driver_mobile: payload.driver_mobile || null,
-      distance_km: payload.distance_km ?? null,
-      eway_bill_number: payload.eway_bill_no || null,
-      total_qty: payload.items.reduce((s, i) => s + i.qty, 0),
-      approximate_value: Math.round(payload.items.reduce((s, i) => s + i.qty * i.declared_unit_rate, 0) * 100) / 100,
-      narration: payload.remarks || null,
+      ...header,
       created_by: ctx.userId,
       updated_by: ctx.userId,
     })

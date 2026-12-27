@@ -1,15 +1,17 @@
 import { Suspense } from 'react';
 import { getStockAdjustments, getProductsForLookup, getLocationsForLookup } from '@/actions/inventory';
 import StockAdjustmentsClient from './StockAdjustmentsClient';
+import { getMyEntryRights } from '@/actions/entries';
 
 export const metadata = { title: 'Stock Adjustments | FertiLedger ERP' };
 export const dynamic = 'force-dynamic';
 
 export default async function StockAdjustmentsPage() {
-  const [adjustments, products, locations] = await Promise.all([
+  const [adjustments, products, locations, rights] = await Promise.all([
     getStockAdjustments(),
     getProductsForLookup(),
     getLocationsForLookup(),
+    getMyEntryRights(),
   ]);
 
   return (
@@ -26,6 +28,7 @@ export default async function StockAdjustmentsPage() {
           initialRows={adjustments}
           products={products}
           locations={locations}
+          right={rights.stock_adjustments}
         />
       </Suspense>
     </div>
