@@ -172,7 +172,8 @@ function PartySlideOver({ isOpen, editItem, onClose, canVerify }: {
       router.refresh();
       onClose();
     }
-    if (state.error) toast.error(state.error);
+    if (state.error) toast.error(state.error, { duration: 10000 });
+    if (state.savedId) router.refresh();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [state]);
 
@@ -510,7 +511,12 @@ function PartySlideOver({ isOpen, editItem, onClose, canVerify }: {
             )}
 
             <div className="pt-2">
-              <SubmitButton label={editItem ? "Update Party" : "Add Party"} />
+              {state.savedId && (
+                <p role="alert" className="mb-3 rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-800">
+                  {state.error} The party is already in the list: correct it here and press Save again. It will not be added twice.
+                </p>
+              )}
+              <SubmitButton label={editItem ? "Update Party" : state.savedId ? "Save again" : "Add Party"} />
             </div>
           </form>
         </div>
@@ -529,10 +535,11 @@ export default function PartiesClient({ initialData, canVerify }: Props) {
   const [fileOf, setFileOf] = useState<Party | null>(null);
   const [busy, startTransition] = useTransition();
   const [isOpen, setIsOpen] = useState(false);
+  const [opened, setOpened] = useState(0);      // a fresh form each time: nothing of the last party may stay behind
   const [editItem, setEditItem] = useState<Party | null>(null);
 
-  const openAdd = useCallback(() => { setEditItem(null); setIsOpen(true); }, []);
-  const openEdit = useCallback((p: Party) => { setEditItem(p); setIsOpen(true); }, []);
+  const openAdd = useCallback(() => { setEditItem(null); setOpened((x) => x + 1); setIsOpen(true); }, []);
+  const openEdit = useCallback((p: Party) => { setEditItem(p); setOpened((x) => x + 1); setIsOpen(true); }, []);
   const closePanel = useCallback(() => setIsOpen(false), []);
 
   const handleArchive = async (id: string, name: string) => {
@@ -768,7 +775,7 @@ export default function PartiesClient({ initialData, canVerify }: Props) {
       </div>
 
       {fileOf && <PartyFilePanel key={fileOf.id} party={fileOf} isAdmin={canVerify} onClose={() => setFileOf(null)} />}
-      <PartySlideOver isOpen={isOpen} editItem={editItem} onClose={closePanel} canVerify={canVerify} />
+      <PartySlideOver key={opened} isOpen={isOpen} editItem={editItem} onClose={closePanel} canVerify={canVerify} />
     </div>
   );
 }

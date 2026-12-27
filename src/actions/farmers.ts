@@ -9,6 +9,7 @@ import { createClient } from "@/lib/supabase/server";
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import { dbErrorMessage } from "@/lib/db-error";
+import { istToday } from "@/lib/daily-work";
 import { getUserContext, writeAuditLog } from "./context";
 import { flushKycDocumentRemovals } from "./farmer-documents";
 import {
@@ -69,6 +70,8 @@ const KycSchema = z.object({
 export type FarmerFormState = {
   success?: boolean;
   error?: string;
+  /** the farmer is in the list although something else failed: saving the same form again corrects that farmer */
+  savedId?: string;
   fieldErrors?: Record<string, string[]>;
 };
 
@@ -114,7 +117,7 @@ function farmerRow(d: z.infer<typeof FarmerSchema>, fd: FormData) {
 }
 
 /** Validates the identity part and encrypts full numbers. Done BEFORE anything is saved. */
-function prepareKyc(k: z.infer<typeof KycSchema>, tenantId: string):
+function prepareKyc(k: z.infer<typeof KycSchema>, tenantId: string, consentOnFile: boolean):
   { error: string; field?: string } | { rpc: Record<string, string | null> | null; consent: { mode: string; date: string; doc: string } | null } {
   const aadhaar = k.aadhaar_full ? normaliseAadhaar(k.aadhaar_full) : "";
   const pan = k.pan_full ? normalisePan(k.pan_full) : "";
@@ -122,6 +125,13 @@ function prepareKyc(k: z.infer<typeof KycSchema>, tenantId: string):
   if (pan) { const e = panError(pan); if (e) return { error: e, field: "pan_full" }; }
   if (aadhaar && (k.aadhaar_purpose ?? "").length < 5) return { error: "Say why the full Aadhaar is needed (e.g. DBT subsidy sale)", field: "aadhaar_purpose" };
   if (pan && (k.pan_purpose ?? "").length < 5) return { error: "Say why the PAN is needed", field: "pan_purpose" };
+  // the consent: complete or not at all, and needed for a full number unless it is on file (the database insists on it too)
+  if (k.consent_mode || k.consent_date || k.consent_doc_ref || ((aadhaar || pan) && !consentOnFile)) {
+    if (!k.consent_mode) return { error: "Choose how the farmer gave the consent", field: "consent_mode" };
+    if (!k.consent_date) return { error: "Enter the date of the farmer's consent", field: "consent_date" };
+    if (k.consent_date > istToday()) return { error: "The consent date cannot be in the future", field: "consent_date" };
+    if (!k.consent_doc_ref) return { error: "Enter the number of the signed consent form", field: "consent_doc_ref" };
+  }
   const consent = k.consent_mode && k.consent_date ? { mode: k.consent_mode, date: k.consent_date, doc: k.consent_doc_ref ?? "" } : null;
 
   let rpc: Record<string, string | null> | null = null;
@@ -198,7 +208,11 @@ async function generateFarmerCode(orgId: string, tenantId: string): Promise<stri
 }
 
 // ─── Add Farmer ───────────────────────────────────────────────
-export async function addFarmer(_prev: FarmerFormState, formData: FormData): Promise<FarmerFormState> {
+export async function addFarmer(prev: FarmerFormState, formData: FormData): Promise<FarmerFormState> {
+  if (prev.savedId) {
+    const r = await updateFarmer(prev.savedId, {}, formData);
+    return r.success ? r : { ...r, savedId: prev.savedId };
+  }
   try {
     const supabase = createClient();
     const ctx = await getUserContext();
@@ -209,8 +223,11 @@ export async function addFarmer(_prev: FarmerFormState, formData: FormData): Pro
       const fe = farmer.error.flatten().fieldErrors;
       return { fieldErrors: fe, error: Object.values(fe)[0]?.[0] };
     }
-    if (!kyc.success) return { fieldErrors: kyc.error.flatten().fieldErrors };
-    const prep = prepareKyc(kyc.data, ctx.tenantId);
+    if (!kyc.success) {
+      const ke = kyc.error.flatten().fieldErrors;
+      return { fieldErrors: ke, error: Object.values(ke)[0]?.[0] };
+    }
+    const prep = prepareKyc(kyc.data, ctx.tenantId, false);
     if ("error" in prep) return prep.field ? { fieldErrors: { [prep.field]: [prep.error] }, error: prep.error } : { error: prep.error };
 
     const data = {
@@ -225,7 +242,7 @@ export async function addFarmer(_prev: FarmerFormState, formData: FormData): Pro
     try { await applyKyc(inserted.id, prep); }
     catch (e) {
       revalidatePath("/master-data/farmers");
-      return { error: `Farmer ${data.farmer_code} saved, but the identity details were not: ${e instanceof Error ? e.message : e}. Edit the farmer to add them.` };
+      return { savedId: inserted.id, error: `Farmer ${data.farmer_code} saved, but the identity details were not: ${e instanceof Error ? e.message : e}. Edit the farmer to add them.` };
     }
 
     await writeAuditLog({ ctx, action: "INSERT", tableName: "farmers", recordId: inserted.id,
@@ -249,8 +266,14 @@ export async function updateFarmer(id: string, _prev: FarmerFormState, formData:
       const fe = farmer.error.flatten().fieldErrors;
       return { fieldErrors: fe, error: Object.values(fe)[0]?.[0] };
     }
-    if (!kyc.success) return { fieldErrors: kyc.error.flatten().fieldErrors };
-    const prep = prepareKyc(kyc.data, ctx.tenantId);
+    if (!kyc.success) {
+      const ke = kyc.error.flatten().fieldErrors;
+      return { fieldErrors: ke, error: Object.values(ke)[0]?.[0] };
+    }
+    const { data: onFile, error: consentErr } = await supabase.from("farmer_consents").select("id")
+      .eq("farmer_id", id).eq("tenant_id", ctx.tenantId).eq("purpose", "KYC_IDENTITY").eq("status", "ACTIVE").limit(1);
+    if (consentErr) throw new Error(consentErr.message);
+    const prep = prepareKyc(kyc.data, ctx.tenantId, onFile.length > 0);
     if ("error" in prep) return prep.field ? { fieldErrors: { [prep.field]: [prep.error] }, error: prep.error } : { error: prep.error };
 
     const data = { ...farmerRow(farmer.data, formData), updated_by: ctx.userId, updated_at: new Date().toISOString() };

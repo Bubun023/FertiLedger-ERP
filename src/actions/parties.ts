@@ -85,6 +85,8 @@ const PartySchema = z.object({
 export type PartyFormState = {
   success?: boolean;
   error?: string;
+  /** the party is in the list although its LOAs failed: saving the same form again corrects that party */
+  savedId?: string;
   /** saved, but something still needs attention (e.g. not approved because details are missing) */
   warning?: string;
   fieldErrors?: Record<string, string[]>;
@@ -226,9 +228,13 @@ export async function getPartyHistory(partyId: string): Promise<PartyChange[]> {
 
 // ─── Add Party ────────────────────────────────────────────────
 export async function addParty(
-  _prev: PartyFormState,
+  prev: PartyFormState,
   formData: FormData
 ): Promise<PartyFormState> {
+  if (prev.savedId) {
+    const r = await updateParty(prev.savedId, {}, formData);
+    return r.success ? r : { ...r, savedId: prev.savedId };
+  }
   try {
     const supabase = createClient();
     const ctx = await getUserContext();
@@ -242,7 +248,7 @@ export async function addParty(
     try { await saveLoas(inserted.id, p); }
     catch (e) {
       revalidatePath("/master-data/parties");
-      return { error: `Party saved, but its LOA details were not: ${e instanceof Error ? e.message : e}. Edit the party to add them.` };
+      return { savedId: inserted.id, error: `Party saved, but its LOA details were not: ${e instanceof Error ? e.message : e}. Edit the party to add them.` };
     }
 
     await writeAuditLog({ ctx, action: "INSERT", tableName: "parties", recordId: inserted?.id, newValues: { ...data, loas: p.loas } });

@@ -41,6 +41,16 @@ describe("farmer KYC privacy", () => {
     expect(await find(`Bad${tag}`)).toBeUndefined();
   });
 
+  it("asks for the complete consent before saving anything", async () => {
+    actAs("sales");
+    const base = { first_name: `Con${tag}`, last_name: "X", aadhaar_full: aadhaar, aadhaar_purpose: "DBT subsidy sale" };
+    expect((await addFarmer({}, farmerForm(base))).fieldErrors).toHaveProperty("consent_mode");
+    expect((await addFarmer({}, farmerForm({ ...base, consent_mode: "DIGITAL" }))).fieldErrors).toHaveProperty("consent_date");
+    expect((await addFarmer({}, farmerForm({ ...base, consent_mode: "DIGITAL", consent_date: "2999-01-01", consent_doc_ref: "X" }))).error).toMatch(/future/);
+    expect((await addFarmer({}, farmerForm({ ...base, consent_mode: "DIGITAL", consent_date: today }))).fieldErrors).toHaveProperty("consent_doc_ref");
+    expect(await find(`Con${tag}`)).toBeUndefined();
+  });
+
   it("stores a full Aadhaar and PAN encrypted, with consent, showing only masked values", async () => {
     actAs("sales");
     const r = await addFarmer({}, farmerForm({
@@ -80,6 +90,11 @@ describe("farmer KYC privacy", () => {
       consent_mode: "WRITTEN", consent_date: today, consent_doc_ref: `CF2-${tag}`,
     }));
     expect(r.error).toMatch(/already recorded for farmer/);
+    // the farmer is in the list: sending the corrected form again changes that one instead of adding a second
+    const again = await addFarmer(r, farmerForm({ first_name: `Dup${tag}`, last_name: "Corrected" }));
+    expect(again).toMatchObject({ success: true });
+    const { data } = await admin.from("farmers").select("id, last_name").eq("first_name", `Dup${tag}`);
+    expect(data).toEqual([{ id: r.savedId, last_name: "Corrected" }]);
   });
 
   it("withdrawing identity consent deletes the stored numbers", async () => {

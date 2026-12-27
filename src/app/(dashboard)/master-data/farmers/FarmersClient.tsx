@@ -7,6 +7,7 @@ import { useState, useEffect, useCallback, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { useFormState, useFormStatus } from "react-dom";
 import { toast } from "sonner";
+import { istToday } from "@/lib/daily-work";
 import { Plus, Search, X, Sprout, Pencil, Archive, Eye, ShieldCheck, Lock, Download, FileText } from "lucide-react";
 import {
   addFarmer, updateFarmer, archiveFarmer, revealFarmerKyc, getFarmerConsents, recordFarmerConsent, withdrawFarmerConsent,
@@ -98,12 +99,14 @@ function FarmerForm({ editItem, retailers, onClose }: { editItem: Farmer | null;
       router.refresh();
       onClose();
     }
-    if (state.error) toast.error(state.error);
+    if (state.error) toast.error(state.error, { duration: 10000 });
+    if (state.savedId) router.refresh();
   }, [state]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const fe = state.fieldErrors ?? {};
   const e = editItem;
   const needsConsent = aadhaarFull.trim() !== "" || panFull.trim() !== "";
+  const consentNeeded = !e?.has_full_aadhaar && !e?.has_full_pan, star = consentNeeded ? " *" : "";
 
   return (
     <form action={formAction} className="space-y-4" autoComplete="off">
@@ -191,14 +194,14 @@ function FarmerForm({ editItem, retailers, onClose }: { editItem: Farmer | null;
           <Field label="…or Aadhaar last 4 only" name="aadhaar_last4" def={e?.aadhaar_last4} fe={fe} maxLength={4} inputMode="numeric" placeholder="4321" />
         )}
         <Field label="Aadhaar verification ref / VID ref" name="aadhaar_ref" def={e?.aadhaar_ref} fe={fe} />
-        {aadhaarFull && <Field label="Why is the full Aadhaar needed? *" name="aadhaar_purpose" fe={fe} className="col-span-2" placeholder="DBT subsidy sale" />}
+        {aadhaarFull && <Field label="Why is the full Aadhaar needed? *" name="aadhaar_purpose" fe={fe} className="col-span-2" required minLength={5} placeholder="DBT subsidy sale" />}
         <div className="col-span-2">
           <label className="form-label" htmlFor="fm-pan_full">PAN (optional){e?.pan_masked ? ` · on file: ${e.pan_masked}` : ""}</label>
           <input id="fm-pan_full" name="pan_full" value={panFull} onChange={(x) => setPanFull(x.target.value.toUpperCase())}
                  className="input w-full font-mono" maxLength={10} autoComplete="off" placeholder="ABCDE1234F" />
           {fe.pan_full && <p className="form-error">{fe.pan_full[0]}</p>}
         </div>
-        {panFull && <Field label="Why is the PAN needed? *" name="pan_purpose" fe={fe} className="col-span-2" />}
+        {panFull && <Field label="Why is the PAN needed? *" name="pan_purpose" fe={fe} className="col-span-2" required minLength={5} />}
         <div>
           <label className="form-label" htmlFor="fm-kyc">KYC Status</label>
           <select id="fm-kyc" name="kyc_status" defaultValue={e?.kyc_status ?? "NOT_COLLECTED"} className="input w-full">
@@ -211,24 +214,32 @@ function FarmerForm({ editItem, retailers, onClose }: { editItem: Farmer | null;
       {needsConsent && (
         <div className="rounded-lg border border-warning-100 bg-warning-50 p-3 space-y-2">
           <p className="text-xs text-ink-muted">
-            The farmer&apos;s written consent to keep their identity numbers is required (skip if it is already recorded under
-            Consents{e?.consent_date ? `, last on ${formatDate(e.consent_date)}` : ""}).
+            {consentNeeded
+              ? <>The full Aadhaar / PAN can be kept only with the farmer&apos;s signed consent. Fill in all three boxes{e ? ", unless it is already recorded under Consents" : ""}.</>
+              : <>The farmer&apos;s consent is on file. Fill this in only for a new consent.</>}
           </p>
           <div className="grid grid-cols-3 gap-2">
             <div>
-              <label className="form-label" htmlFor="fm-cmode">Consent given by</label>
-              <select id="fm-cmode" name="consent_mode" defaultValue="" className="input w-full">
+              <label className="form-label" htmlFor="fm-cmode">Consent given by{star}</label>
+              <select id="fm-cmode" name="consent_mode" defaultValue="" required={!e} className="input w-full">
                 <option value="">—</option><option value="WRITTEN">Written form</option>
                 <option value="DIGITAL">Digital (eSign / OTP)</option><option value="THUMB_IMPRESSION">Thumb impression</option>
               </select>
+              {fe.consent_mode && <p className="form-error">{fe.consent_mode[0]}</p>}
             </div>
-            <Field label="Date" name="consent_date" fe={fe} type="date" />
-            <Field label="Form ref" name="consent_doc_ref" fe={fe} />
+            <Field label={`Date${star}`} name="consent_date" fe={fe} type="date" required={!e} max={istToday()} />
+            <Field label={`Consent form no.${star}`} name="consent_doc_ref" fe={fe} required={!e} maxLength={100} placeholder="CF-001" />
           </div>
+          <p className="text-xs text-ink-muted">Consent form no. = the number on the signed form, or the eSign / OTP reference. If your forms have no number, write your own on each form (CF-001, CF-002…).</p>
         </div>
       )}
 
-      <div className="pt-2"><SubmitButton label={editItem ? "Update Farmer" : "Add Farmer"} /></div>
+      {state.savedId && (
+        <p role="alert" className="rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-800">
+          {state.error} The farmer is already in the list: correct it here and press Save again. It will not be added twice.
+        </p>
+      )}
+      <div className="pt-2"><SubmitButton label={editItem ? "Update Farmer" : state.savedId ? "Save again" : "Add Farmer"} /></div>
     </form>
   );
 }
