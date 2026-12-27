@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { ENTRY_TYPES, cancelledText, defaultRight, entryChoices, justAdded } from "@/lib/entries";
+import { ENTRY_TYPES, cancelledText, defaultRight, entryChoices, isKept, justAdded } from "@/lib/entries";
 
 const all = { edit: true, cancel: true, delete: true };
 
@@ -38,10 +38,22 @@ describe("master data", () => {
   });
 });
 
+describe("papers that are never drafts", () => {
+  it("a gate pass is corrected or cancelled", () => {
+    expect(entryChoices("gate_passes", "ISSUED", all)).toEqual({ edit: true, cancel: true, delete: false });
+    expect(entryChoices("gate_passes", "CANCELLED", all)).toEqual({ edit: false, cancel: false, delete: false });
+  });
+  it("a closed claim can still be corrected, a rejected return request cannot", () => {
+    for (const s of ["OPEN", "SETTLED", "REJECTED", "WRITTEN_OFF"]) expect(entryChoices("cf_claims", s, all)).toEqual({ edit: true, cancel: true, delete: false });
+    expect(entryChoices("sales_return_requests", "CREDITED", all).edit).toBe(true);
+    expect(entryChoices("sales_return_requests", "REJECTED", all)).toEqual({ edit: false, cancel: false, delete: false });
+  });
+});
+
 describe("defaultRight", () => {
   it("gives admins everything that exists and others nothing", () => {
     for (const { type, edit } of ENTRY_TYPES) {
-      expect(defaultRight("BRANCH_ADMIN", type)).toEqual({ edit, cancel: true, delete: true });
+      expect(defaultRight("BRANCH_ADMIN", type)).toEqual({ edit, cancel: true, delete: !isKept(type) });
       expect(defaultRight("SALES_MANAGER", type)).toEqual({ edit: false, cancel: false, delete: false });
     }
   });

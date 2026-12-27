@@ -8,6 +8,7 @@ import { createClient } from "@/lib/supabase/server";
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import { getUserContext, writeAuditLog } from "./context";
+import { amendEntry, type EditOf } from "@/lib/entries-server";
 import { computeLine, sumLines, round2 } from "@/lib/gst";
 import { createSalesInvoice } from "./sales-invoices";
 import { ACTUAL_STATUSES, GOODS_BACK_STATUSES, IFMS_STATUSES, RETURN_REASONS, remainingToReinvoice } from "@/lib/sales-returns";
@@ -37,6 +38,7 @@ export interface ReturnRegisterRow {
   credit_note_id: string | null; credit_note_number: string | null; credit_note_date: string | null;
   credit_amount: number | null; credit_note_status: string | null;
   fresh_invoices: string | null; same_buyer_reinvoices: number; party_returns_12m: number; days_after_invoice: number;
+  cancelled_at: string | null; cancelled_by_name: string | null; cancel_reason: string | null; corrected_at: string | null;
 }
 
 export async function getReturnRegister(): Promise<ReturnRegisterRow[]> {
@@ -102,7 +104,8 @@ export interface ReturnableLine {
   product_id: string; hsn_code: string; batch_id: string | null; gst_rate: number;
 }
 
-export async function getReturnableLines(invoiceId: string): Promise<ReturnableLine[]> {
+/** `exceptRequest`: the request being corrected does not stand in its own way. */
+export async function getReturnableLines(invoiceId: string, exceptRequest?: string): Promise<ReturnableLine[]> {
   const ctx = await getUserContext();
   const supabase = createClient();
   const { data: lines, error } = await supabase.from("sales_invoice_lines")
@@ -114,7 +117,7 @@ export async function getReturnableLines(invoiceId: string): Promise<ReturnableL
   const [cn, rq] = await Promise.all([
     supabase.from("credit_note_lines").select("original_line_id,return_qty,credit_notes!inner(status)")
       .in("original_line_id", ids).eq("credit_notes.status", "POSTED"),
-    supabase.from("sales_return_request_lines").select("original_line_id,requested_qty,verified_qty,sales_return_requests!inner(status)")
+    supabase.from("sales_return_request_lines").select("request_id,original_line_id,requested_qty,verified_qty,sales_return_requests!inner(status)")
       .in("original_line_id", ids).in("sales_return_requests.status", ["SUBMITTED", "APPROVED"]),
   ]);
   if (cn.error) throw new Error(`Credit notes error: ${cn.error.message}`);
@@ -122,7 +125,7 @@ export async function getReturnableLines(invoiceId: string): Promise<ReturnableL
   const credited = new Map<string, number>();
   for (const r of cn.data ?? []) credited.set(r.original_line_id as string, (credited.get(r.original_line_id as string) ?? 0) + Number(r.return_qty));
   const pending = new Map<string, number>();
-  for (const r of rq.data ?? []) pending.set(r.original_line_id as string,
+  for (const r of (rq.data ?? []).filter((x) => x.request_id !== exceptRequest)) pending.set(r.original_line_id as string,
     (pending.get(r.original_line_id as string) ?? 0) + Number(r.verified_qty ?? r.requested_qty));
   type Row = { id: string; line_no: number; qty: number; unit_price: number; unit_of_measure: string; batch_number: string | null;
                product_id: string; hsn_code: string | null; batch_id: string | null; gst_rate: number | null;
@@ -178,6 +181,27 @@ export async function createReturnRequest(input: z.input<typeof RequestSchema>):
     revalidate();
     return { success: true, requestNo: rq.request_no, requestId: rq.id };
   } catch (e) { return fail(e, "Could not record the return request."); }
+}
+
+const CorrectSchema = RequestSchema.omit({ invoiceId: true }).extend({
+  lines: z.array(RequestSchema.shape.lines.element.extend({ id: z.string().uuid().optional() })).min(1, "A return needs at least one item: cancel the request if nothing comes back"),
+  redoChecks: z.boolean().optional(),
+});
+
+/** Corrects a request under its number. Other goods, quantities or answers = both checks and the approval are done again (the database decides). */
+export async function correctReturnRequest(input: z.input<typeof CorrectSchema>, edit: EditOf): Promise<Result<{ requestNo: string }>> {
+  try {
+    const p = CorrectSchema.safeParse(input);
+    if (!p.success) return { success: false, error: p.error.issues[0]?.message ?? "Check the return details" };
+    const v = p.data;
+    const r = await amendEntry("sales_return_requests", edit, {
+      request_date: v.requestDate, reason_code: v.reasonCode, reason_detail: v.reasonDetail, party_letter_ref: v.partyLetterRef,
+      goods_delivered: v.goodsDelivered, goods_marketable: v.goodsMarketable, buyer_itc_claimed: v.buyerItcClaimed,
+      current_location_note: v.currentLocationNote || null, subsidy_pos_status: v.subsidyPosStatus || null, ...(v.redoChecks ? { redo_checks: true } : {}),
+    }, v.lines.map((l) => ({ id: l.id ?? null, original_line_id: l.originalLineId, requested_qty: l.requestedQty, sold_by_buyer_qty: l.soldByBuyerQty })));
+    revalidate();
+    return { success: true, requestNo: r.number };
+  } catch (e) { return fail(e, "Could not correct the return request."); }
 }
 
 // ─── 2. Compliance check ──────────────────────────────────────

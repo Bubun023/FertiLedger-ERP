@@ -6,40 +6,66 @@ import { toast } from "sonner";
 import { AlertOctagon, Download, Plus } from "lucide-react";
 import { cn, formatCurrency, formatDate } from "@/lib/utils";
 import { downloadCsv } from "@/lib/csv-export";
-import { raiseCfClaim, updateCfClaim, type CfClaim, type CfLocation } from "@/actions/cf-dispatch";
+import { correctCfClaim, raiseCfClaim, updateCfClaim, type CfClaim, type CfLocation } from "@/actions/cf-dispatch";
+import EntryActions from "@/components/entries/EntryActions";
+import { useEntryEdit, correctedToast, EditBanner, EntryNote } from "@/components/entries/useEntryEdit";
+import type { EntryRight } from "@/lib/entries";
 
 const TYPES = ["SHORTAGE", "DAMAGE", "SHORTAGE_AND_DAMAGE", "HANDLING", "OTHER"] as const;
 const STATUS_CLASS: Record<string, string> = {
-  OPEN: "badge-warning", SUBMITTED: "badge-info", SETTLED: "badge-success", REJECTED: "badge-danger", WRITTEN_OFF: "badge",
+  OPEN: "badge-warning", SUBMITTED: "badge-info", SETTLED: "badge-success", REJECTED: "badge-danger", WRITTEN_OFF: "badge", CANCELLED: "badge-gray",
 };
+const EMPTY = { locationId: "", againstPartyId: "", claimType: "SHORTAGE" as (typeof TYPES)[number], productId: "", qty: "", value: "", description: "", settled: "", reference: "", note: "" };
 const label = (s: string) => s.replace(/_/g, " ").toLowerCase();
 
 export default function CfClaimsClient({
-  claims, locations, parties, products,
+  claims, locations, parties, products, right,
 }: {
   claims: CfClaim[];
   locations: CfLocation[];
   parties: { id: string; name: string; party_type: string }[];
   products: { id: string; name: string }[];
+  right: EntryRight;
 }) {
   const router = useRouter();
   const [busy, start] = useTransition();
   const [filter, setFilter] = useState<"OPEN" | "ALL">("OPEN");
   const [showForm, setShowForm] = useState(false);
-  const [f, setF] = useState({ locationId: "", againstPartyId: "", claimType: "SHORTAGE" as (typeof TYPES)[number],
-                               productId: "", qty: "", value: "", description: "" });
+  const [f, setF] = useState(EMPTY);
+  const edit = useEntryEdit("cf_claims");
+  const closed = !!edit.entry?.blocker, status = edit.entry?.status;      // only the outcome can still be corrected
+  const reported = !!edit.entry && edit.entry.header.source !== "MANUAL";  // goods and quantity come from the agent's receipt
+
+  function correct(c: CfClaim) {
+    edit.open(c.id, ({ header: h }) => {
+      setF({ locationId: h.location_id ?? "", againstPartyId: h.against_party_id ?? "", claimType: h.claim_type, productId: h.product_id ?? "", qty: String(h.qty), value: String(h.claim_value),
+        description: h.description, settled: h.settled_amount === null ? "" : String(h.settled_amount), reference: h.settlement_ref ?? "", note: h.settlement_note ?? "" });
+      setShowForm(true); window.scrollTo({ top: 0, behavior: "smooth" });
+    });
+  }
+  function closeForm() { setShowForm(false); edit.close(); setF(EMPTY); }
 
   const shown = claims.filter((c) => filter === "ALL" || c.status === "OPEN" || c.status === "SUBMITTED");
   const openValue = claims.filter((c) => c.status === "OPEN" || c.status === "SUBMITTED").reduce((s, c) => s + Number(c.claim_value), 0);
   const settled = claims.filter((c) => c.status === "SETTLED").reduce((s, c) => s + Number(c.settled_amount ?? 0), 0);
 
   function raise() {
+    const claim = { locationId: f.locationId, againstPartyId: f.againstPartyId, claimType: f.claimType, productId: f.productId, qty: Number(f.qty || 0), value: Number(f.value || 0), description: f.description };
+    const change = edit.details();
+    if (change === null) return;
+    if (change) {
+      start(async () => {
+        const res = await correctCfClaim(closed ? { outcome: { settledAmount: f.settled === "" ? undefined : Number(f.settled), reference: f.reference, note: f.note } } : { claim }, change);
+        if (!res.success) { toast.error(res.error); return; }
+        correctedToast(res.claimNo); closeForm(); router.refresh();
+      });
+      return;
+    }
     start(async () => {
-      const res = await raiseCfClaim({ ...f, qty: Number(f.qty || 0), value: Number(f.value || 0) });
+      const res = await raiseCfClaim(claim);
       if (!res.success) { toast.error(res.error); return; }
       toast.success(`Claim ${res.claimNo} raised.`);
-      setShowForm(false);
-      setF({ locationId: "", againstPartyId: "", claimType: "SHORTAGE", productId: "", qty: "", value: "", description: "" });
+      closeForm();
       router.refresh();
     });
   }
@@ -99,16 +125,18 @@ export default function CfClaimsClient({
         </div>
         <div className="flex gap-2">
           <button onClick={exportCsv} className="btn border border-surface-border flex items-center gap-1 text-sm"><Download className="w-4 h-4" />CSV</button>
-          <button onClick={() => setShowForm((v) => !v)} className="btn-primary flex items-center gap-1"><Plus className="w-4 h-4" />Raise claim</button>
+          <button onClick={() => (showForm ? closeForm() : setShowForm(true))} className="btn-primary flex items-center gap-1"><Plus className="w-4 h-4" />Raise claim</button>
         </div>
       </div>
 
       {showForm && (
         <div className="card p-5 space-y-3">
-          <h2 className="text-sm font-semibold flex items-center gap-2"><AlertOctagon className="w-4 h-4" />New claim</h2>
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+          <h2 className="text-sm font-semibold flex items-center gap-2"><AlertOctagon className="w-4 h-4" />{edit.entry ? "Correct claim" : "New claim"}</h2>
+          <EditBanner edit={edit} effect="a claim books no money" />
+          {reported && !closed && <p className="text-xs text-ink-muted">Type, location, product and quantity come from what the C&amp;F agent reported and stay as they are.</p>}
+          <fieldset disabled={closed} className="grid grid-cols-1 sm:grid-cols-3 gap-3 disabled:opacity-60">
             <label className="text-xs text-ink-muted">C&amp;F location *
-              <select className="form-input w-full" value={f.locationId} onChange={(e) => setF({ ...f, locationId: e.target.value })}>
+              <select disabled={reported} className="form-input w-full" value={f.locationId} onChange={(e) => setF({ ...f, locationId: e.target.value })}>
                 <option value="">Choose…</option>
                 {locations.map((l) => <option key={l.id} value={l.id}>{l.name}</option>)}
               </select>
@@ -120,27 +148,40 @@ export default function CfClaimsClient({
               </select>
             </label>
             <label className="text-xs text-ink-muted">Type *
-              <select className="form-input w-full" value={f.claimType} onChange={(e) => setF({ ...f, claimType: e.target.value as (typeof TYPES)[number] })}>
+              <select disabled={reported} className="form-input w-full" value={f.claimType} onChange={(e) => setF({ ...f, claimType: e.target.value as (typeof TYPES)[number] })}>
                 {TYPES.map((t) => <option key={t} value={t}>{label(t)}</option>)}
               </select>
             </label>
             <label className="text-xs text-ink-muted">Product (if goods)
-              <select className="form-input w-full" value={f.productId} onChange={(e) => setF({ ...f, productId: e.target.value })}>
+              <select disabled={reported} className="form-input w-full" value={f.productId} onChange={(e) => setF({ ...f, productId: e.target.value })}>
                 <option value="">—</option>
                 {products.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
               </select>
             </label>
             <label className="text-xs text-ink-muted">Quantity
-              <input type="number" min={0} step="0.001" className="form-input w-full" value={f.qty} onChange={(e) => setF({ ...f, qty: e.target.value })} />
+              <input type="number" min={0} step="0.001" disabled={reported} className="form-input w-full" value={f.qty} onChange={(e) => setF({ ...f, qty: e.target.value })} />
             </label>
             <label className="text-xs text-ink-muted">Claim value (₹)
               <input type="number" min={0} step="0.01" className="form-input w-full" value={f.value} onChange={(e) => setF({ ...f, value: e.target.value })} />
             </label>
-          </div>
+          </fieldset>
           <label className="text-xs text-ink-muted block">Description * (at least 10 characters)
-            <input className="form-input w-full" maxLength={1000} value={f.description} onChange={(e) => setF({ ...f, description: e.target.value })} />
+            <input disabled={closed} className="form-input w-full" maxLength={1000} value={f.description} onChange={(e) => setF({ ...f, description: e.target.value })} />
           </label>
-          <button onClick={raise} disabled={busy} className="btn-primary disabled:opacity-50">{busy ? "Saving…" : "Raise claim"}</button>
+          {closed && (
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              {status === "SETTLED" && <label className="text-xs text-ink-muted">Amount settled (₹) *
+                <input type="number" min={0} step="0.01" className="form-input w-full" value={f.settled} onChange={(e) => setF({ ...f, settled: e.target.value })} /></label>}
+              <label className="text-xs text-ink-muted">Reference{status === "SETTLED" ? " *" : ""}
+                <input className="form-input w-full" maxLength={100} value={f.reference} onChange={(e) => setF({ ...f, reference: e.target.value })} /></label>
+              <label className="text-xs text-ink-muted">Note{status === "SETTLED" ? "" : " * (at least 10 characters)"}
+                <input className="form-input w-full" maxLength={1000} value={f.note} onChange={(e) => setF({ ...f, note: e.target.value })} /></label>
+            </div>
+          )}
+          <div className="flex gap-2">
+            <button onClick={raise} disabled={busy} className="btn-primary disabled:opacity-50">{busy ? "Saving…" : edit.entry ? "Save correction" : "Raise claim"}</button>
+            <button type="button" onClick={closeForm} disabled={busy} className="btn border border-surface-border text-ink-muted">Close</button>
+          </div>
         </div>
       )}
 
@@ -163,10 +204,12 @@ export default function CfClaimsClient({
                   <td className="text-right">{Number(c.qty) ? Number(c.qty).toLocaleString("en-IN") : "—"}</td>
                   <td className="text-right">{formatCurrency(c.claim_value)}</td>
                   <td><span className={cn("badge text-xs", STATUS_CLASS[c.status])}>{label(c.status)}</span>
-                    {c.status === "SETTLED" && <div className="text-xs text-leaf-700">{formatCurrency(c.settled_amount ?? 0)}</div>}</td>
+                    {c.status === "SETTLED" && <div className="text-xs text-leaf-700">{formatCurrency(c.settled_amount ?? 0)}</div>}
+                    <EntryNote row={c} /></td>
                   <td className="font-mono text-xs">{c.settlement_ref ?? "—"}</td>
                   <td className="text-xs text-ink-muted max-w-[260px]" title={c.settlement_note ?? ""}>{c.description}</td>
                   <td className="whitespace-nowrap">
+                    <div className="flex items-center gap-1">
                     {(c.status === "OPEN" || c.status === "SUBMITTED") && (
                       <div className="flex gap-1">
                         {c.status === "OPEN" && <button disabled={busy} onClick={() => act(c, "SUBMITTED")} className="text-xs px-2 py-1 border rounded">Submit</button>}
@@ -175,6 +218,8 @@ export default function CfClaimsClient({
                         <button disabled={busy} onClick={() => act(c, "WRITTEN_OFF")} className="text-xs px-2 py-1 border rounded">Write off</button>
                       </div>
                     )}
+                    <EntryActions type="cf_claims" id={c.id} number={c.claim_no} status={c.status} right={right} onEdit={() => correct(c)} busy={edit.opening} />
+                    </div>
                   </td>
                 </tr>
               ))}

@@ -5,7 +5,10 @@ import { useRouter } from "next/navigation";
 import { toast } from "sonner";
 import { X, Printer, ShieldCheck } from "lucide-react";
 import { cn, formatDate, formatDateTime } from "@/lib/utils";
-import { issueGatePass, voidGatePass } from "@/actions/gate-passes";
+import { correctGatePass, issueGatePass } from "@/actions/gate-passes";
+import EntryActions from "@/components/entries/EntryActions";
+import { useEntryEdit, correctedToast, EditBanner, EntryNote } from "@/components/entries/useEntryEdit";
+import type { EntryRight } from "@/lib/entries";
 import type { GatePassRow, PendingPassRow, PassType } from "@/actions/gate-passes";
 
 const PASS_LABEL: Record<PassType, string> = {
@@ -27,7 +30,7 @@ function printPass(g: GatePassRow) {
   style.textContent = "body{font-family:Arial,sans-serif;margin:32px}h1{font-size:20px;margin:0}table{border-collapse:collapse;width:100%;margin-top:16px}td{border:1px solid #333;padding:8px;font-size:14px}td:first-child{width:32%;font-weight:bold;background:#f3f3f3}.sig{display:flex;justify-content:space-between;margin-top:64px;font-size:13px}.void{color:#b00;font-weight:bold;margin-top:8px}";
   d.head.appendChild(style);
   const h1 = d.createElement("h1"); h1.textContent = `GATE PASS — ${PASS_LABEL[g.pass_type].toUpperCase()}`; d.body.appendChild(h1);
-  if (g.is_voided) { const v = d.createElement("div"); v.className = "void"; v.textContent = `VOIDED: ${g.void_reason ?? ""}`; d.body.appendChild(v); }
+  if (g.is_voided) { const v = d.createElement("div"); v.className = "void"; v.textContent = `CANCELLED: ${g.void_reason ?? ""}`; d.body.appendChild(v); }
   const rows: [string, string][] = [
     ["Gate pass no", g.gate_pass_no], ["Date / time", formatDateTime(g.pass_date)], ["Gate / location", g.location_name],
     ["Against", `${DOC_LABEL[g.reference_doc_type] ?? g.reference_doc_type} ${g.reference_doc_no}`],
@@ -45,46 +48,49 @@ function printPass(g: GatePassRow) {
   w.print();
 }
 
-type Props = { passes: GatePassRow[]; pending: PendingPassRow[] };
+type Props = { passes: GatePassRow[]; pending: PendingPassRow[]; right: EntryRight };
+const EMPTY = { vehicle: "", driver: "", mobile: "", packages: "", officer: "", remarks: "" };
 
-export default function GatePassesClient({ passes, pending }: Props) {
+export default function GatePassesClient({ passes, pending, right }: Props) {
   const router = useRouter();
   const [tab, setTab] = useState<"pending" | "issued">(pending.length > 0 ? "pending" : "issued");
   const [search, setSearch] = useState("");
   const [target, setTarget] = useState<PendingPassRow | null>(null);
-  const [f, setF] = useState({ vehicle: "", driver: "", mobile: "", packages: "", officer: "", remarks: "" });
-  const [voiding, setVoiding] = useState<GatePassRow | null>(null);
-  const [reason, setReason] = useState("");
+  const [f, setF] = useState(EMPTY);
+  const edit = useEntryEdit("gate_passes");
   const [pendingTx, start] = useTransition();
 
   const q = search.trim().toLowerCase();
   const passList = passes.filter((g) => !q || `${g.gate_pass_no} ${g.reference_doc_no} ${g.vehicle_no} ${g.driver_name ?? ""}`.toLowerCase().includes(q));
   const pendList = pending.filter((p) => !q || `${p.reference_doc_no} ${p.counterparty ?? ""} ${p.location_name}`.toLowerCase().includes(q));
 
-  function begin(p: PendingPassRow) { setTarget(p); setF({ vehicle: "", driver: "", mobile: "", packages: "", officer: "", remarks: "" }); }
+  function begin(p: PendingPassRow) { setTarget(p); setF(EMPTY); }
+  function correct(g: GatePassRow) {
+    edit.open(g.id, ({ header: h }) => setF({ vehicle: h.vehicle_no, driver: h.driver_name ?? "", mobile: h.driver_mobile ?? "", packages: h.total_packages === null ? "" : String(h.total_packages),
+      officer: h.security_officer_name ?? "", remarks: h.remarks ?? "" }));
+  }
+  function close() { setTarget(null); edit.close(); }
+  const shown = target ?? (edit.entry?.header as GatePassRow | undefined) ?? null;
 
   function issue() {
+    const pass = { vehicleNo: f.vehicle, driverName: f.driver, driverMobile: f.mobile, securityOfficer: f.officer, remarks: f.remarks,
+      totalPackages: f.packages.trim() === "" ? undefined : Math.round(Number(f.packages)) };
+    const change = edit.details();
+    if (change === null) return;
+    if (change) {
+      start(async () => {
+        const res = await correctGatePass(pass, change);
+        if (!res.success) { toast.error(res.error); return; }
+        correctedToast(res.gatePassNo); close(); router.refresh();
+      });
+      return;
+    }
     if (!target) return;
     start(async () => {
-      const res = await issueGatePass({
-        referenceType: target.reference_doc_type, referenceId: target.reference_doc_id, passType: target.pass_type,
-        vehicleNo: f.vehicle, driverName: f.driver, driverMobile: f.mobile,
-        totalPackages: f.packages.trim() === "" ? undefined : Math.round(Number(f.packages)),
-        securityOfficer: f.officer, remarks: f.remarks,
-      });
+      const res = await issueGatePass({ referenceType: target.reference_doc_type, referenceId: target.reference_doc_id, passType: target.pass_type, ...pass });
       if (!res.success) { toast.error(res.error); return; }
       toast.success(`Gate pass ${res.gatePassNo} issued.`);
       setTarget(null); setTab("issued"); router.refresh();
-    });
-  }
-
-  function doVoid() {
-    if (!voiding) return;
-    start(async () => {
-      const res = await voidGatePass(voiding.id, reason);
-      if (!res.success) { toast.error(res.error); return; }
-      toast.success(`${voiding.gate_pass_no} voided. A new pass can be issued for the document.`);
-      setVoiding(null); setReason(""); router.refresh();
     });
   }
 
@@ -132,20 +138,16 @@ export default function GatePassesClient({ passes, pending }: Props) {
               <thead><tr><th>Gate pass</th><th>Date / time</th><th>Type</th><th>Against</th><th>Vehicle / driver</th><th className="text-right">Pkgs</th><th></th></tr></thead>
               <tbody>
                 {passList.map((g) => (
-                  <tr key={g.id} className={cn(g.is_voided && "opacity-50")}>
-                    <td><div className={cn("font-mono text-sm text-leaf-700", g.is_voided && "line-through")}>{g.gate_pass_no}</div><div className="text-xs text-ink-faint">{g.location_name}</div></td>
+                  <tr key={g.id} className={cn(g.is_voided && "opacity-60")}>
+                    <td><div className={cn("font-mono text-sm text-leaf-700", g.is_voided && "line-through")}>{g.gate_pass_no}</div><div className="text-xs text-ink-faint">{g.location_name}</div><EntryNote row={g} /></td>
                     <td className="text-sm">{formatDateTime(g.pass_date)}</td>
                     <td><span className="badge badge-info text-2xs">{PASS_LABEL[g.pass_type]}</span></td>
                     <td><div className="font-mono text-sm">{g.reference_doc_no}</div><div className="text-xs text-ink-faint">{DOC_LABEL[g.reference_doc_type]}</div></td>
                     <td><div className="font-mono text-sm">{g.vehicle_no}</div><div className="text-xs text-ink-faint">{g.driver_name ?? ""}{g.driver_mobile ? ` · ${g.driver_mobile}` : ""}</div></td>
                     <td className="text-right font-mono text-sm">{g.total_packages ?? "—"}</td>
                     <td className="text-right whitespace-nowrap">
-                      {g.is_voided ? <span className="text-xs text-danger-600" title={g.void_reason ?? ""}>Voided</span> : (
-                        <>
-                          <button onClick={() => printPass(g)} className="btn-ghost text-xs inline-flex items-center gap-1"><Printer className="w-3 h-3" />Print</button>
-                          <button onClick={() => { setVoiding(g); setReason(""); }} className="btn-ghost text-xs text-danger-600">Void</button>
-                        </>
-                      )}
+                      {!g.is_voided && <button onClick={() => printPass(g)} className="btn-ghost text-xs inline-flex items-center gap-1"><Printer className="w-3 h-3" />Print</button>}
+                      <EntryActions type="gate_passes" id={g.id} number={g.gate_pass_no} status={g.status} right={right} onEdit={() => correct(g)} busy={edit.opening} />
                     </td>
                   </tr>
                 ))}
@@ -155,13 +157,14 @@ export default function GatePassesClient({ passes, pending }: Props) {
         </div>
       )}
 
-      {target && (
+      {shown && (
         <>
-          <div className="fixed inset-0 bg-black/50 z-40" onClick={() => setTarget(null)} aria-hidden />
-          <div className="fixed z-50 left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 w-full max-w-lg max-h-[90vh] overflow-y-auto bg-white rounded-xl shadow-xl p-6 space-y-3">
-            <div className="flex items-center justify-between"><h2 className="text-lg font-semibold">Issue gate pass</h2>
-              <button onClick={() => setTarget(null)} className="p-1.5 hover:bg-surface-border rounded-lg" aria-label="Close"><X className="w-5 h-5" /></button></div>
-            <p className="text-sm text-ink-muted">{PASS_LABEL[target.pass_type]} · {DOC_LABEL[target.reference_doc_type]} <strong>{target.reference_doc_no}</strong> · gate: {target.location_name}</p>
+          <div className="fixed inset-0 bg-black/50 z-40" onClick={close} aria-hidden />
+          <div className="fixed z-50 left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 w-[calc(100%-2rem)] max-w-lg max-h-[90vh] overflow-y-auto bg-white rounded-xl shadow-xl p-6 space-y-3">
+            <div className="flex items-center justify-between"><h2 className="text-lg font-semibold">{edit.entry ? "Correct gate pass" : "Issue gate pass"}</h2>
+              <button onClick={close} className="p-1.5 hover:bg-surface-border rounded-lg" aria-label="Close"><X className="w-5 h-5" /></button></div>
+            <EditBanner edit={edit} effect="the document and the goods do not change" />
+            <p className="text-sm text-ink-muted">{PASS_LABEL[shown.pass_type]} · {DOC_LABEL[shown.reference_doc_type]} <strong>{shown.reference_doc_no}</strong>{shown.location_name && <> · gate: {shown.location_name}</>}</p>
             <div className="grid grid-cols-2 gap-3">
               <label className="text-xs text-ink-muted">Vehicle no *<input className="form-input w-full font-mono uppercase" placeholder="MH12AB1234" value={f.vehicle} onChange={(e) => setF({ ...f, vehicle: e.target.value })} autoFocus /></label>
               <label className="text-xs text-ink-muted">Total packages<input type="number" min="0" step="1" className="form-input w-full" value={f.packages} onChange={(e) => setF({ ...f, packages: e.target.value })} /></label>
@@ -170,21 +173,8 @@ export default function GatePassesClient({ passes, pending }: Props) {
             </div>
             <label className="text-xs text-ink-muted block">Security officer<input className="form-input w-full" value={f.officer} onChange={(e) => setF({ ...f, officer: e.target.value })} /></label>
             <label className="text-xs text-ink-muted block">Remarks<input className="form-input w-full" value={f.remarks} onChange={(e) => setF({ ...f, remarks: e.target.value })} /></label>
-            <div className="flex justify-end gap-2 pt-1"><button onClick={() => setTarget(null)} className="btn-ghost">Cancel</button>
-              <button onClick={issue} disabled={pendingTx || !f.vehicle.trim()} className="btn-primary disabled:opacity-50">{pendingTx ? "Issuing…" : "Issue gate pass"}</button></div>
-          </div>
-        </>
-      )}
-
-      {voiding && (
-        <>
-          <div className="fixed inset-0 bg-black/50 z-40" onClick={() => setVoiding(null)} aria-hidden />
-          <div className="fixed z-50 left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 w-full max-w-md bg-white rounded-xl shadow-xl p-6 space-y-3">
-            <h2 className="text-lg font-semibold">Void {voiding.gate_pass_no}</h2>
-            <p className="text-sm text-ink-muted">The pass stays on record, marked void with your reason. You can then issue a corrected pass for {voiding.reference_doc_no}.</p>
-            <textarea rows={2} className="form-input w-full" placeholder="Reason (e.g. wrong vehicle recorded)" value={reason} onChange={(e) => setReason(e.target.value)} />
-            <div className="flex justify-end gap-2"><button onClick={() => setVoiding(null)} className="btn-ghost">Cancel</button>
-              <button onClick={doVoid} disabled={pendingTx || !reason.trim()} className="btn-primary disabled:opacity-50">Void pass</button></div>
+            <div className="flex justify-end gap-2 pt-1"><button onClick={close} className="btn-ghost">Close</button>
+              <button onClick={issue} disabled={pendingTx || !f.vehicle.trim()} className="btn-primary disabled:opacity-50">{pendingTx ? "Saving…" : edit.entry ? "Save correction" : "Issue gate pass"}</button></div>
           </div>
         </>
       )}

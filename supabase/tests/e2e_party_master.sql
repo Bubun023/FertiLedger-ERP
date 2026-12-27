@@ -114,9 +114,14 @@ SELECT t_fails('one LOA per category',
   format('SELECT save_party_loas(%L, true, %L)', :PA, jsonb_build_array(t_loa('SEED', 'S00001', '2024-04-01', '2029-03-31'), t_loa('SEED', 'S00002', '2024-04-01', '2029-03-31'))), 'Only one Seed');
 SELECT t_fails('only an admin can verify',
   format('SELECT save_party_loas(%L, true, %L)', :PA, jsonb_build_array(t_loa('FERTILIZER', 'F05189', '2024-04-01', '2029-03-31', NULL, true))), 'Super Admin or Branch Admin');
+SELECT t_fails('an LOA is entered on the party only',
+  format('INSERT INTO licences(tenant_id, organisation_id, licence_number, licence_type, valid_from, valid_to, party_id, is_loa) VALUES (%L, %L, %L, %L, CURRENT_DATE, CURRENT_DATE + 1, %L, true)',
+         :T, :O, 'P12345', 'FERTILIZER', :PA), 'form of its party');
+RESET ROLE;
 SELECT t_fails('the format is also a table rule',
   format('INSERT INTO licences(tenant_id, organisation_id, licence_number, licence_type, valid_from, valid_to, party_id, is_loa) VALUES (%L, %L, %L, %L, CURRENT_DATE, CURRENT_DATE + 1, %L, true)',
          :T, :O, 'P12345', 'FERTILIZER', :PA), 'licences_loa_format');
+SET ROLE authenticated;
 
 SELECT save_party_loas(:PA, true, jsonb_build_array(t_loa('FERTILIZER', 'f05189', '2024-04-01', '2029-03-31'),
                                                     t_loa('PESTICIDE', 'P00417', '2024-04-01', '2029-03-31', '2026-04-01')));

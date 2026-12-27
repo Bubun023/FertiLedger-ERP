@@ -21,6 +21,9 @@ const TABLES: Partial<Record<EntryType, { num: string; lines?: string; fk?: stri
   stock_transfers:   { num: "transfer_no",        lines: "stock_transfer_items",   fk: "transfer_id" },
   stock_adjustments: { num: "adjustment_no" },
   stock_journals:    { num: "journal_no",         lines: "stock_journal_lines",    fk: "journal_id" },
+  gate_passes:       { num: "gate_pass_no" },
+  cf_claims:         { num: "claim_no" },
+  sales_return_requests: { num: "request_no",     lines: "sales_return_request_lines", fk: "request_id" },
   delivery_challans: { num: "challan_number",     lines: "delivery_challan_items", fk: "challan_id" },
 };
 const isType = (t: string): t is EntryType => ENTRY_TYPES.some((x) => x.type === t);

@@ -3,16 +3,20 @@
 // Expiry highlighting: RED if expired, AMBER ≤30 days, GREEN if valid.
 
 import { useState, useEffect, useCallback } from "react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useFormState, useFormStatus } from "react-dom";
 import { toast } from "sonner";
-import { Plus, Search, X, FileCheck, Pencil, AlertTriangle } from "lucide-react";
+import { Plus, Search, X, FileCheck, AlertTriangle } from "lucide-react";
 import {
   addLicence,
   updateLicence,
   type LicenceFormState,
 } from "@/actions/licences";
 import { formatDate, daysUntil } from "@/lib/utils";
+import { MasterActions } from "@/components/entries/EntryActions";
+import ArchivedToggle from "@/components/entries/ArchivedToggle";
+import type { EntryRight } from "@/lib/entries";
 
 // ─── Types ─────────────────────────────────────────────────────
 type Licence = {
@@ -24,6 +28,9 @@ type Licence = {
   valid_from: string;
   valid_to: string;
   issuing_authority: string | null;
+  approved_premises: string | null;
+  renewal_reminder_days: number;
+  is_loa: boolean;
   approved_categories: string[];
   approved_districts: string[] | null;
   verification_status: string;
@@ -38,6 +45,8 @@ interface Props {
   initialData: Licence[];
   parties: PartyOption[];
   locations: PartyOption[];
+  right: EntryRight;
+  archived: boolean;
 }
 
 // ─── Expiry Cell ───────────────────────────────────────────────
@@ -133,7 +142,7 @@ function LicenceSlideOver({
         <div className="fixed inset-0 bg-black/20 z-40" onClick={onClose} aria-hidden="true" />
       )}
       <div
-        className={`fixed inset-y-0 right-0 w-[480px] bg-white shadow-xl z-50 flex flex-col transform transition-transform duration-300 ${isOpen ? "translate-x-0" : "translate-x-full"}`}
+        className={`fixed inset-y-0 right-0 w-[480px] max-w-full bg-white shadow-xl z-50 flex flex-col transform transition-transform duration-300 ${isOpen ? "translate-x-0" : "translate-x-full"}`}
         role="dialog"
         aria-modal="true"
         aria-label={editItem ? "Edit Licence" : "Add Licence"}
@@ -215,6 +224,7 @@ function LicenceSlideOver({
                     required
                   >
                     <option value="">Choose a party</option>
+                    {editItem?.entity_type === "PARTY" && editItem.entity_id && !parties.some((p) => p.id === editItem.entity_id) && <option value={editItem.entity_id}>Its present party (archived)</option>}
                     {parties.map((p) => (
                       <option key={p.id} value={p.id}>{p.name}</option>
                     ))}
@@ -281,7 +291,7 @@ function LicenceSlideOver({
 
             <div>
               <label className="form-label" htmlFor="lic-premises">Approved Premises</label>
-              <textarea id="lic-premises" name="approved_premises" rows={2} className="input w-full" />
+              <textarea id="lic-premises" name="approved_premises" defaultValue={editItem?.approved_premises ?? ""} rows={2} className="input w-full" />
             </div>
 
             <div>
@@ -311,7 +321,7 @@ function LicenceSlideOver({
             <div className="grid grid-cols-2 gap-3">
               <div>
                 <label className="form-label" htmlFor="lic-reminder">Renewal Reminder (days)</label>
-                <input id="lic-reminder" name="renewal_reminder_days" type="number" min={1} max={180} defaultValue={30} className="input w-full" />
+                <input id="lic-reminder" name="renewal_reminder_days" type="number" min={1} max={180} defaultValue={editItem?.renewal_reminder_days ?? 30} className="input w-full" />
               </div>
               <div>
                 <label className="form-label" htmlFor="lic-status">Status</label>
@@ -343,7 +353,7 @@ function LicenceSlideOver({
                 <option value="VERIFIED">Verified (admin only)</option>
                 <option value="REJECTED">Rejected</option>
               </select>
-              <p className="form-hint">Fertilizer sales are allowed only on a verified licence; otherwise they need a compliance override.</p>
+              <p className="form-hint">Fertilizer sales are allowed only on a verified licence; otherwise they need a compliance override. A verified licence that somebody other than an admin changes has to be verified again.</p>
             </div>
 
             <div className="pt-2">
@@ -357,7 +367,7 @@ function LicenceSlideOver({
 }
 
 // ─── Main Client Component ─────────────────────────────────────
-export default function LicencesClient({ initialData, parties, locations }: Props) {
+export default function LicencesClient({ initialData, parties, locations, right, archived }: Props) {
   const [search, setSearch] = useState("");
   const [isOpen, setIsOpen] = useState(false);
   const [editItem, setEditItem] = useState<Licence | null>(null);
@@ -366,8 +376,9 @@ export default function LicencesClient({ initialData, parties, locations }: Prop
   const openEdit = useCallback((l: Licence) => { setEditItem(l); setIsOpen(true); }, []);
   const closePanel = useCallback(() => setIsOpen(false), []);
 
+  const holder = (l: Licence) => (l.entity_type === "PARTY" ? parties : l.entity_type === "LOCATION" ? locations : []).find((x) => x.id === l.entity_id)?.name;
   // Count expiring-soon for alert banner
-  const expiringSoon = initialData.filter((l) => {
+  const expiringSoon = archived ? 0 : initialData.filter((l) => {
     const d = daysUntil(l.valid_to);
     return d !== null && d >= 0 && d <= 30 && l.status === "ACTIVE";
   }).length;
@@ -376,6 +387,7 @@ export default function LicencesClient({ initialData, parties, locations }: Prop
     (l) =>
       l.licence_number.toLowerCase().includes(search.toLowerCase()) ||
       l.licence_type.toLowerCase().includes(search.toLowerCase()) ||
+      (holder(l) ?? "").toLowerCase().includes(search.toLowerCase()) ||
       (l.issuing_authority ?? "").toLowerCase().includes(search.toLowerCase())
   );
 
@@ -410,11 +422,13 @@ export default function LicencesClient({ initialData, parties, locations }: Prop
           type="text"
           value={search}
           onChange={(e) => setSearch(e.target.value)}
-          placeholder="Search by number, type or authority…"
+          placeholder="Search by number, holder, type or authority…"
           className="w-full pl-9 pr-4 py-2 bg-white border border-surface-border rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-leaf-500/20 focus:border-leaf-500 placeholder:text-ink-faint shadow-sm"
           aria-label="Search licences"
         />
       </div>
+
+      <ArchivedToggle archived={archived} />
 
       <div className="card overflow-hidden">
         <div className="overflow-x-auto">
@@ -423,7 +437,7 @@ export default function LicencesClient({ initialData, parties, locations }: Prop
               <tr>
                 <th>Licence No.</th>
                 <th>Type</th>
-                <th>Entity</th>
+                <th>Holder</th>
                 <th>Valid From</th>
                 <th>Valid To</th>
                 <th>Status</th>
@@ -437,9 +451,9 @@ export default function LicencesClient({ initialData, parties, locations }: Prop
                   <td colSpan={8} className="py-16 text-center">
                     <FileCheck className="mx-auto mb-3 h-10 w-10 text-ink-faint" />
                     <p className="text-sm font-medium text-ink">
-                      {search ? "No licences match your search" : "No licences recorded"}
+                      {search ? "No licences match your search" : archived ? "Nothing is archived" : "No licences recorded"}
                     </p>
-                    {!search && (
+                    {!search && !archived && (
                       <button onClick={openAdd} className="mt-3 text-xs text-leaf-600 hover:underline">
                         Add your first licence
                       </button>
@@ -453,7 +467,7 @@ export default function LicencesClient({ initialData, parties, locations }: Prop
                     <td>
                       <span className="badge badge-navy">{l.licence_type.replace(/_/g, " ")}</span>
                     </td>
-                    <td className="text-ink-muted text-xs">{l.entity_type}</td>
+                    <td className="text-ink-muted text-xs">{holder(l) && <div className="text-sm text-ink">{holder(l)}</div>}{l.entity_type.toLowerCase()}</td>
                     <td className="text-ink-muted text-xs">{formatDate(l.valid_from)}</td>
                     <td>
                       <ExpiryCell validTo={l.valid_to} />
@@ -468,13 +482,9 @@ export default function LicencesClient({ initialData, parties, locations }: Prop
                     </td>
                     <td>
                       <div className="flex items-center justify-end gap-1">
-                        <button
-                          onClick={() => openEdit(l)}
-                          className="p-1.5 rounded hover:bg-surface-subtle text-ink-muted hover:text-ink transition-colors"
-                          aria-label={`Edit ${l.licence_number}`}
-                        >
-                          <Pencil className="w-4 h-4" />
-                        </button>
+                        {l.is_loa
+                          ? <Link href="/master-data/parties" className="text-xs text-leaf-700 underline">LOA: change it on the party</Link>
+                          : <MasterActions type="licences" id={l.id} name={l.licence_number} active={l.is_active} createdAt={l.created_at} right={right} onEdit={() => openEdit(l)} />}
                       </div>
                     </td>
                   </tr>

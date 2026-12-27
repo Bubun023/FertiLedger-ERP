@@ -6,9 +6,12 @@ import { X } from 'lucide-react';
 import { toast } from 'sonner';
 import { saveEntryRights } from '@/actions/entries';
 import type { OrgUser } from '@/actions/admin';
-import { ENTRY_TYPES, defaultRight, type EntryRight, type EntryRights, type EntryType } from '@/lib/entries';
+import { ENTRY_TYPES, defaultRight, isKept, type EntryRight, type EntryRights, type EntryType } from '@/lib/entries';
 
 const WHAT = [['edit', 'Edit'], ['cancel', 'Cancel / archive'], ['delete', 'Delete']] as const;
+
+/** What makes no sense for a kind of entry: credit notes are not edited, gate passes are never drafts. */
+const none = (k: keyof EntryRight, t: (typeof ENTRY_TYPES)[number]) => (k === 'edit' && !t.edit) || (k === 'delete' && isKept(t.type));
 
 const rightsOf = (role: string, saved: Partial<EntryRights> | undefined) =>
   Object.fromEntries(ENTRY_TYPES.map((t) => [t.type, saved?.[t.type] ?? defaultRight(role, t.type)])) as EntryRights;
@@ -20,7 +23,7 @@ export function rightsSummary(role: string, saved: Partial<EntryRights> | undefi
   const now = rightsOf(role, saved);
   const some = ENTRY_TYPES.filter((t) => WHAT.some(([k]) => now[t.type][k]));
   if (!some.length) return 'None';
-  const all = ENTRY_TYPES.every((t) => (now[t.type].edit || !t.edit) && now[t.type].cancel && now[t.type].delete);
+  const all = ENTRY_TYPES.every((t) => WHAT.every(([k]) => now[t.type][k] || none(k, t)));
   return all ? 'All entries' : `${some.length} of ${ENTRY_TYPES.length} kinds of entry`;
 }
 
@@ -31,8 +34,8 @@ export default function RightsDialog({ user, saved, onClose }: { user: OrgUser; 
   const [busy, start] = useTransition();
   const name = user.full_name ?? user.email;
   const set = (type: EntryType, k: keyof EntryRight, v: boolean) => setRights((r) => ({ ...r, [type]: { ...r[type], [k]: v } }));
-  const setAll = (k: keyof EntryRight, v: boolean) => setRights((r) => Object.fromEntries(ENTRY_TYPES.map((t) => [t.type, { ...r[t.type], [k]: v && (k !== 'edit' || t.edit) }])) as EntryRights);
-  const allOn = (k: keyof EntryRight) => ENTRY_TYPES.every((t) => rights[t.type][k] || (k === 'edit' && !t.edit));
+  const setAll = (k: keyof EntryRight, v: boolean) => setRights((r) => Object.fromEntries(ENTRY_TYPES.map((t) => [t.type, { ...r[t.type], [k]: v && !none(k, t) }])) as EntryRights);
+  const allOn = (k: keyof EntryRight) => ENTRY_TYPES.every((t) => rights[t.type][k] || none(k, t));
 
   function save() {
     setError('');
@@ -79,7 +82,7 @@ export default function RightsDialog({ user, saved, onClose }: { user: OrgUser; 
                   <td className="py-2 pl-1 text-slate-800">{t.name}</td>
                   {WHAT.map(([k, label]) => (
                     <td key={k} className="text-center">
-                      {k === 'edit' && !t.edit ? <span className="text-slate-400" title="Cancel it and make a new one">–</span>
+                      {none(k, t) ? <span className="text-slate-400" title={k === 'edit' ? 'Cancel it and make a new one' : 'It is cancelled, never deleted'}>–</span>
                         : <input type="checkbox" className="h-4 w-4" aria-label={`${label}: ${t.name}`} checked={rights[t.type][k]} onChange={(e) => set(t.type, k, e.target.checked)} />}
                     </td>
                   ))}
@@ -91,7 +94,7 @@ export default function RightsDialog({ user, saved, onClose }: { user: OrgUser; 
           <ul className="mt-3 list-disc space-y-1 pl-4 text-xs text-slate-500">
             <li><b>Edit</b>: a posted entry keeps its number; stock and accounts follow the correction. This also needs the role&apos;s permission to post that kind of entry.</li>
             <li><b>Cancel</b>: stock and accounts are reversed; the entry stays in the list as cancelled.</li>
-            <li><b>Delete</b>: drafts only.</li>
+            <li><b>Delete</b>: drafts only. Gate passes, claims and return requests are never drafts: they are cancelled.</li>
             <li>Master data: <b>Cancel</b> means archive or restore, and <b>Delete</b> works only for a record that was never used. Whoever adds a record can still correct it for 30 minutes.</li>
             <li>Credit and debit notes are cancelled and made again, not edited.</li>
           </ul>

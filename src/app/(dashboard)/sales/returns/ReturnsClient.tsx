@@ -7,15 +7,18 @@ import { Download, Plus, Undo2, X } from "lucide-react";
 import { cn, formatCurrency, formatDate } from "@/lib/utils";
 import { downloadCsv } from "@/lib/csv-export";
 import {
-  approveReinvoiceOverride, approveReturnRequest, createCreditNoteFromReturn, createReinvoiceDraft, createReturnRequest,
+  approveReinvoiceOverride, approveReturnRequest, correctReturnRequest, createCreditNoteFromReturn, createReinvoiceDraft, createReturnRequest,
   getReturnRequestDetail, getReturnableLines, rejectReturnRequest, verifyReturnCompliance, verifyReturnCustody,
   type ReinvoiceDraft, type ReturnRegisterRow, type ReturnRequestDetail, type ReturnableInvoice, type ReturnableLine,
 } from "@/actions/sales-returns";
+import EntryActions from "@/components/entries/EntryActions";
+import { useEntryEdit, correctedToast, EditBanner, EntryNote, type EntryEdit } from "@/components/entries/useEntryEdit";
+import type { EntryRight } from "@/lib/entries";
 import { postCreditNote } from "@/actions/credit-notes";
 import { postSalesInvoice } from "@/actions/sales-invoices";
 import { ACTUAL_LABEL, ACTUAL_STATUSES, GOODS_BACK_STATUSES, IFMS_STATUSES, REASON_LABEL, RETURN_REASONS } from "@/lib/sales-returns";
 
-const STATUS_CLASS: Record<string, string> = { SUBMITTED: "badge-warning", APPROVED: "badge-info", CREDITED: "badge-success", REJECTED: "badge-danger" };
+const STATUS_CLASS: Record<string, string> = { SUBMITTED: "badge-warning", APPROVED: "badge-info", CREDITED: "badge-success", REJECTED: "badge-danger", CANCELLED: "badge-gray" };
 const label = (s: string | null | undefined) => (s ?? "").replace(/_/g, " ").toLowerCase();
 const todayIso = () => new Date().toISOString().slice(0, 10);
 const qty = (n: number | null | undefined) => (n == null ? "—" : Number(n).toLocaleString("en-IN"));
@@ -23,19 +26,22 @@ const qty = (n: number | null | undefined) => (n == null ? "—" : Number(n).toL
 type Panel = { id: string; kind: "compliance" | "custody" | "reinvoice" } | null;
 
 export default function ReturnsClient({
-  rows, invoices, drafts, customers, locations,
+  rows, invoices, drafts, customers, locations, right,
 }: {
   rows: ReturnRegisterRow[];
   invoices: ReturnableInvoice[];
   drafts: ReinvoiceDraft[];
   customers: { id: string; name: string }[];
   locations: { id: string; name: string; type: string }[];
+  right: EntryRight;
 }) {
   const router = useRouter();
   const [busy, start] = useTransition();
   const [filter, setFilter] = useState<"OPEN" | "ALL">("OPEN");
   const [showForm, setShowForm] = useState(false);
   const [panel, setPanel] = useState<Panel>(null);
+  const edit = useEntryEdit("sales_return_requests");
+  function closeForm() { setShowForm(false); edit.close(); }
 
   const isOpen = (r: ReturnRegisterRow) =>
     r.status === "SUBMITTED" || r.status === "APPROVED" ||
@@ -137,12 +143,12 @@ export default function ReturnsClient({
         </div>
         <div className="flex gap-2">
           <button onClick={exportCsv} className="btn border border-surface-border flex items-center gap-1 text-sm"><Download className="w-4 h-4" />CSV</button>
-          <button onClick={() => setShowForm((v) => !v)} className="btn-primary flex items-center gap-1"><Plus className="w-4 h-4" />New return request</button>
+          <button onClick={() => (showForm ? closeForm() : setShowForm(true))} className="btn-primary flex items-center gap-1"><Plus className="w-4 h-4" />New return request</button>
         </div>
       </div>
 
-      {showForm && <RequestForm invoices={invoices} busy={busy} start={start}
-                                onDone={() => { setShowForm(false); router.refresh(); }} />}
+      {showForm && <RequestForm key={edit.entry?.id ?? "new"} invoices={invoices} edit={edit} busy={busy} start={start} onClose={closeForm}
+                                onDone={() => { closeForm(); setPanel(null); router.refresh(); }} />}
 
       <div className="card overflow-x-auto">
         {shown.length === 0 ? <p className="p-10 text-center text-sm text-ink-muted">No return requests{filter === "OPEN" ? " need action" : ""}.</p> : (
@@ -171,7 +177,8 @@ export default function ReturnsClient({
                       <div>Goods: <b>{label(r.custody_status)}</b>{r.actual_status && <span className="text-ink-faint"> ({ACTUAL_LABEL[r.actual_status]})</span>}</div>
                     </td>
                     <td><span className={cn("badge text-xs", STATUS_CLASS[r.status])}>{label(r.status)}</span>
-                      {r.approval_authority && <div className="text-xs text-ink-faint">by {r.approval_authority}</div>}</td>
+                      {r.approval_authority && <div className="text-xs text-ink-faint">by {r.approval_authority}</div>}
+                      <EntryNote row={r} /></td>
                     <td className="text-xs font-mono">{r.credit_note_number ?? "—"}
                       {r.credit_note_number && <div className="text-ink-faint">{label(r.credit_note_status)} · {formatCurrency(r.credit_amount ?? 0)}</div>}</td>
                     <td className="text-xs font-mono max-w-[180px]">{r.fresh_invoices ?? "—"}
@@ -195,6 +202,8 @@ export default function ReturnsClient({
                         ))}
                         {(r.status === "SUBMITTED" || (r.status === "APPROVED" && r.credit_note_status !== "DRAFT")) &&
                           <button disabled={busy} onClick={() => reject(r)} className="text-xs px-2 py-1 border rounded text-danger-600">Reject</button>}
+                        <EntryActions type="sales_return_requests" id={r.request_id} number={r.request_no} status={r.status} right={right} busy={edit.opening}
+                                      onEdit={() => edit.open(r.request_id, () => { setPanel(null); setShowForm(true); window.scrollTo({ top: 0, behavior: "smooth" }); })} />
                       </div>
                     </td>
                   </tr>,
@@ -229,12 +238,29 @@ function PanelHead({ title, onClose }: { title: string; onClose: () => void }) {
 }
 
 /* ── new request ── */
-function RequestForm({ invoices, busy, start, onDone }: { invoices: ReturnableInvoice[]; busy: boolean; start: StartFn; onDone: () => void }) {
-  const [invoiceId, setInvoiceId] = useState("");
+/* also corrects a request: then the invoice is fixed and the form opens with what is stored */
+function RequestForm({ invoices, edit, busy, start, onClose, onDone }: {
+  invoices: ReturnableInvoice[]; edit: EntryEdit; busy: boolean; start: StartFn; onClose: () => void; onDone: () => void;
+}) {
+  const old = edit.entry?.header, stored = edit.entry?.lines;
+  const [invoiceId, setInvoiceId] = useState<string>(old?.original_invoice_id ?? "");
   const [lines, setLines] = useState<ReturnableLine[]>([]);
-  const [q, setQ] = useState<Record<string, { req: string; sold: string }>>({});
-  const [h, setH] = useState({ requestDate: todayIso(), reasonCode: "NOT_SOLD", reasonDetail: "", partyLetterRef: "",
-                               goodsDelivered: true, goodsMarketable: true, buyerItcClaimed: false, currentLocationNote: "", subsidyPosStatus: "" });
+  const [q, setQ] = useState<Record<string, { req: string; sold: string }>>(() => Object.fromEntries((stored ?? []).map((l) =>
+    [l.original_line_id, { req: String(Number(l.requested_qty)), sold: Number(l.sold_by_buyer_qty) ? String(Number(l.sold_by_buyer_qty)) : "" }])));
+  const [h, setH] = useState(old ? { requestDate: old.request_date as string, reasonCode: old.reason_code as string, reasonDetail: old.reason_detail as string, partyLetterRef: old.party_letter_ref as string,
+    goodsDelivered: !!old.goods_delivered, goodsMarketable: !!old.goods_marketable, buyerItcClaimed: !!old.buyer_itc_claimed, currentLocationNote: (old.current_location_note ?? "") as string,
+    subsidyPosStatus: (old.subsidy_pos_status ?? "") as string }
+    : { requestDate: todayIso(), reasonCode: "NOT_SOLD", reasonDetail: "", partyLetterRef: "",
+        goodsDelivered: true, goodsMarketable: true, buyerItcClaimed: false, currentLocationNote: "", subsidyPosStatus: "" });
+  const [redo, setRedo] = useState(false);
+  const fixed = !!edit.entry?.blocker, checked = !!old && [old.compliance_status, old.custody_status].includes("VERIFIED");
+  const requestId = edit.entry?.id, storedInvoice = old?.original_invoice_id as string | undefined;
+  useEffect(() => {
+    if (!requestId || !storedInvoice) return;
+    let live = true;
+    getReturnableLines(storedInvoice, requestId).then((l) => { if (live) setLines(l); }).catch((e) => toast.error(e instanceof Error ? e.message : "Could not load the invoice lines"));
+    return () => { live = false; };
+  }, [requestId, storedInvoice]);
 
   function pickInvoice(id: string) {
     setInvoiceId(id); setLines([]); setQ({});
@@ -245,9 +271,19 @@ function RequestForm({ invoices, busy, start, onDone }: { invoices: ReturnableIn
   }
   function save() {
     const picked = lines.filter((l) => Number(q[l.id]?.req || 0) > 0)
-      .map((l) => ({ originalLineId: l.id, requestedQty: Number(q[l.id].req), soldByBuyerQty: Number(q[l.id]?.sold || 0) }));
+      .map((l) => ({ id: stored?.find((s) => s.original_line_id === l.id)?.id as string | undefined, originalLineId: l.id, requestedQty: Number(q[l.id].req), soldByBuyerQty: Number(q[l.id]?.sold || 0) }));
+    const reasonCode = h.reasonCode as (typeof RETURN_REASONS)[number], change = edit.details();
+    if (change === null) return;
+    if (change) {
+      start(async () => {
+        const res = await correctReturnRequest({ ...h, reasonCode, redoChecks: redo, lines: picked }, change);
+        if (!res.success) { toast.error(res.error); return; }
+        correctedToast(res.requestNo); onDone();
+      });
+      return;
+    }
     start(async () => {
-      const res = await createReturnRequest({ invoiceId, ...h, reasonCode: h.reasonCode as (typeof RETURN_REASONS)[number], lines: picked });
+      const res = await createReturnRequest({ invoiceId, ...h, reasonCode, lines: picked });
       if (!res.success) { toast.error(res.error); return; }
       toast.success(`Return request ${res.requestNo} recorded. Next: compliance and goods checks.`);
       onDone();
@@ -256,19 +292,21 @@ function RequestForm({ invoices, busy, start, onDone }: { invoices: ReturnableIn
 
   return (
     <div className="card p-5 space-y-4">
-      <h2 className="text-sm font-semibold flex items-center gap-2"><Undo2 className="w-4 h-4" />New return request</h2>
+      <h2 className="text-sm font-semibold flex items-center gap-2"><Undo2 className="w-4 h-4" />{edit.entry ? "Correct return request" : "New return request"}</h2>
+      <EditBanner edit={edit} effect="when goods, quantities, dates or answers change, both checks and the approval are done again" />
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
         <label className="text-xs text-ink-muted sm:col-span-2">Original (posted) invoice *
-          <select className="form-input w-full" value={invoiceId} onChange={(e) => pickInvoice(e.target.value)}>
+          <select disabled={!!old} className="form-input w-full" value={invoiceId} onChange={(e) => pickInvoice(e.target.value)}>
             <option value="">Choose…</option>
+            {old && !invoices.some((i) => i.id === invoiceId) && <option value={invoiceId}>Invoice of this request</option>}
             {invoices.map((i) => <option key={i.id} value={i.id}>{i.invoice_number} · {formatDate(i.invoice_date)} · {i.customer_name ?? "—"}</option>)}
           </select>
         </label>
         <label className="text-xs text-ink-muted">Request date *
-          <input type="date" className="form-input w-full" value={h.requestDate} onChange={(e) => setH({ ...h, requestDate: e.target.value })} />
+          <input type="date" disabled={fixed} className="form-input w-full" value={h.requestDate} onChange={(e) => setH({ ...h, requestDate: e.target.value })} />
         </label>
         <label className="text-xs text-ink-muted">Reason *
-          <select className="form-input w-full" value={h.reasonCode} onChange={(e) => setH({ ...h, reasonCode: e.target.value })}>
+          <select disabled={fixed} className="form-input w-full" value={h.reasonCode} onChange={(e) => setH({ ...h, reasonCode: e.target.value })}>
             {RETURN_REASONS.map((r) => <option key={r} value={r}>{REASON_LABEL[r]}</option>)}
           </select>
         </label>
@@ -287,9 +325,9 @@ function RequestForm({ invoices, busy, start, onDone }: { invoices: ReturnableIn
         <input className="form-input w-full" maxLength={500} value={h.currentLocationNote} onChange={(e) => setH({ ...h, currentLocationNote: e.target.value })} />
       </label>
       <div className="flex flex-wrap gap-5 text-sm">
-        <label className="flex items-center gap-2"><input type="checkbox" checked={h.goodsDelivered} onChange={(e) => setH({ ...h, goodsDelivered: e.target.checked })} />Goods were delivered to the buyer</label>
-        <label className="flex items-center gap-2"><input type="checkbox" checked={h.goodsMarketable} onChange={(e) => setH({ ...h, goodsMarketable: e.target.checked })} />Goods are marketable</label>
-        <label className="flex items-center gap-2"><input type="checkbox" checked={h.buyerItcClaimed} onChange={(e) => setH({ ...h, buyerItcClaimed: e.target.checked })} />Buyer has claimed GST input credit</label>
+        <label className="flex items-center gap-2"><input type="checkbox" disabled={fixed} checked={h.goodsDelivered} onChange={(e) => setH({ ...h, goodsDelivered: e.target.checked })} />Goods were delivered to the buyer</label>
+        <label className="flex items-center gap-2"><input type="checkbox" disabled={fixed} checked={h.goodsMarketable} onChange={(e) => setH({ ...h, goodsMarketable: e.target.checked })} />Goods are marketable</label>
+        <label className="flex items-center gap-2"><input type="checkbox" disabled={fixed} checked={h.buyerItcClaimed} onChange={(e) => setH({ ...h, buyerItcClaimed: e.target.checked })} />Buyer has claimed GST input credit</label>
       </div>
 
       {lines.length > 0 && (
@@ -305,16 +343,23 @@ function RequestForm({ invoices, busy, start, onDone }: { invoices: ReturnableIn
                 <td className="text-right">{qty(l.credited)}</td>
                 <td className="text-right">{qty(l.on_open_requests)}</td>
                 <td className="text-right font-medium">{qty(l.open)}</td>
-                <td><input type="number" min={0} max={l.open} step="0.001" className="form-input w-24" disabled={l.open <= 0}
+                <td><input type="number" min={0} max={l.open} step="0.001" className="form-input w-24" disabled={fixed || l.open <= 0}
                            value={q[l.id]?.req ?? ""} onChange={(e) => setQ({ ...q, [l.id]: { req: e.target.value, sold: q[l.id]?.sold ?? "" } })} /></td>
-                <td><input type="number" min={0} step="0.001" className="form-input w-24" disabled={l.open <= 0}
+                <td><input type="number" min={0} step="0.001" className="form-input w-24" disabled={fixed || l.open <= 0}
                            value={q[l.id]?.sold ?? ""} onChange={(e) => setQ({ ...q, [l.id]: { req: q[l.id]?.req ?? "", sold: e.target.value } })} /></td>
               </tr>
             ))}
           </tbody>
         </table>
       )}
-      <button onClick={save} disabled={busy || !invoiceId} className="btn-primary disabled:opacity-50">{busy ? "Saving…" : "Record request"}</button>
+      {checked && !fixed && (
+        <label className="flex items-start gap-2 text-sm"><input type="checkbox" className="mt-0.5" checked={redo} onChange={(e) => setRedo(e.target.checked)} />
+          <span>A check was recorded wrongly: do the compliance check and the goods check again</span></label>
+      )}
+      <div className="flex gap-2">
+        <button onClick={save} disabled={busy || !invoiceId || (!!old && lines.length === 0)} className="btn-primary disabled:opacity-50">{busy ? "Saving…" : edit.entry ? "Save correction" : "Record request"}</button>
+        <button type="button" onClick={onClose} disabled={busy} className="btn border border-surface-border text-ink-muted">Close</button>
+      </div>
     </div>
   );
 }

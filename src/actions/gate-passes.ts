@@ -4,6 +4,7 @@ import { createClient } from "@/lib/supabase/server";
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import { getUserContext, writeAuditLog } from "./context";
+import { amendEntry, type EditOf } from "@/lib/entries-server";
 
 export type PassType =
   | "OUTWARD_SALE" | "OUTWARD_TRANSFER" | "OUTWARD_RETURN"
@@ -29,6 +30,8 @@ export interface GatePassRow {
   is_voided: boolean;
   void_reason: string | null;
   voided_at: string | null;
+  status: string;
+  cancelled_at: string | null; cancelled_by_name: string | null; cancel_reason: string | null; corrected_at: string | null;
 }
 
 export interface PendingPassRow {
@@ -100,12 +103,17 @@ export async function issueGatePass(input: IssuePassInput) {
   return { success: true as const, gatePassNo: g.gate_pass_no };
 }
 
-export async function voidGatePass(id: string, reason: string) {
-  const supabase = createClient();
-  const ctx = await getUserContext();
-  const { error } = await supabase.rpc("void_gate_pass", { p_id: id, p_reason: reason });
-  if (error) return { success: false as const, error: error.message };
-  await writeAuditLog({ ctx, action: "GATE_PASS_VOID", tableName: "gate_passes", recordId: id, reason });
-  revalidatePath("/cf-management/gate-passes");
-  return { success: true as const };
+/** Vehicle, driver, packages and remarks of an issued pass; its document and direction are fixed. */
+export async function correctGatePass(input: Omit<IssuePassInput, "referenceType" | "referenceId" | "passType">, edit: EditOf) {
+  const p = IssueSchema.omit({ referenceType: true, referenceId: true, passType: true }).safeParse(input);
+  if (!p.success) return { success: false as const, error: p.error.issues[0]?.message ?? "Invalid input" };
+  const d = p.data;
+  try {
+    const r = await amendEntry("gate_passes", edit, {
+      vehicle_no: d.vehicleNo, driver_name: d.driverName || null, driver_mobile: d.driverMobile || null, total_packages: d.totalPackages ?? null,
+      security_officer_name: d.securityOfficer || null, remarks: d.remarks || null,
+    }, null);
+    revalidatePath("/cf-management/gate-passes");
+    return { success: true as const, gatePassNo: r.number };
+  } catch (e) { return { success: false as const, error: e instanceof Error ? e.message : "Could not correct the gate pass" }; }
 }

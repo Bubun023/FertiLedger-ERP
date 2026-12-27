@@ -4,6 +4,11 @@ import { createClient } from "@/lib/supabase/server";
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import { getUserContext, writeAuditLog } from "./context";
+import { dbErrorMessage } from "@/lib/db-error";
+
+// A plain message for the unique licence number.
+const saveError = (e: { code?: string; message: string }) => e.code === "23505"
+  ? new Error("This licence number is already on file. Look for it under Archived, or among the LOAs of the party.") : new Error(e.message);
 
 // ─── Zod Schema ───────────────────────────────────────────────
 // Roles that may mark a licence VERIFIED (the sale eligibility check trusts only verified licences).
@@ -123,7 +128,7 @@ export async function addLicence(
     const { data: inserted, error } = await supabase
       .from("licences").insert([data]).select("id").single();
 
-    if (error) throw new Error(error.message);
+    if (error) throw saveError(error);
 
     await writeAuditLog({ ctx, action: "INSERT", tableName: "licences", recordId: inserted?.id, newValues: data });
     revalidatePath("/master-data/licences");
@@ -203,7 +208,7 @@ export async function updateLicence(
     const { error } = await supabase
       .from("licences").update(data).eq("id", id).eq("tenant_id", ctx.tenantId);
 
-    if (error) throw new Error(error.message);
+    if (error) throw saveError(error);
 
     await writeAuditLog({ ctx, action: "UPDATE", tableName: "licences", recordId: id, newValues: data });
     revalidatePath("/master-data/licences");
@@ -214,26 +219,17 @@ export async function updateLicence(
 }
 
 // ─── Get Licences ─────────────────────────────────────────────
-export async function getLicences(includeArchived = false) {
-  try {
-    const supabase = createClient();
-    const ctx = await getUserContext();
-
-    let query = supabase
-      .from("licences")
-      .select("id,licence_number,licence_type,entity_type,entity_id,valid_from,valid_to,issuing_authority,approved_categories,approved_districts,status,verification_status,is_active,created_at")
-      .eq("tenant_id", ctx.tenantId)
-      .order("valid_to", { ascending: true });
-
-    if (!includeArchived) query = query.eq("is_active", true);
-
-    const { data, error } = await query;
-    if (error) throw new Error(error.message);
-    return data ?? [];
-  } catch (err) {
-    console.error("[licences] getLicences error:", err);
-    return [];
-  }
+export async function getLicences(archived = false) {
+  const supabase = createClient();
+  const ctx = await getUserContext();
+  const { data, error } = await supabase
+    .from("licences")
+    .select("id,licence_number,licence_type,entity_type,entity_id,valid_from,valid_to,issuing_authority,approved_premises,approved_categories,approved_districts,renewal_reminder_days,status,verification_status,is_loa,is_active,created_at")
+    .eq("tenant_id", ctx.tenantId).eq("is_active", !archived)
+    .order("valid_to", { ascending: true });
+  // an empty list would read as "no licences yet"
+  if (error) throw new Error(dbErrorMessage(new Error(error.message), "Could not load the licences."));
+  return data ?? [];
 }
 
 // ─── Get Expiring Licences (for dashboard alert) ──────────────

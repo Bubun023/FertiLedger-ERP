@@ -7,6 +7,7 @@ import { createClient } from "@/lib/supabase/server";
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import { getUserContext, writeAuditLog } from "./context";
+import { amendEntry, type EditOf } from "@/lib/entries-server";
 
 const isoDate = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Pick a date");
 type Result<T = object> = ({ success: true } & T) | { success: false; error: string };
@@ -108,13 +109,14 @@ export interface CfClaim {
   settlement_ref: string | null; settlement_note: string | null; created_at: string;
   locations: { name: string } | null; parties: { name: string } | null;
   products: { name: string } | null; batch_register: { batch_number: string } | null;
+  cancelled_at: string | null; cancelled_by_name: string | null; cancel_reason: string | null; corrected_at: string | null;
 }
 
 export async function getCfClaims(): Promise<CfClaim[]> {
   const ctx = await getUserContext();
   const supabase = createClient();
   const { data, error } = await supabase.from("cf_claims")
-    .select("id,claim_no,claim_type,qty,claim_value,source,description,status,submitted_on,settled_amount,settlement_ref,settlement_note,created_at,locations(name),parties(name),products(name),batch_register(batch_number)")
+    .select("id,claim_no,claim_type,qty,claim_value,source,description,status,submitted_on,settled_amount,settlement_ref,settlement_note,created_at,cancelled_at,cancelled_by_name,cancel_reason,corrected_at,locations(name),parties(name),products(name),batch_register(batch_number)")
     .eq("organisation_id", ctx.organisationId)
     .order("created_at", { ascending: false }).limit(500);
   if (error) throw new Error(`Claims error: ${error.message}`);
@@ -148,6 +150,23 @@ export async function raiseCfClaim(input: z.infer<typeof ClaimSchema>): Promise<
     revalidatePath("/cf-management/claims");
     return { success: true, claimNo: row.claim_no };
   } catch (e) { return fail(e, "Could not raise the claim."); }
+}
+
+const OutcomeSchema = z.object({ settledAmount: z.number().min(0).optional(), reference: z.string().trim().max(100).optional(), note: z.string().trim().max(1000).optional() });
+
+/** Corrects a claim under its number. Once it is closed only its outcome can change (the database decides). */
+export async function correctCfClaim(input: { claim?: z.infer<typeof ClaimSchema>; outcome?: z.infer<typeof OutcomeSchema> }, edit: EditOf): Promise<Result<{ claimNo: string }>> {
+  const p = z.object({ claim: ClaimSchema.optional(), outcome: OutcomeSchema.optional() }).safeParse(input);
+  if (!p.success) return { success: false, error: p.error.issues[0]?.message ?? "Invalid input" };
+  try {
+    const { claim: c, outcome: o } = p.data;
+    const r = await amendEntry("cf_claims", edit, {
+      ...(c ? { location_id: c.locationId, against_party_id: c.againstPartyId, claim_type: c.claimType, product_id: c.productId || null, qty: c.qty, claim_value: c.value, description: c.description } : {}),
+      ...(o ? { settled_amount: o.settledAmount ?? null, settlement_ref: o.reference || null, settlement_note: o.note || null } : {}),
+    }, null);
+    revalidatePath("/cf-management/claims");
+    return { success: true, claimNo: r.number };
+  } catch (e) { return fail(e, "Could not correct the claim."); }
 }
 
 const ClaimUpdateSchema = z.object({

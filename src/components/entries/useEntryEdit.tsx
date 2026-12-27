@@ -14,7 +14,7 @@ export function useEntryEdit(type: EntryType) {
   const [opening, start] = useTransition();
   const posted = !!entry && entry.status !== "DRAFT";
   return {
-    entry, reason, setReason, posted, opening,
+    type, entry, reason, setReason, posted, opening,
     /** Loads the entry as it is now, then lets the form fill itself. */
     open(id: string, fill: (e: EntryForEdit) => void) {
       start(async () => {
@@ -46,14 +46,17 @@ export function correctedToast(number: string | undefined, freed?: number) {
 }
 
 /** On top of the form while an entry is being corrected. */
-export function EditBanner({ edit }: { edit: EntryEdit }) {
+export function EditBanner({ edit, effect = "stock and accounts follow the corrected figures" }: {
+  edit: EntryEdit;
+  /** what a correction of a posted entry does, for entries that move no stock and no money */ effect?: string;
+}) {
   if (!edit.entry) return null;
   return (
     <div className="space-y-2 rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900">
       <p className="flex items-start gap-2"><Pencil className="mt-0.5 h-4 w-4 shrink-0" />
         <span>Correcting <b className="font-mono">{edit.entry.number}</b>. {edit.posted
-          ? edit.entry.status === "APPROVED" ? "It keeps its number and goes back to draft, because it was approved with the old figures: approve it again before the goods leave."
-            : "It keeps its number; stock and accounts follow the corrected figures. The Audit Log keeps the old and the new values."
+          ? edit.entry.status === "APPROVED" && edit.type === "stock_transfers" ? "It keeps its number and goes back to draft, because it was approved with the old figures: approve it again before the goods leave."
+            : `It keeps its number; ${effect}. The Audit Log keeps the old and the new values.`
           : "It is not posted yet, so nothing in stock or accounts changes."}</span></p>
       {edit.entry.blocker && (
         <p className="flex items-start gap-2 font-medium"><AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
