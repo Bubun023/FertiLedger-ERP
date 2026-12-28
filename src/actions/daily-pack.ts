@@ -6,7 +6,8 @@ import { dayBefore, goodsSold, packDate, saleDocs, type PackDoc, type PackGoods 
 import { istToday } from "@/lib/daily-work";
 import { getUserContext } from "./context";
 import { getChequeDiary, type ChequeRow } from "./cheques";
-import { getCreditHolds, type CreditHold } from "./credit";
+import { getCreditExcess, getCreditExcessSales, getCreditHolds, type CreditHold } from "./credit";
+import type { CreditExcess, CreditExcessSale } from "@/lib/credit";
 import { getDailyChecklist, getMfmsPending, getOrdersDue, getSalesExport, type ChecklistRow, type MfmsPending, type OrderDue } from "./daily-work";
 import { getOrderTasks, type OrderTask } from "./order-tasks";
 
@@ -18,6 +19,8 @@ export type DailyPack = {
   sales: PackDoc[]; goods: PackGoods[]; purchases: PackDoc[]; money: PackMoney[]; cash: PackCash[];
   others: { number: string; description: string; amount: number }[];
   drafts: { label: string; numbers: string[] }[];
+  /** customers over their limit at the end of the day, and the day's invoices that went over */
+  excess: CreditExcess[]; excessSales: CreditExcessSale[];
   pending: { checklist: ChecklistRow[]; orders: OrderDue[]; tasks: OrderTask[]; cheques: ChequeRow[]; credit: CreditHold[]; mfms: MfmsPending[] };
 };
 
@@ -47,7 +50,7 @@ export async function getDailyPack(wanted?: string): Promise<DailyPack> {
     supabase.from(table).select(`id, ${no}`).eq("tenant_id", T).eq("organisation_id", O).eq("status", "DRAFT").eq(day, date).order(no).order("id").range(a, b));
 
   const [org, orders, lines, types, purchases, money, accounts, closing, opening, moves, book, dSales, dFarmer, dPurchases, dMoney,
-         checklist, due, tasks, cheques, credit, mfms] = await Promise.all([
+         checklist, due, tasks, cheques, credit, mfms, excess, excessSales] = await Promise.all([
     supabase.from("organisations").select("legal_name, trade_name").eq("id", O).maybeSingle(),
     all<{ id: string; order_number: string; status: string; total_amount: number; customer_name: string | null; parties: Named }>("Orders", (a, b) =>
       supabase.from("sales_orders").select("id, order_number, status, total_amount, customer_name, parties!sales_orders_customer_id_fkey(name, display_name)")
@@ -80,7 +83,7 @@ export async function getDailyPack(wanted?: string): Promise<DailyPack> {
         .in("doc_type", ["JOURNAL", "SYSTEM"]).order("ref_no").order("voucher_id").range(a, b)),
     drafts("sales_invoices", "invoice_number", "invoice_date"), drafts("farmer_sales", "sale_number", "sale_date"),
     drafts("purchase_invoices", "invoice_number", "invoice_date"), drafts("payment_receipts", "receipt_no", "receipt_date"),
-    getDailyChecklist(), getOrdersDue(), getOrderTasks(), getChequeDiary(), getCreditHolds(), getMfmsPending(),
+    getDailyChecklist(), getOrdersDue(), getOrderTasks(), getChequeDiary(), getCreditHolds(), getMfmsPending(), getCreditExcess(date), getCreditExcessSales(date, date),
   ]);
   if (org.error) throw new Error(org.error.message);
 
@@ -105,7 +108,7 @@ export async function getDailyPack(wanted?: string): Promise<DailyPack> {
         detail: [m.cheque_no, m.bank_name, m.utr_no].filter(Boolean).join(", "), amount: Number(m.amount),
         note: c === "BOUNCED" ? "Bounced" : c === "GIVEN_BACK" ? "Given back" : null };
     }),
-    cash,
+    cash, excess, excessSales,
     others: book.map((b) => ({ number: b.ref_no, description: b.description ?? "", amount: Number(b.debit_amount) })),
     drafts: [
       { label: "Sales invoices", numbers: dSales.map((d) => d.invoice_number) }, { label: "Farmer sales", numbers: dFarmer.map((d) => d.sale_number) },

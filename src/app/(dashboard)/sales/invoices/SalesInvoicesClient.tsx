@@ -13,8 +13,8 @@ import { setInvoiceMfmsReceipt } from "@/actions/daily-work";
 import { describeSplit, needsSplit, splitLine } from "@/lib/case-split";
 import { getStockBalance } from "@/actions/stock-ledger";
 import { approveReinvoiceOverride } from "@/actions/sales-returns";
-import { approveCreditOverride } from "@/actions/credit";
-import { isCreditBlock } from "@/lib/credit";
+import { approveCreditOverride, loadCreditPosition } from "@/actions/credit";
+import { creditOverText, isCreditBlock, overBy, type CreditOver } from "@/lib/credit";
 import CreditNotice from "@/components/sales/CreditNotice";
 import SendInvoice from "@/components/sales/SendInvoice";
 import EntryActions from "@/components/entries/EntryActions";
@@ -39,7 +39,7 @@ type StockRow = { product_id: string; location_id: string; batch_id: string | nu
 type Invoice = {
   id: string; invoice_number: string; invoice_date: string;
   invoice_type: string; sale_type: string; status: string;
-  customer_name: string | null; customer_gstin: string | null;
+  customer_id: string | null; customer_name: string | null; customer_gstin: string | null;
   parties: { name: string } | null;
   locations: { name: string; code: string } | null;
   is_interstate: boolean; place_of_supply: string | null;
@@ -322,7 +322,10 @@ export default function SalesInvoicesClient({
     setLines(ls => ls.map(l => l.id === id ? { ...l, [key]: val } : l));
 
   /* ── post invoice ── */
-  /** Over the credit limit: an admin may approve here with a reason, anyone else is told whom to ask. Null = not approved. */
+  function warnCredit(name: string, over: CreditOver | undefined) {
+    if (over) toast.warning(creditOverText(name, over), { description: "Recorded in Credit Control.", duration: 12000 });
+  }
+  /** A cash-only customer: an admin may approve here with a reason, anyone else is told whom to ask. Null = not approved. */
   async function approveCredit(id: string, message: string) {
     if (!isAdmin) { toast.error(`${message} It is listed under Sales, Credit Control.`, { duration: 12000 }); return null; }
     const reason = window.prompt(`${message}\n\nTo approve it, enter the reason (at least 10 characters):`);
@@ -332,8 +335,13 @@ export default function SalesInvoicesClient({
     return postSalesInvoice(id);
   }
   function handlePost(id: string, num: string) {
-    if (!confirm(`Post invoice ${num}? Stock and accounts are updated.`)) return;
+    const inv = invoices.find((i) => i.id === id);
+    const name = inv?.parties?.name ?? inv?.customer_name ?? "The customer";
     startTransition(async () => {
+      const pos = inv?.customer_id && inv.sale_type !== "CASH" ? await loadCreditPosition(inv.customer_id) : null;
+      const over = pos && !pos.cash_only && overBy(pos, inv!.net_receivable, inv!.sale_type) > 0
+        ? `CREDIT LIMIT: ${creditOverText(name, { dues_after: pos.used + inv!.net_receivable, credit_limit: pos.credit_limit, cash_only: false })}\n\nIt can still be posted; the extra credit is recorded with your name.\n\n` : "";
+      if (!confirm(`${over}Post invoice ${num}? Stock and accounts are updated.`)) return;
       let res = await postSalesInvoice(id);
       // A fertilizer sale on compliance hold needs a written override from a Super/Branch Admin;
       // a BLOCKED sale also needs the reference of the written approval from the competent authority.
@@ -373,6 +381,7 @@ export default function SalesInvoicesClient({
       }
       if (res.success) {
         toast.success(`Invoice ${num} posted. Stock updated.`);
+        warnCredit(name, res.creditOver);
         setInvoices(prev => prev.map(i => i.id === id ? { ...i, status: "POSTED" } : i));
         router.refresh();
       } else toast.error(res.error ?? "Failed to post.");
@@ -413,6 +422,7 @@ export default function SalesInvoicesClient({
       if (res.success) {
         if (res.corrected) correctedToast(res.invoiceNumber, res.freed);
         else toast.success(`Invoice ${res.invoiceNumber} created.`);
+        warnCredit(cust.name || "The customer", res.creditOver);
         setShowPanel(false);
         resetForm();
         router.refresh();
@@ -736,7 +746,8 @@ export default function SalesInvoicesClient({
                     ))}
                   </select>
                 </div>
-                {cust.id && <div className="col-span-2"><CreditNotice partyId={cust.id} amount={totals.total} saleType={saleType} what="invoice" /></div>}
+                {cust.id && <div className="col-span-2"><CreditNotice partyId={cust.id} amount={totals.total} saleType={saleType} what="invoice"
+                  booked={edit.posted && old?.customer_id === cust.id && old?.sale_type !== "CASH" ? Number(old?.net_receivable ?? 0) : 0} /></div>}
                 <div>
                   <label className="form-label">Customer Name</label>
                   <input name="customer_name" value={cust.name} onChange={e => setCust({ ...cust, name: e.target.value })}

@@ -16,6 +16,7 @@ import { useEntryEdit, correctedToast, EditBanner, EntryNote, type EntryEdit } f
 import type { EntryRight } from "@/lib/entries";
 import { postCreditNote } from "@/actions/credit-notes";
 import { postSalesInvoice } from "@/actions/sales-invoices";
+import { creditOverText } from "@/lib/credit";
 import { ACTUAL_LABEL, ACTUAL_STATUSES, GOODS_BACK_STATUSES, IFMS_STATUSES, REASON_LABEL, RETURN_REASONS } from "@/lib/sales-returns";
 
 const STATUS_CLASS: Record<string, string> = { SUBMITTED: "badge-warning", APPROVED: "badge-info", CREDITED: "badge-success", REJECTED: "badge-danger", CANCELLED: "badge-gray" };
@@ -104,6 +105,7 @@ export default function ReturnsClient({
       }
       if (!res.success) { toast.error(res.error ?? "Could not post."); return; }
       toast.success(`Fresh invoice ${d.invoice_number} posted.`);
+      if (res.creditOver) toast.warning(creditOverText("The buyer", res.creditOver), { description: "Recorded in Credit Control.", duration: 12000 });
       router.refresh();
     });
   }

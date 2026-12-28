@@ -1,5 +1,5 @@
 -- ============================================================
--- Migration 078: credit limit at posting, admin approval, positions report. UUID prefix c8.
+-- Migrations 078 + 087: over the credit limit = warned and recorded; cash-only customers need an approval. UUID prefix c8.
 -- Set-up: a credit sale of 630 to :CUS already posted (no limit set, so not checked).
 -- ============================================================
 \set ON_ERROR_STOP on
@@ -123,10 +123,16 @@ SELECT status FROM post_sales_invoice(:'i1');
 SELECT t_eq('157.50 fits', (SELECT available FROM rpt_credit_positions(:CUS)), 12.5);
 SELECT pg_temp.is_true('near the limit', (SELECT status = 'NEAR' FROM rpt_credit_positions(:CUS)));
 SELECT t_eq('used = debtors ledger', (SELECT used FROM rpt_credit_positions(:CUS)), t_bal('1010'));
-SELECT t_fails('31.50 more is over', format('SELECT post_sales_invoice(%L)', :'i2'), 'Credit limit: ');
-SELECT t_eq('nothing was booked', t_bal('1010'), 787.5);
-SELECT t_eq('waiting list', (SELECT over_by FROM rpt_credit_holds() WHERE invoice_id = :'i2'), 19);
-SELECT t_eq('on the checklist', (SELECT pending FROM rpt_daily_checklist() WHERE item = 'CREDIT_HOLDS'), 1);
+SELECT t_eq('nobody is over', (SELECT count(*) FROM rpt_credit_excess()), 0);
+SELECT t_eq('a limit is no reason to wait', (SELECT count(*) FROM rpt_credit_holds()), 0);
+SELECT t_fails('no approval for a limit', format($q$SELECT approve_credit_override(%L, 'Owner agreed by phone')$q$, :'i2'), 'only warned');
+SELECT status FROM post_sales_invoice(:'i2');
+SELECT t_eq('31.50 more is posted', t_bal('1010'), 819);
+SELECT pg_temp.is_true('and recorded', (SELECT dues_before = 787.5 AND dues_after = 819 AND extra_credit = 19 AND credit_limit = 800 AND posted_by_name = 'Crd Admin' AND NOT cash_only
+  FROM rpt_credit_excess_sales(CURRENT_DATE, CURRENT_DATE)));
+SELECT pg_temp.is_true('extra credit in use', (SELECT over_by = 19 AND over_since = CURRENT_DATE AND sales_over = 1 AND sales_extra = 19 AND used = 819 FROM rpt_credit_excess()));
+SELECT t_eq('yesterday nobody was over', (SELECT count(*) FROM rpt_credit_excess(CURRENT_DATE - 1)), 0);
+SELECT t_fails('record by hand', format($q$DELETE FROM credit_excess WHERE invoice_id = %L$q$, :'i2'), 'permission denied');
 
 -- ── cash sale is not checked; a credit sale needs a party ──
 SELECT status FROM post_sales_invoice(pg_temp.inv('CR-3', 1, 'CASH', :CUS));
@@ -136,19 +142,29 @@ SELECT t_fails('credit sale to a walk-in customer', format('SELECT require_credi
 SET ROLE authenticated;
 
 -- ── approval ──
-SELECT t_fails('reason needed', format($q$SELECT approve_credit_override(%L, 'ok')$q$, :'i2'), 'reason');
-SELECT approved_dues FROM approve_credit_override(:'i2', 'Owner agreed by phone');
-SELECT t_eq('off the waiting list', (SELECT count(*) FROM rpt_credit_holds() WHERE invoice_id = :'i2'), 0);
+UPDATE parties SET credit_cash_only = true WHERE id = :CUS;
+SELECT pg_temp.inv('CR-2B', 1, 'CREDIT', :CUS) AS i2b \gset
+SELECT t_fails('cash only is blocked', format('SELECT post_sales_invoice(%L)', :'i2b'), 'cash-only');
+SELECT t_eq('nothing was booked', t_bal('1010'), 819);
+SELECT t_eq('waiting list', (SELECT over_by FROM rpt_credit_holds() WHERE invoice_id = :'i2b'), 834.76);
+SELECT t_eq('on the checklist', (SELECT pending FROM rpt_daily_checklist() WHERE item = 'CREDIT_HOLDS'), 1);
+SELECT t_fails('reason needed', format($q$SELECT approve_credit_override(%L, 'ok')$q$, :'i2b'), 'reason');
+SELECT approved_dues FROM approve_credit_override(:'i2b', 'Owner agreed by phone');
+SELECT t_eq('off the waiting list', (SELECT count(*) FROM rpt_credit_holds()), 0);
 RESET ROLE;
-UPDATE sales_invoice_lines SET qty = 3, taxable_amount = 45, cgst_amount = 1.13, sgst_amount = 1.13, line_total = 47.26 WHERE invoice_id = :'i2';
-UPDATE sales_invoices SET gross_amount = 45, taxable_amount = 45, cgst_amount = 1.13, sgst_amount = 1.13, net_receivable = 47.26 WHERE id = :'i2';
+UPDATE sales_invoices SET net_receivable = 16.76 WHERE id = :'i2b';
 SET ROLE authenticated;
-SELECT t_fails('a bigger invoice needs a new approval', format('SELECT post_sales_invoice(%L)', :'i2'), 'Credit limit: ');
-SELECT approved_dues FROM approve_credit_override(:'i2', 'Owner agreed to the bigger one');
-SELECT status FROM post_sales_invoice(:'i2');
-SELECT t_eq('posted over the limit', t_bal('1010'), 834.76);
+SELECT t_fails('a bigger invoice needs a new approval', format('SELECT post_sales_invoice(%L)', :'i2b'), 'Credit limit: ');
+RESET ROLE;
+UPDATE sales_invoices SET net_receivable = 15.76 WHERE id = :'i2b';
+SET ROLE authenticated;
+SELECT status FROM post_sales_invoice(:'i2b');
+SELECT t_eq('posted on the approval', t_bal('1010'), 834.76);
+SELECT pg_temp.is_true('recorded with the approval', (SELECT cash_only AND extra_credit = 15.76 AND approval_reason = 'Owner agreed by phone' AND approved_by_name = 'Crd Admin'
+  FROM rpt_credit_excess_sales(CURRENT_DATE, CURRENT_DATE) WHERE invoice_id = :'i2b'));
+SELECT t_fails('approval by hand', format($q$UPDATE credit_approvals SET approved_dues = 1e6 WHERE invoice_id = %L$q$, :'i2b'), 'permission denied');
+UPDATE parties SET credit_cash_only = false WHERE id = :CUS;
 SELECT pg_temp.is_true('shown as over', (SELECT status = 'OVER' AND available = -34.76 FROM rpt_credit_positions(:CUS)));
-SELECT t_fails('approval by hand', format($q$UPDATE credit_approvals SET approved_dues = 1e6 WHERE invoice_id = %L$q$, :'i2'), 'permission denied');
 
 -- ── a cheque frees the limit only when it is cleared ──
 INSERT INTO payment_receipts(id, tenant_id, organisation_id, receipt_date, receipt_type, receipt_purpose, party_id, payment_mode, amount, cheque_no, cheque_date, bank_name, status)
@@ -157,9 +173,13 @@ SELECT rpc_post_payment_receipt(:T, '00000000-0000-0000-0000-0000000c8a01', :U, 
 SELECT t_eq('ledger is lower', t_bal('1010'), 334.76);
 SELECT t_eq('credit used is not', (SELECT used FROM rpt_credit_positions(:CUS)), 834.76);
 SELECT pg_temp.inv('CR-5', 2, 'CREDIT', :CUS) AS i5 \gset
+SELECT t_eq('report: the cheque does not count yet', (SELECT used FROM rpt_credit_excess()), 834.76);
+UPDATE parties SET credit_cash_only = true WHERE id = :CUS;
 SELECT t_fails('uncleared cheque named', format('SELECT post_sales_invoice(%L)', :'i5'), 'cheques not cleared');
+UPDATE parties SET credit_cash_only = false WHERE id = :CUS;
 SELECT status FROM deposit_cheque((SELECT id FROM cheque_diary), (SELECT id FROM chart_of_accounts WHERE account_code = '1002'), CURRENT_DATE);
 SELECT status FROM clear_cheque((SELECT id FROM cheque_diary), CURRENT_DATE);
+SELECT t_eq('cleared: nobody is over', (SELECT count(*) FROM rpt_credit_excess()), 0);
 SELECT t_fails('approval not needed now', format($q$SELECT approve_credit_override(%L, 'Owner agreed by phone')$q$, :'i5'), 'within the credit limit');
 SELECT status FROM post_sales_invoice(:'i5');
 
@@ -172,6 +192,27 @@ VALUES ('00000000-0000-0000-0000-0000000c8a02', :T, :O, CURRENT_DATE, 'RECEIPT',
 SELECT rpc_post_payment_receipt(:T, '00000000-0000-0000-0000-0000000c8a02', :U, (SELECT id FROM chart_of_accounts WHERE account_code = '1002'), (SELECT id FROM chart_of_accounts WHERE account_code = '1010'));
 SELECT status FROM post_sales_invoice(:'i6');
 
+-- ── since when: 30 days ago over, 20 days ago inside, over again 10 days ago ──
+UPDATE parties SET credit_cash_only = false, credit_limit = 100 WHERE id = :CUS;
+INSERT INTO parties(id, tenant_id, organisation_id, name, party_type, credit_limit) VALUES ('00000000-0000-0000-0000-0000000c80e3', :T, :O, 'Crd Second', 'CUSTOMER', 100);
+CREATE OR REPLACE FUNCTION pg_temp.jv(p_id uuid, p_days int, p_amt numeric) RETURNS void LANGUAGE plpgsql AS $$
+DECLARE t uuid := get_tenant_id(); BEGIN
+  INSERT INTO journal_vouchers(id, tenant_id, organisation_id, voucher_no, voucher_date, voucher_type, narration, status, total_debit, total_credit)
+  VALUES (p_id, t, (SELECT id FROM organisations WHERE tenant_id = t), 'JV-CS-' || p_days, CURRENT_DATE - p_days, 'JOURNAL', 'Dues', 'DRAFT', abs(p_amt), abs(p_amt));
+  INSERT INTO journal_voucher_lines(tenant_id, voucher_id, line_no, account_id, debit_amount, credit_amount, party_id)
+  SELECT t, p_id, n, (SELECT id FROM chart_of_accounts WHERE tenant_id = t AND account_code = c), GREATEST(a, 0), GREATEST(-a, 0), p
+    FROM (VALUES (1, '1010', p_amt, '00000000-0000-0000-0000-0000000c80e3'::uuid), (2, '1001', -p_amt, NULL)) v(n, c, a, p);
+  PERFORM rpc_post_journal_voucher(t, p_id, auth.uid());
+END $$;
+SELECT pg_temp.jv('00000000-0000-0000-0000-0000000c8b01', 30, 150), pg_temp.jv('00000000-0000-0000-0000-0000000c8b02', 20, -60),
+       pg_temp.jv('00000000-0000-0000-0000-0000000c8b03', 10, 50), pg_temp.jv('00000000-0000-0000-0000-0000000c8b04', 5, 5);
+SELECT pg_temp.is_true('over since', (SELECT over_since = CURRENT_DATE - 10 AND over_by = 45 AND days_over BETWEEN 10 AND 11 AND sales_over = 0 FROM rpt_credit_excess() WHERE party_name LIKE 'Crd Second%'));
+SELECT pg_temp.is_true('as of an earlier day', (SELECT over_since = CURRENT_DATE - 30 AND over_by = 50 AND days_over = 5 FROM rpt_credit_excess(CURRENT_DATE - 25) WHERE party_name LIKE 'Crd Second%'));
+SELECT t_eq('in between: inside', (SELECT count(*) FROM rpt_credit_excess(CURRENT_DATE - 15) WHERE party_name LIKE 'Crd Second%'), 0);
+SELECT pg_temp.is_true('the report agrees with the positions', NOT EXISTS (SELECT 1 FROM rpt_credit_excess() e FULL JOIN (SELECT * FROM rpt_credit_positions() WHERE status = 'OVER') p USING (party_id)
+  WHERE e.used IS DISTINCT FROM p.used OR e.over_by IS DISTINCT FROM -p.available));
+UPDATE parties SET credit_cash_only = true WHERE id = :CUS;
+
 -- ── who may approve ──
 SELECT pg_temp.inv('CR-7', 5, 'CREDIT', :CUS) AS i7 \gset
 SELECT set_config('request.jwt.claim.sub', :VW, false);
@@ -182,6 +223,7 @@ RESET ROLE;
 SELECT set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000dead', false);
 SET ROLE authenticated;
 SELECT t_eq('stranger sees no positions', (SELECT count(*) FROM rpt_credit_positions(:CUS)), 0);
+SELECT t_eq('stranger sees no extra credit', (SELECT count(*) FROM rpt_credit_excess()) + (SELECT count(*) FROM rpt_credit_excess_sales('2000-01-01', '2100-01-01')), 0);
 RESET ROLE;
 DROP FUNCTION public.t_eq(text,numeric,numeric), public.t_fails(text,text,text), public.t_bal(text);
 SELECT 'e2e_credit: ALL PASSED' AS result;

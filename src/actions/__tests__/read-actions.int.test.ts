@@ -33,7 +33,8 @@ const args = (name: string): unknown[] | "skip" => {
     case "getGSTSalesRegister": return dateRange;
     case "getMatchCandidates": return [ids.supplier];
     case "getBatchesForProduct": return [ids.product];
-    case "getFertLedger": return dateRange;
+    case "getFertLedger":
+    case "getCreditExcessSales": return dateRange;
     case "getFormLookups": return [["parties", "locations", "products", "batches", "accounts", "transporters", "farmers"]];
     // need an id of a record that does not exist in a fresh database
     case "getFmsImportDetail": case "getIfmsStatementLines": case "getReconDetail": case "getCfMonthlyLines": case "getGstr2bItems": case "getPurchaseOrderById": case "getSubsidyClaimDetail":

@@ -388,12 +388,19 @@ SELECT set_config('t.l', jsonb_build_array(t84_lines('purchase_invoice_lines', '
 SELECT amend_entry('purchase_invoices', :PI3, t84_head(current_setting('t.l')::jsonb, 'net_payable'), current_setting('t.l')::jsonb, 'Fifty in the second');
 SELECT t84_eq('batch holds both', (SELECT current_qty FROM batch_register WHERE batch_number = 'ER-B9' AND tenant_id = :T), 60);
 SELECT t84_books('order, shared batch');
--- credit limit: a bigger invoice needs the admin's reason
-UPDATE parties SET credit_limit = 1200 WHERE id = :CUS;
+-- credit limit: a bigger invoice goes over and is recorded; cancelling or shrinking takes the record away (087). Cash only: needs the admin's reason
+UPDATE parties SET credit_cash_only = true WHERE id = :CUS;
 SELECT set_config('t.l', jsonb_build_array((t84_line(t84_lines('sales_invoice_lines', 'invoice_id', :SI4)->0, 50, 40)))::text, false);
 SELECT t84_fails('over the limit', format('SELECT amend_entry(%L, %L, %L, %L, %L)', 'sales_invoices', :SI4, t84_head(current_setting('t.l')::jsonb, 'net_receivable'), current_setting('t.l'), 'Rate is 40'), 'Credit limit');
 SELECT amend_entry('sales_invoices', :SI4, t84_head(current_setting('t.l')::jsonb, 'net_receivable'), current_setting('t.l')::jsonb, 'Rate is 40', NULL, 'Good payer, agreed by phone');
 SELECT t84_eq('posted on approval', (SELECT net_receivable FROM sales_invoices WHERE id = :SI4 AND status = 'POSTED'), 2100);
+SELECT t84_eq('recorded', (SELECT count(*) FROM credit_excess WHERE invoice_id = :SI4 AND cash_only), 1);
+UPDATE parties SET credit_cash_only = false, credit_limit = 1200 WHERE id = :CUS;
+SELECT set_config('t.l2', jsonb_build_array((t84_line(t84_lines('sales_invoice_lines', 'invoice_id', :SI4)->0, 50, 1)))::text, false);
+SELECT amend_entry('sales_invoices', :SI4, t84_head(current_setting('t.l2')::jsonb, 'net_receivable'), current_setting('t.l2')::jsonb, 'Rate is 1');
+SELECT t84_eq('fits now: no record', (SELECT count(*) FROM credit_excess WHERE invoice_id = :SI4), 0);
+SELECT amend_entry('sales_invoices', :SI4, t84_head(current_setting('t.l')::jsonb, 'net_receivable'), current_setting('t.l')::jsonb, 'Rate is 40 after all');
+SELECT t84_eq('over again: recorded, no approval', (SELECT count(*) FROM credit_excess WHERE invoice_id = :SI4 AND NOT cash_only AND dues_after > 1200), 1);
 -- goods came back; the credit note is cancelled: the goods leave again and the request can be credited afresh
 DO $$ DECLARE rq uuid; BEGIN
   rq := (create_return_request('00000000-0000-0000-0000-00000e840064', '{"reason_code":"NOT_SOLD","reason_detail":"Ten bags not sold","party_letter_ref":"LTR-ER-1","goods_delivered":true}',

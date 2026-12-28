@@ -4,7 +4,7 @@ import { revalidatePath } from "next/cache";
 import { createClient } from "@/lib/supabase/server";
 import { getUserContext, writeAuditLog } from "./context";
 import { dbErrorMessage } from "@/lib/db-error";
-import type { CreditPosition } from "@/lib/credit";
+import type { CreditExcess, CreditExcessSale, CreditPosition } from "@/lib/credit";
 
 export type CreditHold = {
   invoice_id: string; invoice_number: string; invoice_date: string; amount: number; party_id: string; party_name: string; credit_limit: number;
@@ -22,7 +22,24 @@ export async function getCreditPositions(): Promise<CreditPosition[]> {
   return ((data ?? []) as CreditPosition[]).map((r) => numbers(r, POSITION));
 }
 
-/** Draft invoices that cannot be posted until an admin approves them. */
+/** Customers over their limit at the end of a day (no day = with everything booked), the largest first. */
+export async function getCreditExcess(asOf?: string): Promise<CreditExcess[]> {
+  await getUserContext();
+  const { data, error } = await createClient().rpc("rpt_credit_excess", { p_as_of: asOf ?? null }).order("over_by", { ascending: false }).order("party_id").limit(1000);
+  if (error) throw new Error(error.message);
+  return ((data ?? []) as CreditExcess[]).map((r) => numbers(r, ["credit_limit", "used", "over_by", "days_over", "sales_over", "sales_extra"]));
+}
+
+/** The posted invoices of a period that went over a limit. */
+export async function getCreditExcessSales(from: string, to: string): Promise<CreditExcessSale[]> {
+  await getUserContext();
+  const { data, error } = await createClient().rpc("rpt_credit_excess_sales", { p_from: from, p_to: to })
+    .order("invoice_date", { ascending: false }).order("invoice_number", { ascending: false }).limit(1000);
+  if (error) throw new Error(error.message);
+  return ((data ?? []) as CreditExcessSale[]).map((r) => numbers(r, ["amount", "credit_limit", "dues_before", "dues_after", "extra_credit"]));
+}
+
+/** Draft invoices of cash-only customers that cannot be posted until an admin approves them. */
 export async function getCreditHolds(): Promise<CreditHold[]> {
   await getUserContext();
   const { data, error } = await createClient().rpc("rpt_credit_holds").order("invoice_date");

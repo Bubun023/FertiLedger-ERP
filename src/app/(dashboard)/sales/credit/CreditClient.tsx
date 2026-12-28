@@ -4,16 +4,21 @@ import { useMemo, useState, useTransition } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { toast } from "sonner";
-import { X } from "lucide-react";
+import { Download, X } from "lucide-react";
 import { approveCreditOverride, type CreditHold } from "@/actions/credit";
-import { CREDIT_LABEL, type CreditPosition } from "@/lib/credit";
-import { cn, formatCurrency, formatDate } from "@/lib/utils";
+import { CREDIT_LABEL, extraPercent, type CreditExcess, type CreditExcessSale, type CreditPosition } from "@/lib/credit";
+import { downloadCsv } from "@/lib/csv-export";
+import { cn, formatCurrency, formatDate, formatDateTime } from "@/lib/utils";
 
 type Filter = "ALL" | "OVER" | "NEAR" | "OVERDUE" | "NO_LIMIT";
 const FILTERS: [Filter, string][] = [["ALL", "All"], ["OVER", "Over the limit"], ["NEAR", "Near the limit"], ["OVERDUE", "Past due date"], ["NO_LIMIT", "No limit set"]];
 const fits = (p: CreditPosition, f: Filter) => f === "ALL" || (f === "OVERDUE" ? p.overdue > 0 : p.status === f);
 
-export default function CreditClient({ holds, positions, isAdmin }: { holds: CreditHold[]; positions: CreditPosition[]; isAdmin: boolean }) {
+const sum = <T,>(rows: T[], f: (r: T) => number) => rows.reduce((a, r) => a + f(r), 0);
+
+export default function CreditClient({ holds, positions, excess, sales, from, to, isAdmin }: {
+  holds: CreditHold[]; positions: CreditPosition[]; excess: CreditExcess[]; sales: CreditExcessSale[]; from: string; to: string; isAdmin: boolean;
+}) {
   const router = useRouter();
   const [filter, setFilter] = useState<Filter>("ALL");
   const [q, setQ] = useState("");
@@ -28,13 +33,71 @@ export default function CreditClient({ holds, positions, isAdmin }: { holds: Cre
       <div className="page-header">
         <div>
           <h1 className="page-title">Credit Control</h1>
-          <p className="page-subtitle">An invoice that takes a customer over the credit limit can be posted only after an admin approves it. Limits are set in Master Data, Parties.</p>
+          <p className="page-subtitle">A sale over the credit limit is posted with a warning and recorded here. Only cash-only customers need an admin&apos;s approval. Limits are set in Master Data, Parties.</p>
         </div>
       </div>
 
-      <section className="card overflow-x-auto" aria-label="Waiting for approval">
-        <h2 className="border-b border-surface-border px-4 py-3 font-semibold">Waiting for approval ({holds.length})</h2>
-        {holds.length === 0 ? <p className="px-4 py-8 text-center text-sm text-ink-muted">No draft invoice is over a credit limit.</p> : (
+      <section className="card overflow-x-auto" aria-label="Extra credit in use">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-surface-border px-4 py-3">
+          <h2 className="font-semibold">Extra credit in use ({excess.length}){excess.length > 0 && <span className="font-normal text-ink-muted"> · {formatCurrency(sum(excess, (e) => e.over_by))} over the limits</span>}</h2>
+          {excess.length > 0 && <button type="button" className="btn-secondary btn-sm flex items-center gap-1" onClick={() => downloadCsv(`extra-credit-${to}.csv`,
+            ["Customer", "Phone", "Limit", "Owes", "Extra credit", "% of limit", "Over since", "Days", "Invoices over the limit", "Extra credit given by them"],
+            excess.map((e) => [e.party_name, e.phone, e.cash_only ? "Cash only" : e.credit_limit, e.used, e.over_by, extraPercent(e), e.over_since, e.days_over, e.sales_over, e.sales_extra]))}><Download className="h-4 w-4" />CSV</button>}
+        </div>
+        {excess.length === 0 ? <p className="px-4 py-8 text-center text-sm text-ink-muted">No customer is over the credit limit.</p> : (
+          <table className="data-table stack-phone">
+            <thead><tr><th>Customer</th><th className="text-right">Limit</th><th className="text-right">Owes</th><th className="text-right">Extra credit</th><th>Over since</th><th className="text-right">Invoices over the limit</th></tr></thead>
+            <tbody>
+              {excess.map((e) => { const pct = extraPercent(e); return (
+                <tr key={e.party_id}>
+                  <td className="text-sm font-medium">{e.party_name}{e.phone && <div className="text-xs font-normal text-ink-muted">{e.phone}</div>}</td>
+                  <td data-label="Limit" className="text-right font-mono">{e.cash_only ? "Cash only" : formatCurrency(e.credit_limit)}</td>
+                  <td data-label="Owes" className="text-right font-mono">{formatCurrency(e.used)}</td>
+                  <td data-label="Extra credit" className="text-right font-mono font-semibold text-red-700"><div>{formatCurrency(e.over_by)}{pct !== null && <div className="text-xs font-normal">{pct}% of the limit</div>}</div></td>
+                  <td data-label="Over since" className="text-sm"><div>{formatDate(e.over_since)}<div className="text-xs text-ink-muted">{e.days_over === 0 ? "today" : e.days_over === 1 ? "1 day" : `${e.days_over} days`}</div></div></td>
+                  <td data-label="Invoices over the limit" className="text-right">{e.sales_over || "—"}</td>
+                </tr>); })}
+            </tbody>
+          </table>
+        )}
+      </section>
+
+      <section className="card overflow-x-auto" aria-label="Sales over the limit">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-surface-border px-4 py-3">
+          <h2 className="font-semibold">Sales over the limit ({sales.length})</h2>
+          <form action="/sales/credit" className="flex flex-wrap items-center gap-2" key={`${from}|${to}`}>
+            <input type="date" name="from" defaultValue={from} required aria-label="From" className="form-input text-sm" />
+            <input type="date" name="to" defaultValue={to} required aria-label="To" className="form-input text-sm" />
+            <button type="submit" className="btn-secondary btn-sm">Show</button>
+            {sales.length > 0 && <button type="button" className="btn-secondary btn-sm flex items-center gap-1" onClick={() => downloadCsv(`sales-over-limit-${from}-${to}.csv`,
+              ["Invoice", "Date", "Customer", "Limit", "Owed before", "Invoice amount", "Owed after", "Extra credit", "Posted by", "Posted at", "Approved by", "Reason"],
+              sales.map((s) => [s.invoice_number, s.invoice_date, s.party_name, s.cash_only ? "Cash only" : s.credit_limit, s.dues_before, s.amount, s.dues_after, s.extra_credit, s.posted_by_name, formatDateTime(s.posted_at), s.approved_by_name, s.approval_reason]))}><Download className="h-4 w-4" />CSV</button>}
+          </form>
+        </div>
+        {sales.length === 0 ? <p className="px-4 py-8 text-center text-sm text-ink-muted">No invoice of these days went over a limit.</p> : (
+          <table className="data-table stack-phone">
+            <thead><tr><th>Invoice</th><th>Customer</th><th className="text-right">Limit</th><th className="text-right">Owed before</th><th className="text-right">Invoice amount</th><th className="text-right">Extra credit</th><th>Posted by</th></tr></thead>
+            <tbody>
+              {sales.map((s) => (
+                <tr key={s.invoice_id}>
+                  <td><div className="font-mono text-xs">{s.invoice_number}</div><div className="text-xs text-ink-muted">{formatDate(s.invoice_date)}</div></td>
+                  <td className="text-sm font-medium">{s.party_name}</td>
+                  <td data-label="Limit" className="text-right font-mono">{s.cash_only ? "Cash only" : formatCurrency(s.credit_limit)}</td>
+                  <td data-label="Owed before" className="text-right font-mono">{formatCurrency(s.dues_before)}</td>
+                  <td data-label="Invoice amount" className="text-right font-mono">{formatCurrency(s.amount)}</td>
+                  <td data-label="Extra credit" className="text-right font-mono font-semibold text-red-700">{formatCurrency(s.extra_credit)}</td>
+                  <td data-label="Posted by" className="text-sm"><div>{s.posted_by_name ?? "—"}<div className="text-xs text-ink-muted">{formatDateTime(s.posted_at)}</div>
+                    {s.approval_reason && <div className="text-xs text-ink-muted">Approved by {s.approved_by_name ?? "an admin"}: {s.approval_reason}</div>}</div></td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        )}
+      </section>
+
+      {holds.length > 0 && <section className="card overflow-x-auto" aria-label="Waiting for approval">
+        <h2 className="border-b border-surface-border px-4 py-3 font-semibold">Cash-only customers: waiting for approval ({holds.length})</h2>
+        {(
           <table className="data-table stack-phone">
             <thead><tr><th>Invoice</th><th>Customer</th><th className="text-right">Invoice amount</th><th className="text-right">Owes now</th><th className="text-right">Limit</th><th className="text-right">Over by</th><th></th></tr></thead>
             <tbody>
@@ -52,7 +115,7 @@ export default function CreditClient({ holds, positions, isAdmin }: { holds: Cre
             </tbody>
           </table>
         )}
-      </section>
+      </section>}
 
       <section className="space-y-3" aria-label="Customers">
         <div className="card flex flex-col gap-3 p-4 sm:flex-row sm:items-center sm:justify-between">

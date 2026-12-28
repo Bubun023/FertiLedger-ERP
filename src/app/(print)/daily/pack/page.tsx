@@ -6,6 +6,7 @@ import { getDailyPack } from "@/actions/daily-pack";
 import LoadError from "@/components/LoadError";
 import PrintButton from "@/components/PrintButton";
 import { sumOf, totalsBy } from "@/lib/daily-pack";
+import { extraPercent } from "@/lib/credit";
 import { CHECKLIST, dueLabel } from "@/lib/daily-work";
 import { dbErrorMessage } from "@/lib/db-error";
 
@@ -127,6 +128,16 @@ export default async function DailyPackPage({ searchParams }: { searchParams?: {
         <Section title="Money paid" rows={payments} rowKey={(m) => m.id} empty="No payments." cols={moneyCols(payments, false)}>
           <Split rows={totalsBy(good(payments), (m) => mode(m.mode), (m) => m.amount)} />
         </Section>
+        <Section title="Sales over the credit limit" note="Invoices of this day that took the customer over the limit." rows={p.excessSales} rowKey={(e) => e.invoice_id}
+          cols={[{ head: "Invoice", fixed: true, cell: (e) => e.invoice_number, total: "Total" }, { head: "Party", cell: (e) => e.party_name }, { head: "Posted by", cell: (e) => e.posted_by_name ?? "" },
+            { head: "Limit", num: true, cell: (e) => (e.cash_only ? "Cash only" : inr(e.credit_limit)) }, { head: "Owes after it", num: true, cell: (e) => inr(e.dues_after) },
+            { head: "Extra credit", num: true, cell: (e) => inr(e.extra_credit), total: inr(sumOf(p.excessSales, (e) => e.extra_credit)) }]} />
+        <Section title="Extra credit in use" note="Customers over their credit limit at the end of this day, cheques not cleared included." rows={p.excess} rowKey={(e) => e.party_id}
+          cols={[{ head: "Party", cell: (e) => e.party_name, total: "Total" }, { head: "Limit", num: true, cell: (e) => (e.cash_only ? "Cash only" : inr(e.credit_limit)) },
+            { head: "Owes", num: true, cell: (e) => inr(e.used), total: inr(sumOf(p.excess, (e) => e.used)) },
+            { head: "Extra credit", num: true, cell: (e) => inr(e.over_by), total: inr(sumOf(p.excess, (e) => e.over_by)) },
+            { head: "% of limit", num: true, cell: (e) => { const x = extraPercent(e); return x === null ? "" : `${x}%`; } },
+            { head: "Since", fixed: true, cell: (e) => `${dmy(e.over_since)} (${e.days_over === 0 ? "this day" : e.days_over === 1 ? "1 day" : `${e.days_over} days`})` }]} />
         <Section title="Other ledger entries" note="Journals, cheque clearing, memo purchases, stock adjustments and similar." rows={p.others} rowKey={(o, i) => `${o.number}-${i}`}
           cols={[{ head: "Voucher", fixed: true, cell: (o) => o.number }, { head: "Particulars", cell: (o) => o.description }, { head: "Amount", num: true, cell: (o) => inr(o.amount) }]} />
 
@@ -146,7 +157,7 @@ export default async function DailyPackPage({ searchParams }: { searchParams?: {
         <Section title="Cheques to deposit" rows={p.pending.cheques} max={MAX} rowKey={(c) => c.id}
           cols={[{ head: "Cheque", cell: (c) => c.cheque_no }, { head: "Dated", cell: (c) => dmy(c.cheque_date) }, { head: "Party", cell: (c) => c.party_name }, { head: "Bank", cell: (c) => c.bank_name },
             { head: "Amount", num: true, cell: (c) => inr(Number(c.amount)) }]} />
-        <Section title="Invoices over the credit limit" rows={p.pending.credit} max={MAX} rowKey={(c) => c.invoice_id}
+        <Section title="Cash-only customers: invoices to approve" rows={p.pending.credit} max={MAX} rowKey={(c) => c.invoice_id}
           cols={[{ head: "Invoice", cell: (c) => c.invoice_number }, { head: "Party", cell: (c) => c.party_name }, { head: "Amount", num: true, cell: (c) => inr(c.amount) },
             { head: "Over by", num: true, cell: (c) => inr(c.over_by) }]} />
         <Section title="MFMS numbers to record" rows={p.pending.mfms} max={MAX} rowKey={(m) => `${m.id}-${m.stage}`}

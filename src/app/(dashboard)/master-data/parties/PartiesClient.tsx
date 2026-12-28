@@ -482,7 +482,7 @@ function PartySlideOver({ isOpen, editItem, onClose, canVerify }: {
                 <Field id="p-email" label="Email" error={fe.email} className="col-span-2">
                   <input id="p-email" name="email" type="email" defaultValue={editItem?.email ?? ""} className="input w-full" />
                 </Field>
-                <Field id="p-credit_limit" label="Credit limit (₹)" hint="0 = no limit set, sales are not checked" error={fe.credit_limit}>
+                <Field id="p-credit_limit" label="Credit limit (₹)" hint="0 = no limit set. A sale over the limit is posted with a warning and recorded" error={fe.credit_limit}>
                   <input id="p-credit_limit" name="credit_limit" type="number" min={0} step={100}
                          defaultValue={editItem?.credit_limit ?? 0} className="input w-full" />
                 </Field>

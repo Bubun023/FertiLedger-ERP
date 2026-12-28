@@ -4,6 +4,7 @@ import { createClient } from "@/lib/supabase/server";
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import { getUserContext, writeAuditLog } from "./context";
+import type { CreditOver } from "@/lib/credit";
 import { dbErrorMessage } from "@/lib/db-error";
 import type { InvoiceSendInfo } from "@/lib/invoice-send";
 import { amendEntry, editOf, type EditOf } from "@/lib/entries-server";
@@ -69,7 +70,15 @@ export type SIFormState = {
   invoiceId?: string; invoiceNumber?: string;
   /** a correction: money of receipts that no longer fits the invoice and is free on the party's account */
   corrected?: boolean; freed?: number;
+  /** posted over the customer's credit limit (migration 087) */
+  creditOver?: CreditOver;
 };
+
+/** What the posting recorded when the sale went over the limit. */
+async function creditOverOf(invoiceId: string): Promise<CreditOver | undefined> {
+  const { data } = await createClient().from("credit_excess").select("dues_after, credit_limit, cash_only").eq("invoice_id", invoiceId).maybeSingle();
+  return data ? { dues_after: Number(data.dues_after), credit_limit: Number(data.credit_limit), cash_only: data.cash_only } : undefined;
+}
 
 // ─── Company state (for place of supply / interstate) ────────
 /** The company's two-digit GST state code: organisations.state_code, else its GSTIN, else its default place of supply. */
@@ -135,7 +144,8 @@ export async function createSalesInvoice(_prev: SIFormState, formData: FormData)
     const res = await saveDraftInvoice(ctx, parsedHeader.data, parsedLines.data, false, editOf(formData));
     if ("error" in res) return res;
     revalidatePath("/sales/invoices");
-    return { success: true, invoiceId: res.id, invoiceNumber: res.number, corrected: res.corrected, freed: res.freed };
+    if (res.corrected) for (const p of ["/sales/credit", "/daily"]) revalidatePath(p);
+    return { success: true, invoiceId: res.id, invoiceNumber: res.number, corrected: res.corrected, freed: res.freed, creditOver: res.corrected ? await creditOverOf(res.id) : undefined };
   } catch (err: unknown) {
     return { error: err instanceof Error ? err.message : "Failed to create invoice." };
   }
@@ -281,7 +291,8 @@ export async function postSalesInvoice(invoiceId: string): Promise<SIFormState> 
     revalidatePath("/sales/invoices");
     revalidatePath("/inventory/ledger");
     revalidatePath("/accounting/ar");
-    return { success: true, invoiceId };
+    revalidatePath("/sales/credit");
+    return { success: true, invoiceId, creditOver: await creditOverOf(invoiceId) };
   } catch (err: unknown) {
     return { error: err instanceof Error ? err.message : "Failed to post invoice." };
   }
