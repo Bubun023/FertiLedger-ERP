@@ -62,7 +62,7 @@ export const DRAFT_KINDS: Record<string, { name: string; href: string }> = {
   credit_notes:      { name: "Credit note",       href: "/sales/credit-notes" },
   sale_challans:     { name: "Challan",           href: "/sales/challans?tab=drafts" },
   payment_receipts:  { name: "Receipt / payment", href: "/accounting/receipts" },
-  journal_vouchers:  { name: "Journal voucher",   href: "/accounting/vouchers" },
+  journal_vouchers:  { name: "Journal voucher",   href: "/accounting/vouchers?status=DRAFT" },
   purchase_invoices: { name: "Purchase invoice",  href: "/purchases/invoices" },
   purchase_orders:   { name: "Purchase order",    href: "/purchases/orders" },
   memo_purchases:    { name: "Memo purchase",     href: "/purchases/memo" },

@@ -1,17 +1,18 @@
 'use client';
 
-import { Fragment, useState, useTransition } from 'react';
+import { Fragment, useEffect, useRef, useState, useTransition } from 'react';
 import { useRouter } from 'next/navigation';
 import { toast } from 'sonner';
 import { cn } from '@/lib/utils';
 import { formatDate, formatCurrency } from '@/lib/utils';
-import { ScrollText, Plus, X, AlertCircle, ChevronDown, CheckCircle } from 'lucide-react';
+import { ScrollText, Plus, X, AlertCircle, ChevronDown, ChevronLeft, ChevronRight, CheckCircle } from 'lucide-react';
 import { createJournalVoucher, postJournalVoucher } from '@/actions/accounting';
 import type { FormLookups } from '@/actions/lookups';
 import LookupSelect, { accountOptions, partyOptions } from '@/components/forms/LookupSelect';
 import EntryActions from '@/components/entries/EntryActions';
 import { useEntryEdit, correctedToast, EditBanner, EntryNote, type EntryEdit } from '@/components/entries/useEntryEdit';
 import type { EntryRight } from '@/lib/entries';
+import { voucherQuery, VOUCHER_PAGE_SIZE, VOUCHER_STATUSES, type VoucherFilters, type VoucherStatus } from '@/lib/voucher-list';
 import { istToday } from '@/lib/daily-work';
 import { useDraftsOnly } from '@/components/layout/StaffRole';
 
@@ -44,24 +45,43 @@ type JV = {
 type FormLine = { /** the stored line this row corrects */ row_id?: string; account_id: string; party_id: string; debit_amount: number; credit_amount: number; narration: string };
 
 const VOUCHER_TYPES = ['JOURNAL', 'PAYMENT', 'RECEIPT', 'CONTRA', 'PURCHASE', 'SALES', 'CREDIT_NOTE', 'DEBIT_NOTE'];
-const STATUS_FILTERS = ['ALL', 'DRAFT', 'POSTED', 'CANCELLED'] as const;
+const STATUS_FILTERS = ['ALL', ...VOUCHER_STATUSES] as const;
 
-export default function JournalVouchersClient({ initialData: vouchers, lookups, right }: { initialData: JV[]; lookups: FormLookups; right: EntryRight }) {
+export default function JournalVouchersClient({ list, lookups, right }: { list: { rows: JV[]; counts: Record<VoucherStatus, number>; total: number; filters: VoucherFilters }; lookups: FormLookups; right: EntryRight }) {
   const draftsOnly = useDraftsOnly();
   const router = useRouter();
   const edit = useEntryEdit('journal_vouchers');
-  const [statusFilter, setStatusFilter] = useState<typeof STATUS_FILTERS[number]>('ALL');
-  const [search, setSearch] = useState('');
+  const { rows: vouchers, filters } = list;
+  const [search, setSearch] = useState(filters.q);
+  const [loading, startLoading] = useTransition();
   const [showSlide, setShowSlide] = useState(false);
   const [expandedId, setExpandedId] = useState<string | null>(null);
   const [isPending, startTransition] = useTransition();
 
-  const filtered = vouchers.filter((v) => {
-    const matchStatus = statusFilter === 'ALL' || v.status === statusFilter;
-    const q = search.toLowerCase();
-    const matchSearch = !q || v.voucher_no.toLowerCase().includes(q) || v.narration.toLowerCase().includes(q);
-    return matchStatus && matchSearch;
-  });
+  // the filters are in the address, so refresh, Back and a shared link keep them; the database does the searching
+  const want = useRef(filters);      // what was asked for last, also while it is still loading
+  const go = (change: Partial<VoucherFilters>) => {
+    want.current = { ...want.current, q: search.trim(), page: 1, ...change };
+    startLoading(() => router.replace(`/accounting/vouchers${voucherQuery(want.current)}`, { scroll: change.page !== undefined }));
+    setExpandedId(null);
+  };
+  useEffect(() => {
+    if (search.trim() === want.current.q) return;
+    const t = setTimeout(() => { if (search.trim() !== want.current.q) go({}); }, 400);      // when the typing stops
+    return () => clearTimeout(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [search]);
+  // the address changed from outside (menu, a link): follow it
+  const { status, q, from, to, page } = filters;
+  useEffect(() => {
+    if (loading) return;
+    if (q !== want.current.q) setSearch(q);
+    want.current = { status, q, from, to, page };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [status, q, from, to, page]);
+  const pages = Math.max(1, Math.ceil(list.total / VOUCHER_PAGE_SIZE));
+  const first = (filters.page - 1) * VOUCHER_PAGE_SIZE;
+  const filtering = filters.status !== 'ALL' || !!filters.q || !!filters.from || !!filters.to;
 
   function handlePost(id: string, voucherNo: string) {
     if (!confirm(`Post voucher ${voucherNo}? Afterwards only a user with the right can correct or cancel it.`)) return;
@@ -91,21 +111,28 @@ export default function JournalVouchersClient({ initialData: vouchers, lookups, 
       <div className="card p-4 flex flex-col sm:flex-row gap-3 items-start sm:items-center justify-between">
         <div className="flex gap-2 flex-wrap">
           {STATUS_FILTERS.map((s) => (
-            <button key={s} onClick={() => setStatusFilter(s)} className={cn('px-3 py-1.5 rounded-full text-xs font-medium border transition-colors', statusFilter === s ? 'bg-leaf-600 text-white border-leaf-600' : 'bg-surface-subtle text-ink-muted border-surface-border hover:border-leaf-600')}>
+            <button key={s} onClick={() => go({ status: s })} aria-pressed={filters.status === s} className={cn('px-3 py-1.5 rounded-full text-xs font-medium border transition-colors', filters.status === s ? 'bg-leaf-600 text-white border-leaf-600' : 'bg-surface-subtle text-ink-muted border-surface-border hover:border-leaf-600')}>
               {s.charAt(0) + s.slice(1).toLowerCase()}
-              {s !== 'ALL' && <span className="ml-1.5 bg-navy-800 text-navy-300 px-1 rounded-full">{vouchers.filter((v) => v.status === s).length}</span>}
+              {s !== 'ALL' && <span className="ml-1.5 bg-navy-800 text-navy-300 px-1 rounded-full">{list.counts[s].toLocaleString('en-IN')}</span>}
             </button>
           ))}
         </div>
-        <input type="search" placeholder="Search voucher no, narration…" value={search} onChange={(e) => setSearch(e.target.value)} className="form-input w-full sm:w-64 text-sm" />
+        <div className="flex flex-wrap items-center gap-2">
+          <input type="date" value={filters.from} max={filters.to || undefined} onChange={(e) => go({ from: e.target.value })} className="form-input w-36 text-sm" aria-label="From date" title="From date" />
+          <span className="text-xs text-ink-muted">to</span>
+          <input type="date" value={filters.to} min={filters.from || undefined} onChange={(e) => go({ to: e.target.value })} className="form-input w-36 text-sm" aria-label="To date" title="To date" />
+          <input type="search" placeholder="Search voucher no, narration…" value={search} onChange={(e) => setSearch(e.target.value)} className="form-input w-full sm:w-64 text-sm" aria-label="Search vouchers" />
+        </div>
       </div>
 
-      <div className="card overflow-hidden">
-        {filtered.length === 0 ? (
+      <div className={cn('card overflow-hidden transition-opacity', loading && 'opacity-50')} aria-busy={loading}>
+        {vouchers.length === 0 ? (
           <div className="flex flex-col items-center justify-center py-20 text-center">
             <ScrollText className="w-12 h-12 text-ink-faint mb-4" />
-            <p className="text-ink-muted font-medium">No journal vouchers found</p>
-            <button onClick={() => setShowSlide(true)} className="btn-primary mt-4 flex items-center gap-2"><Plus className="w-4 h-4" />New Voucher</button>
+            <p className="text-ink-muted font-medium">{filtering ? 'No vouchers match your search' : 'No journal vouchers yet'}</p>
+            {filtering
+              ? <button onClick={() => { setSearch(''); go({ status: 'ALL', q: '', from: '', to: '' }); }} className="btn-secondary mt-4">Show all vouchers</button>
+              : <button onClick={() => setShowSlide(true)} className="btn-primary mt-4 flex items-center gap-2"><Plus className="w-4 h-4" />New Voucher</button>}
           </div>
         ) : (
           <table className="data-table">
@@ -117,7 +144,7 @@ export default function JournalVouchersClient({ initialData: vouchers, lookups, 
               </tr>
             </thead>
             <tbody>
-              {filtered.map((v) => (
+              {vouchers.map((v) => (
                 <Fragment key={v.id}>
                   <tr className="cursor-pointer hover:bg-surface-subtle" onClick={() => setExpandedId(expandedId === v.id ? null : v.id)}>
                     <td><span className="font-mono text-sm text-leaf-700">{v.voucher_no}</span></td>
@@ -183,6 +210,18 @@ export default function JournalVouchersClient({ initialData: vouchers, lookups, 
               ))}
             </tbody>
           </table>
+        )}
+        {list.total > 0 && (
+          <div className="flex flex-wrap items-center justify-between gap-2 border-t border-surface-border px-4 py-3 text-xs text-ink-muted">
+            <span>{(first + 1).toLocaleString('en-IN')} to {(first + vouchers.length).toLocaleString('en-IN')} of {list.total.toLocaleString('en-IN')} vouchers, newest first</span>
+            {pages > 1 && (
+              <span className="flex items-center gap-2">
+                <button onClick={() => go({ page: filters.page - 1 })} disabled={loading || filters.page <= 1} className="btn-sm btn-ghost flex items-center gap-1 disabled:opacity-40"><ChevronLeft className="h-3.5 w-3.5" />Newer</button>
+                Page {filters.page} of {pages.toLocaleString('en-IN')}
+                <button onClick={() => go({ page: filters.page + 1 })} disabled={loading || filters.page >= pages} className="btn-sm btn-ghost flex items-center gap-1 disabled:opacity-40">Older<ChevronRight className="h-3.5 w-3.5" /></button>
+              </span>
+            )}
+          </div>
         )}
       </div>
 

@@ -6,6 +6,7 @@ import { createClient } from '@/lib/supabase/server';
 import { getUserContext, writeAuditLog } from '@/actions/context';
 import { dbErrorMessage } from '@/lib/db-error';
 import { isChequeMode } from '@/lib/receipts';
+import { containsAny, voucherFilters, VOUCHER_PAGE_SIZE, VOUCHER_STATUSES, type VoucherStatus } from '@/lib/voucher-list';
 import { amendEntry, type EditOf } from '@/lib/entries-server';
 
 // ============================================================================
@@ -246,11 +247,28 @@ export async function seedSystemAccounts() {
 // JOURNAL VOUCHERS
 // ============================================================================
 
-export async function getJournalVouchers() {
+/** One page of vouchers, newest first, with the number of vouchers per status that match the search and dates. */
+export async function getJournalVouchers(raw: Record<string, string | string[] | undefined> = {}) {
+  const f = voucherFilters(raw);
   const supabase = createClient();
   const ctx = await getUserContext();
 
-  const { data, error } = await supabase
+  // the database searches and counts; loading everything ran into its time limit at about 2,500 vouchers
+  const counted = await Promise.all(VOUCHER_STATUSES.map((status) => {
+    let q = supabase.from('journal_vouchers').select('id', { count: 'exact', head: true }).eq('tenant_id', ctx.tenantId).eq('status', status);
+    if (f.q) q = q.or(containsAny(['voucher_no', 'narration'], f.q));
+    if (f.from) q = q.gte('voucher_date', f.from);
+    if (f.to) q = q.lte('voucher_date', f.to);
+    return q;
+  }));
+  const failed = counted.find((c) => c.error);
+  if (failed?.error) throw new Error(dbErrorMessage(failed.error, 'Could not count the vouchers.'));
+  const counts = Object.fromEntries(VOUCHER_STATUSES.map((s, i) => [s, counted[i].count ?? 0])) as Record<VoucherStatus, number>;
+  const total = f.status === 'ALL' ? counts.DRAFT + counts.POSTED + counts.CANCELLED : counts[f.status];
+  const page = Math.min(f.page, Math.max(1, Math.ceil(total / VOUCHER_PAGE_SIZE)));
+  const start = (page - 1) * VOUCHER_PAGE_SIZE;
+
+  let query = supabase
     .from('journal_vouchers')
     .select(`
       *,
@@ -259,12 +277,16 @@ export async function getJournalVouchers() {
         account:chart_of_accounts(id, account_code, account_name, account_type)
       )
     `)
-    .eq('tenant_id', ctx.tenantId)
-    .order('voucher_date', { ascending: false })
-    .order('created_at', { ascending: false });
-
-  if (error) throw new Error(error.message);
-  return data ?? [];
+    .eq('tenant_id', ctx.tenantId);
+  if (f.status !== 'ALL') query = query.eq('status', f.status);
+  if (f.q) query = query.or(containsAny(['voucher_no', 'narration'], f.q));
+  if (f.from) query = query.gte('voucher_date', f.from);
+  if (f.to) query = query.lte('voucher_date', f.to);
+  const { data, error } = await query
+    .order('voucher_date', { ascending: false }).order('created_at', { ascending: false }).order('id')
+    .range(start, start + VOUCHER_PAGE_SIZE - 1);
+  if (error) throw new Error(dbErrorMessage(error, 'Could not load the vouchers.'));
+  return { rows: data ?? [], counts, total, filters: { ...f, page } };
 }
 
 /** With `edit` the voucher of that id is corrected instead (a posted one too: migration 084). */
