@@ -469,7 +469,7 @@ export async function getReinvoiceDrafts(): Promise<ReinvoiceDraft[]> {
   const { data, error } = await supabase.from("sales_invoices")
     .select("id,invoice_number,reinvoice_of_request_id,customer_id,customer_name")
     .eq("tenant_id", ctx.tenantId).eq("organisation_id", ctx.organisationId).eq("status", "DRAFT").eq("is_active", true)
-    .not("reinvoice_of_request_id", "is", null).limit(500);
+    .not("reinvoice_of_request_id", "is", null);
   if (error) throw new Error(`Draft invoices error: ${error.message}`);
   return (data ?? []) as ReinvoiceDraft[];
 }

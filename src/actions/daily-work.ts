@@ -54,7 +54,7 @@ export async function getDailyChecklist(): Promise<ChecklistRow[]> {
 export async function getOpenDrafts(): Promise<OpenDraft[]> {
   const supabase = createClient();
   await getUserContext();
-  const { data, error } = await supabase.rpc("rpt_open_drafts").limit(500);
+  const { data, error } = await supabase.rpc("rpt_open_drafts");
   if (error) throw new Error(`Drafts: ${error.message}`);
   return ((data ?? []) as OpenDraft[]).map((d) => ({ ...d, amount: d.amount === null ? null : Number(d.amount) }));
 }
@@ -64,7 +64,7 @@ export async function getMfmsPending(): Promise<MfmsPending[]> {
   const ctx = await getUserContext();
   const { data, error } = await supabase.from("vw_mfms_pending")
     .select("id, invoice_number, invoice_date, order_number, customer_name, mfms_id, net_receivable, fertilizer_qty, products, mfms_dd_number, stage, days_pending")
-    .eq("tenant_id", ctx.tenantId).eq("organisation_id", ctx.organisationId).order("invoice_date").order("invoice_number").limit(500);
+    .eq("tenant_id", ctx.tenantId).eq("organisation_id", ctx.organisationId).order("invoice_date").order("invoice_number");
   if (error) throw new Error(`MFMS pending: ${error.message}`);
   return (data ?? []) as MfmsPending[];
 }
@@ -74,7 +74,7 @@ export async function getOrdersDue(): Promise<OrderDue[]> {
   const ctx = await getUserContext();
   const { data, error } = await supabase.from("vw_orders_due")
     .select("id, order_number, order_date, status, customer_name, total_amount, due_date, days_overdue, carried_times, last_remark")
-    .eq("tenant_id", ctx.tenantId).eq("organisation_id", ctx.organisationId).order("due_date").order("order_number").limit(500);
+    .eq("tenant_id", ctx.tenantId).eq("organisation_id", ctx.organisationId).order("due_date").order("order_number");
   if (error) throw new Error(`Orders due: ${error.message}`);
   return (data ?? []) as OrderDue[];
 }

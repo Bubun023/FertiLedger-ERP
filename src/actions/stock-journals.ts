@@ -52,7 +52,7 @@ export async function getJournalLookups() {
     supabase.from("locations").select("id, name").eq("tenant_id", ctx.tenantId).eq("organisation_id", ctx.organisationId).eq("is_active", true).order("name"),
     supabase.from("products").select("id, name, product_code").eq("tenant_id", ctx.tenantId).eq("organisation_id", ctx.organisationId).eq("is_active", true).order("name"),
     supabase.from("stock_balance").select("batch_id, location_id, product_id, balance_qty")
-      .eq("tenant_id", ctx.tenantId).eq("organisation_id", ctx.organisationId).gt("balance_qty", 0).not("batch_id", "is", null).limit(5000),
+      .eq("tenant_id", ctx.tenantId).eq("organisation_id", ctx.organisationId).gt("balance_qty", 0).not("batch_id", "is", null),
   ]);
   if (locs.error) throw new Error(locs.error.message);
   if (prods.error) throw new Error(prods.error.message);

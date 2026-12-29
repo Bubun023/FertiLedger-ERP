@@ -82,8 +82,7 @@ export async function getFmsLedger(filters?: {
     .select("*")
     .eq("organisation_id", ctx.organisationId)
     .order("sale_date", { ascending: false })
-    .order("sale_number", { ascending: false })
-    .limit(2000);
+    .order("sale_number", { ascending: false });
 
   if (filters?.fromDate)    q = q.gte("sale_date", filters.fromDate);
   if (filters?.toDate)      q = q.lte("sale_date", filters.toDate);
@@ -365,7 +364,7 @@ export async function getFmsImportDetail(batchId: string): Promise<{ lines: FmsI
   if (!b) throw new Error("Import not found.");
 
   const [lines, missing] = await Promise.all([
-    supabase.from("fms_import_lines").select("*").eq("batch_id", batchId).order("line_no", { ascending: true }).limit(20000),
+    supabase.from("fms_import_lines").select("*").eq("batch_id", batchId).order("line_no", { ascending: true }),
     supabase.rpc("fms_import_missing_in_portal", { p_batch_id: batchId }),
   ]);
   if (lines.error) throw new Error(`Import lines error: ${lines.error.message}`);

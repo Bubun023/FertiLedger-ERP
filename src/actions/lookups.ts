@@ -45,26 +45,26 @@ export async function getFormLookups(need: Need[] = ["parties", "locations", "pr
   const [pa, lo, pr, ba, ac, tr, fa] = await Promise.all([
     want.has("parties") ? supabase.from("parties")
       .select("id, name, display_name, code, gstin, party_type, is_customer, is_supplier, is_cf_agent, is_transporter, approval_status, gst_name, proprietor_name, pan, mfms_id, mfms_id_retail, place_of_business, addr_village, post_office, police_station, sub_division, district, phone, alt_phone, licences!licences_party_id_fkey(licence_number)")
-      .eq("tenant_id", ctx.tenantId).eq("organisation_id", ctx.organisationId).eq("is_active", true).order("display_name").limit(5000) : skip,
+      .eq("tenant_id", ctx.tenantId).eq("organisation_id", ctx.organisationId).eq("is_active", true).order("display_name") : skip,
     want.has("locations") ? supabase.from("locations")
       .select("id, name, code, location_type, ownership, is_retail_counter")
-      .eq("tenant_id", ctx.tenantId).eq("organisation_id", ctx.organisationId).eq("is_active", true).order("name").limit(2000) : skip,
+      .eq("tenant_id", ctx.tenantId).eq("organisation_id", ctx.organisationId).eq("is_active", true).order("name") : skip,
     want.has("products") ? supabase.from("products")
       .select("id, name, product_code, hsn_code, unit_of_measure, gst_rate, selling_price, purchase_price, mrp, category, units_per_case")
-      .eq("tenant_id", ctx.tenantId).eq("organisation_id", ctx.organisationId).eq("is_active", true).order("name").limit(10000) : skip,
+      .eq("tenant_id", ctx.tenantId).eq("organisation_id", ctx.organisationId).eq("is_active", true).order("name") : skip,
     want.has("batches") ? supabase.from("batch_register")
       .select("id, batch_number, product_id, location_id, current_qty, landing_cost_per_unit, purchase_rate, expiry_date")
       .eq("tenant_id", ctx.tenantId).eq("organisation_id", ctx.organisationId).eq("status", "OPEN").gt("current_qty", 0)
-      .order("expiry_date", { ascending: true, nullsFirst: false }).limit(20000) : skip,
+      .order("expiry_date", { ascending: true, nullsFirst: false }) : skip,
     want.has("accounts") ? supabase.from("chart_of_accounts")
       .select("id, account_code, account_name, account_type, control_type")
-      .eq("tenant_id", ctx.tenantId).eq("organisation_id", ctx.organisationId).eq("is_active", true).order("account_code").limit(5000) : skip,
+      .eq("tenant_id", ctx.tenantId).eq("organisation_id", ctx.organisationId).eq("is_active", true).order("account_code") : skip,
     want.has("transporters") ? supabase.from("transporters")
       .select("id, transporter_code, legal_name")
-      .eq("tenant_id", ctx.tenantId).eq("is_active", true).order("legal_name").limit(2000) : skip,
+      .eq("tenant_id", ctx.tenantId).eq("is_active", true).order("legal_name") : skip,
     want.has("farmers") ? supabase.from("farmers")
       .select("id, farmer_code, first_name, last_name, village, phone")
-      .eq("tenant_id", ctx.tenantId).eq("is_active", true).order("first_name").limit(20000) : skip,
+      .eq("tenant_id", ctx.tenantId).eq("is_active", true).order("first_name") : skip,
   ]);
   for (const [label, r] of [["parties", pa], ["locations", lo], ["products", pr], ["batches", ba], ["accounts", ac],
                             ["transporters", tr], ["farmers", fa]] as const) {

@@ -133,7 +133,7 @@ export async function getPendingMemoLines(): Promise<PendingMemoLine[]> {
   const supabase = createClient();
   const ctx = await getUserContext();
   const { data, error } = await supabase.from("vw_memo_pending").select("*")
-    .eq("organisation_id", ctx.organisationId).order("memo_date").limit(2000);
+    .eq("organisation_id", ctx.organisationId).order("memo_date");
   if (error) throw new Error(`Pending memo lines error: ${error.message}`);
   return (data ?? []) as PendingMemoLine[];
 }

@@ -269,8 +269,7 @@ export async function getLicenceCheckReport(fromDate?: string, toDate?: string) 
     .from("vw_sales_licence_check")
     .select("invoice_id,invoice_number,invoice_date,party_name,party_gstin,gst_status,fert_authorization,licence_numbers,product_name,batch_number,qty,admin_override")
     .eq("tenant_id", ctx.tenantId)
-    .order("invoice_date", { ascending: false })
-    .limit(500);
+    .order("invoice_date", { ascending: false });
   if (fromDate) q = q.gte("invoice_date", fromDate);
   if (toDate) q = q.lte("invoice_date", toDate);
 

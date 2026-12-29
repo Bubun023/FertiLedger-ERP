@@ -58,7 +58,7 @@ export async function getPendingGatePasses(): Promise<PendingPassRow[]> {
   const supabase = createClient();
   const ctx = await getUserContext();
   const { data, error } = await supabase.from("vw_gate_pass_pending").select("*")
-    .eq("organisation_id", ctx.organisationId).order("doc_date", { ascending: false }).limit(500);
+    .eq("organisation_id", ctx.organisationId).order("doc_date", { ascending: false });
   if (error) throw new Error(`Pending gate passes error: ${error.message}`);
   return (data ?? []) as PendingPassRow[];
 }

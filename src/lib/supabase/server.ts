@@ -1,5 +1,6 @@
 import { createServerClient, type CookieOptions } from "@supabase/ssr";
 import { cookies } from "next/headers";
+import { readAllFetch } from "./read-all";
 
 /**
  * Server-side Supabase client for use in:
@@ -17,6 +18,7 @@ export function createClient() {
     process.env.NEXT_PUBLIC_SUPABASE_URL!,
     process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!,
     {
+      global: { fetch: readAllFetch() },
       cookies: {
         getAll() {
           return cookieStore.getAll();

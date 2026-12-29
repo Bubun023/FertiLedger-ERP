@@ -115,7 +115,7 @@ export async function getIfmsStatementLines(statementId: string): Promise<IfmsSt
   if (!st) throw new Error("Statement not found.");
   const { data, error } = await supabase.from("ifms_stock_lines")
     .select("*,products(name,unit_of_measure),locations(name)")
-    .eq("statement_id", statementId).order("line_no").limit(20000);
+    .eq("statement_id", statementId).order("line_no");
   if (error) throw new Error(`Statement lines error: ${error.message}`);
   return (data ?? []) as unknown as IfmsStockLine[];
 }
@@ -195,9 +195,9 @@ export async function getReconDetail(runId: string): Promise<{ lines: ReconLine[
     .eq("id", runId).eq("organisation_id", ctx.organisationId).maybeSingle();
   if (!run) throw new Error("Reconciliation not found.");
   const [lines, exc] = await Promise.all([
-    supabase.from("agri_recon_lines").select("*,products(name,unit_of_measure)").eq("run_id", runId).limit(5000),
+    supabase.from("agri_recon_lines").select("*,products(name,unit_of_measure)").eq("run_id", runId),
     supabase.from("agri_recon_exceptions").select("*,products(name),locations(name)").eq("run_id", runId)
-      .order("source").order("exception_type").limit(10000),
+      .order("source").order("exception_type"),
   ]);
   if (lines.error) throw new Error(`Reconciliation lines error: ${lines.error.message}`);
   if (exc.error) throw new Error(`Exceptions error: ${exc.error.message}`);

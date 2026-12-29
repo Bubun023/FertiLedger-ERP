@@ -63,6 +63,8 @@ services:
       PGRST_DB_URI: postgres://authenticator:postgres@db:5432/postgres
       PGRST_DB_SCHEMAS: public
       PGRST_DB_ANON_ROLE: anon
+      # like the hosted service: longer answers are cut without an error (API_ROWS=100 to make paging happen everywhere)
+      PGRST_DB_MAX_ROWS: "${API_ROWS:-1000}"
       PGRST_JWT_SECRET: *jwt
       PGRST_DB_USE_LEGACY_GUCS: "false"
       PGRST_APP_SETTINGS_JWT_SECRET: *jwt

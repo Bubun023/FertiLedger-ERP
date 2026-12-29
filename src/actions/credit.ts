@@ -17,7 +17,7 @@ const POSITION = ["credit_limit", "balance", "uncleared", "used", "available", "
 /** Every customer's limit, dues and what is left. */
 export async function getCreditPositions(): Promise<CreditPosition[]> {
   await getUserContext();
-  const { data, error } = await createClient().rpc("rpt_credit_positions").order("party_name").limit(10000);
+  const { data, error } = await createClient().rpc("rpt_credit_positions").order("party_name");
   if (error) throw new Error(error.message);
   return ((data ?? []) as CreditPosition[]).map((r) => numbers(r, POSITION));
 }
@@ -25,7 +25,7 @@ export async function getCreditPositions(): Promise<CreditPosition[]> {
 /** Customers over their limit at the end of a day (no day = with everything booked), the largest first. */
 export async function getCreditExcess(asOf?: string): Promise<CreditExcess[]> {
   await getUserContext();
-  const { data, error } = await createClient().rpc("rpt_credit_excess", { p_as_of: asOf ?? null }).order("over_by", { ascending: false }).order("party_id").limit(1000);
+  const { data, error } = await createClient().rpc("rpt_credit_excess", { p_as_of: asOf ?? null }).order("over_by", { ascending: false }).order("party_id");
   if (error) throw new Error(error.message);
   return ((data ?? []) as CreditExcess[]).map((r) => numbers(r, ["credit_limit", "used", "over_by", "days_over", "sales_over", "sales_extra"]));
 }
@@ -34,7 +34,7 @@ export async function getCreditExcess(asOf?: string): Promise<CreditExcess[]> {
 export async function getCreditExcessSales(from: string, to: string): Promise<CreditExcessSale[]> {
   await getUserContext();
   const { data, error } = await createClient().rpc("rpt_credit_excess_sales", { p_from: from, p_to: to })
-    .order("invoice_date", { ascending: false }).order("invoice_number", { ascending: false }).limit(1000);
+    .order("invoice_date", { ascending: false }).order("invoice_number", { ascending: false });
   if (error) throw new Error(error.message);
   return ((data ?? []) as CreditExcessSale[]).map((r) => numbers(r, ["amount", "credit_limit", "dues_before", "dues_after", "extra_credit"]));
 }

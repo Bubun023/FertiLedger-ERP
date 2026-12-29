@@ -155,7 +155,7 @@ export async function getBankStatements(filters: {
   if (filters.fromDate)      query = query.gte('value_date', filters.fromDate);
   if (filters.toDate)        query = query.lte('value_date', filters.toDate);
 
-  const { data, error } = await query.limit(500);
+  const { data, error } = await query;
   if (error) throw new Error(`Statement error: ${error.message}`);
   return data as BankStatementLine[];
 }

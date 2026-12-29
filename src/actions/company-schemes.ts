@@ -114,9 +114,9 @@ export async function getSchemeFormOptions(): Promise<{ suppliers: Option[]; pro
   const ctx = await getUserContext();
   const [sup, prod, acc] = await Promise.all([
     supabase.from("parties").select("id, name").eq("tenant_id", ctx.tenantId).eq("organisation_id", ctx.organisationId)
-      .in("party_type", ["SUPPLIER", "BOTH"]).order("name").limit(2000),
+      .in("party_type", ["SUPPLIER", "BOTH"]).order("name"),
     supabase.from("products").select("id, name").eq("tenant_id", ctx.tenantId).eq("organisation_id", ctx.organisationId)
-      .order("name").limit(5000),
+      .order("name"),
     supabase.from("chart_of_accounts").select("id, account_code, account_name")
       .eq("tenant_id", ctx.tenantId).eq("organisation_id", ctx.organisationId)
       .eq("account_type", "ASSET").eq("is_active", true).in("control_type", ["BANK", "CASH"]).order("account_code"),

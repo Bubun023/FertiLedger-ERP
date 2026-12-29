@@ -51,7 +51,7 @@ export async function getSubsidyOverview(): Promise<SubsidyOverview> {
   const [unclaimed, claims] = await Promise.all([
     supabase.from("farmer_sales").select("subsidy_type, total_subsidy_amount")
       .eq("tenant_id", ctx.tenantId).eq("organisation_id", ctx.organisationId)
-      .eq("status", "POSTED").is("subsidy_claim_id", null).gt("total_subsidy_amount", 0).limit(20000),
+      .eq("status", "POSTED").is("subsidy_claim_id", null).gt("total_subsidy_amount", 0),
     supabase.from("subsidy_claims").select("claim_status, subsidy_pending, subsidy_received")
       .eq("tenant_id", ctx.tenantId).eq("organisation_id", ctx.organisationId),
   ]);
@@ -92,7 +92,7 @@ export async function getSubsidyClaimDetail(claimId: string): Promise<{ sales: C
   const [sales, receipts] = await Promise.all([
     supabase.from("farmer_sales")
       .select("id, sale_number, sale_date, farmer_name, pos_transaction_id, qty_sold, total_subsidy_amount, status")
-      .eq("tenant_id", ctx.tenantId).eq("subsidy_claim_id", claimId).order("sale_date").limit(5000),
+      .eq("tenant_id", ctx.tenantId).eq("subsidy_claim_id", claimId).order("sale_date"),
     supabase.from("subsidy_receipts").select("id, receipt_date, amount, reference_no, created_at")
       .eq("tenant_id", ctx.tenantId).eq("claim_id", claimId).order("receipt_date"),
   ]);

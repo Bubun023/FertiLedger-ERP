@@ -42,8 +42,7 @@ export async function getCfStock(): Promise<CfStockRow[]> {
     .select("*")
     .eq("organisation_id", ctx.organisationId)
     .order("location_name")
-    .order("product_name")
-    .limit(5000);
+    .order("product_name");
   if (error) throw new Error(`C&F stock error: ${error.message}`);
   return (data ?? []) as CfStockRow[];
 }

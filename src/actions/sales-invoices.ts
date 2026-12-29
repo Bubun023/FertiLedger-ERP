@@ -419,7 +419,7 @@ export async function getMfmsDdPending(): Promise<MfmsDdPending[]> {
   const { data, error } = await supabase.from("vw_mfms_dd_pending")
     .select("id, invoice_number, invoice_date, customer_name, net_receivable, days_pending, fertilizer_qty")
     .eq("tenant_id", ctx.tenantId).eq("organisation_id", ctx.organisationId)
-    .order("invoice_date", { ascending: true }).limit(500);
+    .order("invoice_date", { ascending: true });
   if (error) throw new Error(`MFMS DD pending: ${error.message}`);
   return (data ?? []) as MfmsDdPending[];
 }

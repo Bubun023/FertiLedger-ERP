@@ -72,7 +72,7 @@ export async function getDebitNoteInvoices(): Promise<DebitNoteInvoice[]> {
   const { data, error } = await supabase.from("purchase_invoices")
     .select("id, invoice_number, supplier_invoice_no, invoice_date, supplier_id, parties(name), is_interstate, is_reverse_charge, received_at_location, net_payable, outstanding_amount")
     .eq("tenant_id", ctx.tenantId).eq("organisation_id", ctx.organisationId).eq("status", "POSTED")
-    .order("invoice_date", { ascending: false }).limit(1000);
+    .order("invoice_date", { ascending: false });
   if (error) throw new Error(error.message);
   return (data ?? []).map((r: any) => ({
     id: r.id, invoice_number: r.invoice_number, supplier_invoice_no: r.supplier_invoice_no ?? null, invoice_date: r.invoice_date,

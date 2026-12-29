@@ -136,7 +136,7 @@ export async function getDayBook(filters: { fromDate: string; toDate: string; do
 
   if (filters.docType) query = query.eq('doc_type', filters.docType);
 
-  const { data, error } = await query.limit(1000);
+  const { data, error } = await query;
   if (error) throw new Error(`Day book error: ${error.message}`);
   return data as DayBookRow[];
 }

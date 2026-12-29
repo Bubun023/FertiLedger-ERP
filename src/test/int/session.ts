@@ -5,6 +5,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { createClient as createSupabaseClient } from "@supabase/supabase-js";
+import { readAllFetch } from "@/lib/supabase/read-all";
 
 function loadEnv(): Record<string, string> {
   const file = path.resolve(process.cwd(), ".env.development.local");
@@ -66,6 +67,7 @@ export function createTestClient() {
   const storageKey = "sb-test-auth-token";
   const store = new Map<string, string>([[storageKey, JSON.stringify(s)]]);
   return createSupabaseClient(API_URL, ANON_KEY, {
+    global: { fetch: readAllFetch() },
     auth: {
       persistSession: true, autoRefreshToken: false, detectSessionInUrl: false, storageKey,
       storage: { getItem: (k) => store.get(k) ?? null, setItem: (k, v) => void store.set(k, v), removeItem: (k) => void store.delete(k) },
@@ -75,5 +77,5 @@ export function createTestClient() {
 
 /** Service-role client for test setup/verification that must bypass RLS (never used by the code under test). */
 export function adminClient() {
-  return createSupabaseClient(API_URL, SERVICE_KEY, { auth: { persistSession: false, autoRefreshToken: false } });
+  return createSupabaseClient(API_URL, SERVICE_KEY, { auth: { persistSession: false, autoRefreshToken: false }, global: { fetch: readAllFetch() } });
 }

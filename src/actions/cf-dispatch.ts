@@ -46,7 +46,7 @@ export async function getPendingCfReceipts(): Promise<PendingCfReceipt[]> {
   const supabase = createClient();
   const { data, error } = await supabase.from("vw_cf_receipts_pending").select("*")
     .eq("organisation_id", ctx.organisationId)
-    .order("movement_date").order("source_document_no").limit(2000);
+    .order("movement_date").order("source_document_no");
   if (error) throw new Error(`Pending receipts error: ${error.message}`);
   return (data ?? []) as PendingCfReceipt[];
 }
@@ -211,7 +211,7 @@ export async function getStockCustody(): Promise<CustodyRow[]> {
   const supabase = createClient();
   const { data, error } = await supabase.from("vw_stock_custody").select("*")
     .eq("organisation_id", ctx.organisationId)
-    .order("location_name").order("product_name").limit(10000);
+    .order("location_name").order("product_name");
   if (error) throw new Error(`Custody error: ${error.message}`);
   return (data ?? []) as CustodyRow[];
 }
@@ -234,7 +234,7 @@ export async function getDispatchRegister(filters?: { fromDate?: string; toDate?
   const supabase = createClient();
   let q = supabase.from("vw_dispatch_register").select("*")
     .eq("organisation_id", ctx.organisationId)
-    .order("invoice_date", { ascending: false }).order("invoice_number", { ascending: false }).limit(1000);
+    .order("invoice_date", { ascending: false }).order("invoice_number", { ascending: false });
   if (filters?.fromDate) q = q.gte("invoice_date", filters.fromDate);
   if (filters?.toDate) q = q.lte("invoice_date", filters.toDate);
   const { data, error } = await q;
@@ -307,7 +307,7 @@ export async function getCfMonthlyLines(statementId: string): Promise<CfMonthlyL
   const supabase = createClient();
   const { data, error } = await supabase.from("cf_monthly_statement_lines")
     .select("id,line_level,product_id,batch_id,erp_qty,cf_qty,ifms_qty,cf_diff,ifms_diff,products(name,unit_of_measure),batch_register(batch_number)")
-    .eq("statement_id", statementId).limit(5000);
+    .eq("statement_id", statementId);
   if (error) throw new Error(`Statement lines error: ${error.message}`);
   return (data ?? []) as unknown as CfMonthlyLine[];
 }
