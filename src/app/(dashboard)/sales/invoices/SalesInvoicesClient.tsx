@@ -20,6 +20,7 @@ import SendInvoice from "@/components/sales/SendInvoice";
 import EntryActions from "@/components/entries/EntryActions";
 import { useEntryEdit, correctedToast, EditBanner, EntryNote } from "@/components/entries/useEntryEdit";
 import type { EntryForEdit, EntryRight } from "@/lib/entries";
+import { cannotInvoiceTogether, invoiceItems, type OpenChallan } from "@/lib/sale-challans";
 import { formatCurrency, formatDate, cn } from "@/lib/utils";
 import { istToday } from "@/lib/daily-work";
 import { resolvePlaceOfSupply, expectedInterstate, supplyTypeMismatch } from "@/lib/gst";
@@ -61,7 +62,9 @@ type LineItem = {
   /** the stored item this row corrects */
   row_id?: string;
   /** "" = the dispatch location of the invoice */
-  location_id: string; so_line_id: string; description: string; hsn_code: string;
+  location_id: string; so_line_id: string;
+  /** goods that already left on a challan: product, batch, place and unit are fixed */ challan_line_id?: string; challan?: string; challan_max?: number;
+  description: string; hsn_code: string;
   batch_id: string; batch_number: string; expiry_date: string;
   qty: string; unit_of_measure: string; unit_price: string;
   mrp: string; discount_percent: string; gst_rate: string;
@@ -84,7 +87,7 @@ function blankLine(id: number): LineItem {
 }
 
 export default function SalesInvoicesClient({
-  initialInvoices, customerReceivables, options, orders, mfmsPending, initialOrderId, isAdmin, right,
+  initialInvoices, customerReceivables, options, orders, mfmsPending, initialOrderId, challans, initialChallanIds, isAdmin, right,
 }: {
   initialInvoices: Invoice[];
   customerReceivables: Receivable[];
@@ -93,6 +96,8 @@ export default function SalesInvoicesClient({
   mfmsPending: MfmsDdPending[];
   /** ?order=<id>: open the form with this sales order loaded */
   initialOrderId?: string;
+  /** goods delivered on challans and not invoiced yet; ?challans=<id>,<id> opens the form with them */
+  challans: OpenChallan[]; initialChallanIds?: string[];
   isAdmin: boolean;
   /** may this user edit / cancel / delete invoices (migration 084) */
   right: EntryRight;
@@ -139,6 +144,7 @@ export default function SalesInvoicesClient({
       setStock((m) => ({ ...m, [locId]: rows as unknown as StockRow[] }));
     });
   }
+  const optionsFor = <T extends { id: string }>(rows: T[], only: string | undefined) => (only ? rows.filter((r) => r.id === only) : rows);
   const lineLoc = (l: LineItem) => l.location_id || fromLocation;
 
   function pickCustomer(id: string) {
@@ -197,12 +203,28 @@ export default function SalesInvoicesClient({
       };
     }));
   }
-  // arriving from the order screen with ?order=<id>
+  /* ── goods delivered earlier on challans (migration 088) ── */
+  const fromChallan = lines.some((l) => l.challan_line_id);
+  const openOfParty = challans.filter((c) => c.party_id === cust.id && !c.draft_invoices && !c.lines.every((l) => lines.some((x) => x.challan_line_id === l.id)));
+  function loadChallans(ids: string[]) {
+    const list = challans.filter((c) => ids.includes(c.id));
+    if (!list.length) { toast.error("Nothing is left to invoice on these challans."); return false; }
+    const problem = cannotInvoiceTogether(list);
+    if (problem) { toast.error(problem); return false; }
+    const { header, items } = invoiceItems(list, options.products);
+    pickCustomer(list[0].party_id);
+    setSoId(""); setFromLocation(header);
+    for (const loc of [header, ...items.map((i) => i.location_id)]) if (loc) ensureStock(loc);
+    setLines(items.map((i, k) => ({ ...blankLine(k + 1), ...i, qty: String(i.qty), unit_price: String(i.unit_price), gst_rate: String(i.gst_rate), challan_max: i.qty })));
+    return true;
+  }
+  // arriving from the order screen with ?order=<id>, or from the challans with ?challans=<id>,<id>
   const loadedInitial = useRef(false);
   useEffect(() => {
-    if (loadedInitial.current || !initialOrderId) return;
+    if (loadedInitial.current || (!initialOrderId && !initialChallanIds?.length)) return;
     loadedInitial.current = true;
-    if (orders.some((o) => o.id === initialOrderId)) { setShowPanel(true); loadOrder(initialOrderId); }
+    if (initialChallanIds?.length) { if (loadChallans(initialChallanIds)) setShowPanel(true); return; }
+    if (initialOrderId && orders.some((o) => o.id === initialOrderId)) { setShowPanel(true); loadOrder(initialOrderId); }
     else toast.error("That sales order has nothing left to invoice.");
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [initialOrderId]);
@@ -282,7 +304,7 @@ export default function SalesInvoicesClient({
     for (const loc of [h.from_location, ...e.lines.map((l) => l.location_id)]) if (loc) ensureStock(loc);
     const t = (v: unknown) => (v === null || v === undefined ? "" : String(v));
     setLines(e.lines.map((l, i) => ({
-      id: i + 1, row_id: l.id, product_id: l.product_id, location_id: t(l.location_id), so_line_id: t(l.so_line_id), description: t(l.description),
+      id: i + 1, row_id: l.id, product_id: l.product_id, location_id: t(l.location_id), so_line_id: t(l.so_line_id), challan_line_id: l.challan_line_id ?? undefined, challan: l.challan_line_id ? "delivered earlier" : undefined, description: t(l.description),
       hsn_code: t(l.hsn_code), batch_id: t(l.batch_id), batch_number: t(l.batch_number), expiry_date: t(l.expiry_date), qty: t(l.qty),
       unit_of_measure: l.unit_of_measure, unit_price: t(l.unit_price), mrp: t(l.mrp), discount_percent: t(l.discount_percent), gst_rate: t(l.gst_rate),
     })));
@@ -403,7 +425,7 @@ export default function SalesInvoicesClient({
     if (!edit.apply(fd)) return;
     fd.set("lines", JSON.stringify(lines.map(l => ({
       id: l.row_id,
-      product_id: l.product_id, location_id: l.location_id || undefined, so_line_id: l.so_line_id || undefined,
+      product_id: l.product_id, location_id: l.location_id || undefined, so_line_id: l.so_line_id || undefined, challan_line_id: l.challan_line_id,
       description: l.description, hsn_code: l.hsn_code,
       batch_id: l.batch_id || undefined, batch_number: l.batch_number, expiry_date: l.expiry_date,
       qty: parseFloat(l.qty) || 0, unit_of_measure: l.unit_of_measure,
@@ -740,12 +762,18 @@ export default function SalesInvoicesClient({
                   <label className="form-label">Bill to (customer)</label>
                   <select name="customer_id" value={cust.id} onChange={e => pickCustomer(e.target.value)}
                     className="w-full border border-surface-border rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-leaf-600">
-                    <option value="">Walk-in / cash customer (type the name below)</option>
-                    {options.customers.map(c => (
+                    {!fromChallan && <option value="">Walk-in / cash customer (type the name below)</option>}
+                    {optionsFor(options.customers, fromChallan ? cust.id : undefined).map(c => (
                       <option key={c.id} value={c.id}>{c.name}{c.gstin ? ` · ${c.gstin}` : ""}{c.fertAuthorization ? ` · ${c.fertAuthorization}` : ""}</option>
                     ))}
                   </select>
                 </div>
+                {cust.id && !edit.entry && openOfParty.length > 0 && (
+                  <div className="col-span-2 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900">
+                    <span>{openOfParty.length === 1 ? "A challan" : `${openOfParty.length} ${fromChallan ? "more " : ""}challans`} of this party {openOfParty.length === 1 ? "is" : "are"} not invoiced yet. Those goods have already left the stock.</span>
+                    <button type="button" className="font-medium underline" onClick={() => loadChallans(challans.filter((c) => c.party_id === cust.id && !c.draft_invoices).map((c) => c.id))}>Invoice {fromChallan ? "all of them" : "them here"}</button>
+                  </div>
+                )}
                 {cust.id && <div className="col-span-2"><CreditNotice partyId={cust.id} amount={totals.total} saleType={saleType} what="invoice"
                   booked={edit.posted && old?.customer_id === cust.id && old?.sale_type !== "CASH" ? Number(old?.net_receivable ?? 0) : 0} /></div>}
                 <div>
@@ -782,8 +810,8 @@ export default function SalesInvoicesClient({
                   <label className="form-label">Dispatch from *</label>
                   <select name="from_location" required value={fromLocation} onChange={e => pickLocation(e.target.value)}
                     className="w-full border border-surface-border rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-leaf-600">
-                    <option value="">Choose the godown / C&amp;F depot…</option>
-                    {options.locations.map(l => (
+                    {!fromChallan && <option value="">Choose the godown / C&amp;F depot…</option>}
+                    {optionsFor(options.locations, fromChallan ? fromLocation : undefined).map(l => (
                       <option key={l.id} value={l.id}>{l.name}{l.code ? ` (${l.code})` : ""}{l.isCf ? " · C&F depot (direct dispatch)" : ""}</option>
                     ))}
                   </select>
@@ -857,13 +885,15 @@ export default function SalesInvoicesClient({
                 <div className="space-y-3">
                   {lines.map(l => (
                     <div key={l.id} className="border border-surface-border rounded-lg p-3 bg-surface-subtle space-y-3">
+                      {l.challan_line_id && <p className="text-xs font-medium text-leaf-700">Delivered on challan{l.challan && l.challan_max ? ` ${l.challan}: ${l.challan_max.toLocaleString("en-IN")} ${l.unit_of_measure} to invoice` : ""}. The goods have left the stock already.
+                        {l.challan_max && parseFloat(l.qty) > l.challan_max ? <span className="block text-red-700">More than was delivered.</span> : null}</p>}
                       <div className="grid grid-cols-3 gap-2">
                         <div className="col-span-2">
                           <label className="form-label text-xs">Product *</label>
                           <select value={l.product_id} onChange={e => pickProduct(l.id, e.target.value)} required
                             className="w-full border border-surface-border rounded px-2 py-1.5 text-xs focus:outline-none focus:ring-1 focus:ring-leaf-600">
-                            <option value="">Choose…</option>
-                            {options.products.map(p => <option key={p.id} value={p.id}>{p.name}{p.code ? ` (${p.code})` : ""}</option>)}
+                            {!l.challan_line_id && <option value="">Choose…</option>}
+                            {optionsFor(options.products, l.challan_line_id && l.product_id).map(p => <option key={p.id} value={p.id}>{p.name}{p.code ? ` (${p.code})` : ""}</option>)}
                           </select>
                         </div>
                         <div>
@@ -878,7 +908,7 @@ export default function SalesInvoicesClient({
                             title={location?.isCf ? "A C&F direct dispatch sends every line from the depot" : undefined}
                             className="w-full border border-surface-border rounded px-2 py-1.5 text-xs focus:outline-none focus:ring-1 focus:ring-leaf-600 disabled:opacity-60">
                             {!fromLocation && <option value="">Dispatch location first</option>}
-                            {options.locations.filter(x => location?.isCf ? x.id === fromLocation : !x.isCf).map(x => (
+                            {optionsFor(options.locations, l.challan_line_id && lineLoc(l)).filter(x => location?.isCf ? x.id === fromLocation : !x.isCf).map(x => (
                               <option key={x.id} value={x.id}>{x.name}{x.isRetailCounter ? " (counter)" : ""}</option>
                             ))}
                           </select>
@@ -887,18 +917,18 @@ export default function SalesInvoicesClient({
                           <label className="form-label text-xs">Batch (stock at that location)</label>
                           <select value={l.batch_id} onChange={e => pickBatch(l.id, e.target.value)} disabled={!lineLoc(l) || !l.product_id}
                             className="w-full border border-surface-border rounded px-2 py-1.5 text-xs focus:outline-none focus:ring-1 focus:ring-leaf-600 disabled:opacity-60">
-                            <option value="">{!lineLoc(l) ? "Choose the dispatch location first" : "No batch / choose…"}</option>
-                            {(stock[lineLoc(l)] ?? []).filter(s => s.product_id === l.product_id && s.batch_id).map(s => (
+                            {!(l.challan_line_id && l.batch_id) && <option value="">{!lineLoc(l) ? "Choose the dispatch location first" : "No batch / choose…"}</option>}
+                            {(l.challan_line_id ? [] : stock[lineLoc(l)] ?? []).filter(s => s.product_id === l.product_id && s.batch_id).map(s => (
                               <option key={s.batch_id!} value={s.batch_id!}>
                                 {s.batch_register?.batch_number ?? "batch"} · {Number(s.balance_qty).toLocaleString("en-IN")} available
                                 {s.batch_register?.expiry_date ? ` · exp ${formatDate(s.batch_register.expiry_date)}` : ""}
                               </option>
                             ))}
                             {/* the batch the row has now may be sold out: it is still this invoice's */}
-                            {l.batch_id && !(stock[lineLoc(l)] ?? []).some(s => s.batch_id === l.batch_id) && <option value={l.batch_id}>{l.batch_number || "this invoice's batch"}</option>}
+                            {l.batch_id && (l.challan_line_id || !(stock[lineLoc(l)] ?? []).some(s => s.batch_id === l.batch_id)) && <option value={l.batch_id}>{l.batch_number || "this invoice's batch"}</option>}
                           </select>
                           {(() => {
-                            const held = heldBatches.filter(b => b.batch_id === l.batch_id && l.batch_id).reduce((n, b) => n + Number(b.qty), 0);
+                            const held = heldBatches.filter(b => b.batch_id === l.batch_id && l.batch_id && !l.challan_line_id && !b.challan_line_id).reduce((n, b) => n + Number(b.qty), 0);
                             return held > 0 && <p className="mt-1 text-[11px] text-ink-muted">This invoice already holds {held.toLocaleString("en-IN")} of this batch, on top of what is available.</p>;
                           })()}
                         </div>
@@ -914,7 +944,7 @@ export default function SalesInvoicesClient({
                           <label className="form-label text-xs">UoM</label>
                           <select value={l.unit_of_measure} onChange={e => updateLine(l.id, "unit_of_measure", e.target.value)}
                             className="w-full border border-surface-border rounded px-2 py-1.5 text-xs focus:outline-none focus:ring-1 focus:ring-leaf-600">
-                            {UOM_LIST.map(u => <option key={u}>{u}</option>)}
+                            {(l.challan_line_id ? [l.unit_of_measure] : UOM_LIST).map(u => <option key={u}>{u}</option>)}
                           </select>
                         </div>
                         <div>
@@ -951,7 +981,7 @@ export default function SalesInvoicesClient({
                           return hint ? (
                             <span className="flex items-center gap-1 text-[11px] text-ink-faint">
                               {hint}
-                              {counter && !location?.isCf && p && needsSplit(q, p.unitsPerCase) && lineLoc(l) !== counter.id && (
+                              {counter && !l.challan_line_id && !location?.isCf && p && needsSplit(q, p.unitsPerCase) && lineLoc(l) !== counter.id && (
                                 <button type="button" onClick={() => splitAt(l.id)} title={`Full cases from this line's location, loose units from ${counter.name}`}
                                   className="inline-flex items-center gap-0.5 rounded border border-leaf-200 px-1.5 py-0.5 font-medium text-leaf-700 hover:bg-leaf-50">
                                   <Split className="h-3 w-3" /> Loose from counter

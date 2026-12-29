@@ -7,6 +7,7 @@ import { getUserContext, writeAuditLog } from "./context";
 import type { CreditOver } from "@/lib/credit";
 import { dbErrorMessage } from "@/lib/db-error";
 import type { InvoiceSendInfo } from "@/lib/invoice-send";
+import { paperNo } from "@/lib/sale-challans";
 import { amendEntry, editOf, type EditOf } from "@/lib/entries-server";
 import { computeLine, sumLines, resolveInvoiceType, round2, resolvePlaceOfSupply, supplyTypeMismatch, stateFromGstin } from "@/lib/gst";
 
@@ -15,6 +16,8 @@ const InvLineSchema = z.object({
   id:              z.string().uuid().nullish(),      // the item it corrects (migration 084)
   product_id:      z.string().uuid("Select a product"),
   so_line_id:      z.string().uuid().optional().or(z.literal("")),
+  // goods that already left on a challan (migration 088): the line bills them and moves no stock
+  challan_line_id: z.string().uuid().optional().or(z.literal("")),
   description:     z.string().max(500).optional().or(z.literal("")),
   hsn_code:        z.string().min(1, "HSN required"),
   batch_id:        z.string().uuid().optional().or(z.literal("")),
@@ -179,6 +182,7 @@ async function saveDraftInvoice(ctx: Ctx, h: InvHeader, lines: InvLine[], counte
       return {
         tenant_id: ctx.tenantId, line_no: i + 1,
         so_line_id:      line.so_line_id || null,
+        challan_line_id: line.challan_line_id || null,
         location_id:     line.location_id && line.location_id !== h.from_location ? line.location_id : null,
         product_id:      line.product_id,
         description:     line.description || null,
@@ -567,6 +571,7 @@ export type InvoicePrint = {
   invoice: Record<string, unknown> & { invoice_number: string; invoice_date: string; is_counter_memo: boolean; status: string };
   customer: { name: string; gstin: string | null; address: string | null; phone: string | null; mfmsId: string | null } | null;
   shipTo: { name: string; address: string | null } | null;
+  /** the handwritten challans these goods were delivered on */ challans: string[];
   lines: { line_no: number; product: string; hsn_code: string; batch_number: string | null; expiry_date: string | null;
            location: string | null; qty: number; free_qty: number; unit_of_measure: string; unit_price: number; mrp: number | null;
            discount_amount: number; taxable_amount: number; gst_rate: number; cgst_amount: number; sgst_amount: number;
@@ -582,7 +587,7 @@ export async function getInvoiceForPrint(invoiceId: string): Promise<InvoicePrin
         parties!sales_invoices_customer_id_fkey(gstin, phone, mfms_id),
         sales_invoice_lines(line_no, hsn_code, batch_number, expiry_date, qty, free_qty, unit_of_measure, unit_price, mrp,
                             discount_amount, taxable_amount, gst_rate, cgst_amount, sgst_amount, igst_amount, line_total,
-                            products(name), locations(name))`)
+                            products(name), locations(name), sale_challan_lines(sale_challans(manual_no, book_no, challan_date)))`)
       .eq("id", invoiceId).eq("tenant_id", ctx.tenantId).maybeSingle(),
     supabase.from("organisations").select("legal_name, trade_name, gstin, address, state_code, fertilizer_licence_no, fms_dealer_id")
       .eq("id", ctx.organisationId).maybeSingle(),
@@ -608,6 +613,8 @@ export async function getInvoiceForPrint(invoiceId: string): Promise<InvoicePrin
     customer: p ? { name: bs.bill_to_name ?? "", gstin: i.customer_gstin ?? p.gstin ?? null, address: bs.bill_to_address ?? null,
                     phone: i.customer_phone ?? p.phone ?? null, mfmsId: p.mfms_id ?? null }
               : (i.customer_name ? { name: i.customer_name, gstin: i.customer_gstin, address: i.customer_address, phone: i.customer_phone, mfmsId: null } : null),
+    challans: Array.from(new Set(((i.sales_invoice_lines ?? []) as any[]).map((l) => l.sale_challan_lines?.sale_challans).filter(Boolean)
+      .sort((a, b) => a.challan_date.localeCompare(b.challan_date)).map((c) => `${paperNo(c)} dated ${c.challan_date.split("-").reverse().join("-")}`))),
     lines: ((i.sales_invoice_lines ?? []) as any[]).sort((a, b) => a.line_no - b.line_no).map((l) => ({
       line_no: l.line_no, product: l.products?.name ?? "", hsn_code: l.hsn_code, batch_number: l.batch_number, expiry_date: l.expiry_date,
       location: l.locations?.name ?? i.locations?.name ?? null, qty: Number(l.qty), free_qty: Number(l.free_qty ?? 0),

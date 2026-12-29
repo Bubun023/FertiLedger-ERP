@@ -43,7 +43,7 @@ export const TYPES: Record<string, Record<string, string>> = {
   },
   "Stock and transport": {
     batch_register: "Batch", stock_adjustments: "Stock adjustment", stock_transfers: "Stock transfer", stock_journals: "Stock journal",
-    delivery_challans: "Delivery challan", gate_passes: "Gate pass", agri_physical_counts: "Physical count", cf_claims: "C&F claim",
+    sale_challans: "Delivery on challan", delivery_challans: "Delivery challan", gate_passes: "Gate pass", agri_physical_counts: "Physical count", cf_claims: "C&F claim",
     cf_receipt_acks: "C&F receipt", cf_stock_confirmations: "C&F stock count", cf_monthly_statements: "C&F monthly statement",
   },
   Accounting: {
@@ -66,7 +66,7 @@ export const TYPES: Record<string, Record<string, string>> = {
 const TYPE_LABEL: Record<string, string> = Object.assign({}, ...Object.values(TYPES), {
   sales_invoice_lines: "Item", sales_order_lines: "Item", sales_quotation_lines: "Item", purchase_invoice_lines: "Item", purchase_order_lines: "Item",
   purchase_request_lines: "Item", purchase_return_lines: "Item", credit_note_lines: "Item", sales_return_request_lines: "Item",
-  delivery_challan_lines: "Item", delivery_challan_items: "Item", stock_transfer_items: "Item", memo_purchase_lines: "Item", memo_settlement_lines: "Item",
+  sale_challan_lines: "Item", sale_challan_returns: "Goods came back", delivery_challan_lines: "Item", delivery_challan_items: "Item", stock_transfer_items: "Item", memo_purchase_lines: "Item", memo_settlement_lines: "Item",
   stock_journal_lines: "Item", company_allocation_lines: "Item", company_scheme_products: "Product", journal_voucher_lines: "Ledger line",
   receipt_allocations: "Set against invoice",
 });

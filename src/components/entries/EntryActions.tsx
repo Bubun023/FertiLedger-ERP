@@ -18,6 +18,7 @@ const WHAT_CANCEL: Partial<Record<EntryType, string>> = {
   stock_transfers: "The goods are back at the place they were sent from, and a transit loss is taken out of the accounts. Not possible once the receiving place has used them.",
   stock_adjustments: "The stock is as it was before, and the loss or gain leaves the accounts.",
   stock_journals: "What went out comes back and what came in leaves the stock. Not possible once the incoming goods are sold or moved on.",
+  sale_challans: "The goods come back into stock where they left from. Not possible once a part is invoiced or came back: use Goods came back for what was returned.",
   delivery_challans: "A challan moves no stock, so nothing else changes.",
   gate_passes: "The goods and their document do not change; a new pass can be issued for the document.",
   cf_claims: "A claim books no money: a credit note or receipt already entered for it in Accounting stays.",

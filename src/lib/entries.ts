@@ -16,6 +16,7 @@ export const ENTRY_TYPES = [
   { type: "stock_transfers",   name: "Stock transfers",                  one: "transfer",         edit: true,  group: "Stock and transport" },
   { type: "stock_adjustments", name: "Stock adjustments",                one: "adjustment",       edit: true,  group: "Stock and transport" },
   { type: "stock_journals",    name: "Stock journals",                   one: "stock journal",    edit: true,  group: "Stock and transport" },
+  { type: "sale_challans",     name: "Deliveries on challan",            one: "challan",          edit: true,  group: "Stock and transport" },
   { type: "delivery_challans", name: "Delivery challans",                one: "challan",          edit: true,  group: "Stock and transport" },
   { type: "gate_passes",       name: "Gate passes",                      one: "gate pass",        edit: true,  group: "Stock and transport", keep: true },
   { type: "cf_claims",         name: "C&F claims",                       one: "claim",            edit: true,  group: "Stock and transport", keep: true },

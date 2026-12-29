@@ -178,6 +178,7 @@ export async function seedSystemAccounts() {
     // Assets
     { code: '1001', name: 'Cash in Hand',           type: 'ASSET',     group: 'Current Assets',  ctrl: 'CASH'     },
     { code: '1002', name: 'Bank Account',            type: 'ASSET',     group: 'Current Assets',  ctrl: 'BANK'     },
+    { code: '1025', name: 'Goods Delivered - Not Invoiced', type: 'ASSET', group: 'Current Assets', ctrl: null },
     { code: '1003', name: 'Cheques in Hand',         type: 'ASSET',     group: 'Current Assets',  ctrl: null       },
     { code: '1010', name: 'Sundry Debtors',          type: 'ASSET',     group: 'Current Assets',  ctrl: 'DEBTOR'   },
     { code: '1020', name: 'Stock in Hand',           type: 'ASSET',     group: 'Current Assets',  ctrl: 'STOCK'    },

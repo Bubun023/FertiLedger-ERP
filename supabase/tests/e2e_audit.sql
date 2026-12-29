@@ -48,7 +48,7 @@ SELECT ta_is('tables with tenant_id that are not recorded', (
     JOIN information_schema.tables t ON t.table_schema = c.table_schema AND t.table_name = c.table_name AND t.table_type = 'BASE TABLE'
    WHERE c.table_schema = 'public' AND c.column_name = 'tenant_id'
      AND NOT EXISTS (SELECT 1 FROM pg_trigger g WHERE g.tgrelid = ('public.' || quote_ident(c.table_name))::regclass AND g.tgname = 'zz_audit')),
-  'agri_recon_lines audit_logs cf_monthly_statement_lines cf_stock_register credit_excess document_series fms_import_lines gstr2b_items ifms_stock_lines invoice_series kyc_access_log party_change_log stock_ledger');
+  'agri_recon_lines audit_logs cf_monthly_statement_lines cf_stock_register credit_excess document_series fms_import_lines gstr2b_items ifms_stock_lines invoice_series kyc_access_log party_change_log sale_challan_billing stock_ledger');
 
 SET ROLE authenticated;
 -- ── a party: created by one user, changed by another, archived ──

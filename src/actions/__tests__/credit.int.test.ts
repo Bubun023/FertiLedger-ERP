@@ -1,6 +1,7 @@
 // Credit limit at posting (migrations 078, 087) through the real actions.
 import { beforeAll, describe, expect, it } from "vitest";
-import { admin, tag, today, form, mustSucceed, seedStock, licenceCustomer, idByName } from "@/test/int/helpers";
+import { istToday } from "@/lib/daily-work";
+import { admin, tag, form, mustSucceed, seedStock, licenceCustomer, idByName } from "@/test/int/helpers";
 import { actAs, signInAs } from "@/test/int/session";
 import { approveCreditOverride, getCreditExcess, getCreditExcessSales, getCreditHolds, getCreditPositions, loadCreditPosition } from "@/actions/credit";
 import { createSalesInvoice, postSalesInvoice } from "@/actions/sales-invoices";
@@ -8,6 +9,7 @@ import { addParty, getParties } from "@/actions/parties";
 import { getDailyPack } from "@/actions/daily-pack";
 import { isCreditBlock } from "@/lib/credit";
 
+const today = istToday();   // the report counts days in Indian time
 const ids = {} as Record<string, string>;
 let stock: Awaited<ReturnType<typeof seedStock>>;
 async function draft(qty: number, sale_type = "CREDIT", customer_id = ids.customer) {

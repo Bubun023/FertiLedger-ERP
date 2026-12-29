@@ -121,6 +121,9 @@ export default async function DailyPackPage({ searchParams }: { searchParams?: {
         <Section title="Goods sold" note="Net of goods returned." rows={p.goods} rowKey={(g) => `${g.product}|${g.unit}`}
           cols={[{ head: "Product", cell: (g) => g.product, total: "Total" }, { head: "Quantity", num: true, cell: (g) => `${qty(g.qty)} ${g.unit}` },
             { head: "Taxable value", num: true, cell: (g) => inr(g.taxable), total: inr(sumOf(p.goods, (g) => g.taxable)) }]} />
+        <Section title="Goods delivered on challan" note="Out of stock this day, invoiced later. Value at the rate on the challan, without GST." rows={p.challans} rowKey={(c) => c.id} empty="None."
+          cols={[{ head: "Paper no.", fixed: true, cell: (c) => c.paper, total: "Total" }, { head: "Entry", fixed: true, cell: (c) => c.number }, { head: "Party", cell: (c) => c.party }, { head: "Goods", cell: (c) => c.goods },
+            { head: "Invoice", cell: (c) => c.invoices ?? "not yet" }, { head: "Value", num: true, cell: (c) => inr(c.value), total: inr(sumOf(p.challans, (c) => c.value)) }]} />
         <Section title="Purchases" rows={p.purchases} rowKey={(d) => d.key} empty="No purchases." cols={docCols(p.purchases, "Supplier no.")} />
         <Section title="Money received" rows={receipts} rowKey={(m) => m.id} empty="No receipts." cols={moneyCols(receipts, true)}>
           <Split rows={totalsBy(good(receipts), (m) => mode(m.mode), (m) => m.amount)} />

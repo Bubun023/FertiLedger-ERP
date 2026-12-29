@@ -111,6 +111,7 @@ export default async function InvoicePrintPage({ params, searchParams }: { param
                 {shipTo.address && <p>{shipTo.address}</p>}
               </>
             )}
+            {data.challans.length > 0 && <p className="mt-1">Goods delivered on challan no. {data.challans.join(", ")}</p>}
             {s("cf_delivery_order_ref") && <p>Delivery order: {s("cf_delivery_order_ref")} · withdrawal {s("cf_withdrawal_req_no")}</p>}
           </div>
         </section>

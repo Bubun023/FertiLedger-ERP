@@ -240,6 +240,6 @@ SELECT set_config('request.jwt.claim.sub', :UV, false);
 SELECT t86_fails('a viewer', $$SELECT cancel_entry('cf_claims', t86_cl('CFC-00002'), 'Not wanted')$$, 'do not have the right');
 SELECT set_config('request.jwt.claim.sub', :U, false);
 SELECT save_entry_rights(:US, '{"licences":{"edit":true},"gate_passes":{"cancel":true},"cf_claims":{"edit":true},"sales_return_requests":{"cancel":true}}');
-SELECT t86_eq('23 kinds of entry', (SELECT count(*) FROM jsonb_object_keys(my_entry_rights())), 23);
+SELECT t86_eq('24 kinds of entry', (SELECT count(*) FROM jsonb_object_keys(my_entry_rights())), 24);
 SELECT t86_eq('no gap in the audit log', (SELECT count(*) FROM audit_logs WHERE reason LIKE 'Details could not be recorded%' AND tenant_id = :T), 0);
 RESET ROLE;

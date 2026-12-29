@@ -56,6 +56,8 @@ export const STANDARD_TASKS: { name: string; description: string; recurrence: Re
 export const CHECKLIST: { item: string; label: string; href: string; tab?: "mfms" | "orders" | "tasks"; urgent?: boolean }[] = [
   { item: "ORDERS_OVERDUE",     label: "Orders past their date, not invoiced or carried over", href: "/daily?tab=orders", tab: "orders", urgent: true },
   { item: "ORDER_TASKS",        label: "Order tasks due today or late",                        href: "/daily?tab=tasks",  tab: "tasks",  urgent: true },
+  { item: "CHALLANS_TO_INVOICE", label: "Goods delivered on challan, not invoiced yet",       href: "/sales/challans", urgent: true },
+  { item: "DRAFT_CHALLANS",     label: "Challans entered but not taken out of stock",          href: "/sales/challans?tab=drafts", urgent: true },
   { item: "MFMS_DD",            label: "Fertilizer invoices without an MFMS DD number",        href: "/daily?tab=mfms",   tab: "mfms",   urgent: true },
   { item: "MFMS_RECEIPT",       label: "Dealer sales waiting for the MFMS receipt",            href: "/daily?tab=mfms",   tab: "mfms" },
   { item: "PURCHASE_REQUESTS",  label: "Purchase requests waiting for approval",               href: "/purchases/requests", urgent: true },

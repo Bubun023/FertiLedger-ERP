@@ -74,7 +74,7 @@ describe("party statement", () => {
 describe("account ledger", () => {
   it("running balance ends at the account's balance in the books", async () => {
     const acct = (await getAccountOptions()).find((a) => a.code === "1020")!;
-    const { rows } = ok(await getAccountLedger(acct.id, "2000-01-01", today));
+    const { rows } = ok(await getAccountLedger(acct.id, "2000-01-01", tomorrow));
     expect(r2(rows.at(-1)!.running_balance)).toBe(await glBalance("1020"));
     expect(rows.every((r, i) => i === 0 || r.seq > rows[i - 1].seq)).toBe(true);
   });

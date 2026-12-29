@@ -4,6 +4,7 @@
 import { createClient } from "@/lib/supabase/server";
 import { dayBefore, goodsSold, packDate, saleDocs, type PackDoc, type PackGoods } from "@/lib/daily-pack";
 import { istToday } from "@/lib/daily-work";
+import { paperNo } from "@/lib/sale-challans";
 import { getUserContext } from "./context";
 import { getChequeDiary, type ChequeRow } from "./cheques";
 import { getCreditExcess, getCreditExcessSales, getCreditHolds, type CreditHold } from "./credit";
@@ -16,6 +17,7 @@ export type PackCash = { code: string; name: string; opening: number; in: number
 export type DailyPack = {
   date: string; today: string; company: string;
   orders: { id: string; number: string; party: string; status: string; amount: number }[];
+  /** goods that left on a challan this day; their invoice comes later */ challans: { id: string; paper: string; number: string; party: string; goods: string; value: number; invoices: string | null }[];
   sales: PackDoc[]; goods: PackGoods[]; purchases: PackDoc[]; money: PackMoney[]; cash: PackCash[];
   others: { number: string; description: string; amount: number }[];
   drafts: { label: string; numbers: string[] }[];
@@ -50,7 +52,7 @@ export async function getDailyPack(wanted?: string): Promise<DailyPack> {
     supabase.from(table).select(`id, ${no}`).eq("tenant_id", T).eq("organisation_id", O).eq("status", "DRAFT").eq(day, date).order(no).order("id").range(a, b));
 
   const [org, orders, lines, types, purchases, money, accounts, closing, opening, moves, book, dSales, dFarmer, dPurchases, dMoney,
-         checklist, due, tasks, cheques, credit, mfms, excess, excessSales] = await Promise.all([
+         checklist, due, tasks, cheques, credit, mfms, excess, excessSales, challans, challanLines, dChallans] = await Promise.all([
     supabase.from("organisations").select("legal_name, trade_name").eq("id", O).maybeSingle(),
     all<{ id: string; order_number: string; status: string; total_amount: number; customer_name: string | null; parties: Named }>("Orders", (a, b) =>
       supabase.from("sales_orders").select("id, order_number, status, total_amount, customer_name, parties!sales_orders_customer_id_fkey(name, display_name)")
@@ -84,6 +86,12 @@ export async function getDailyPack(wanted?: string): Promise<DailyPack> {
     drafts("sales_invoices", "invoice_number", "invoice_date"), drafts("farmer_sales", "sale_number", "sale_date"),
     drafts("purchase_invoices", "invoice_number", "invoice_date"), drafts("payment_receipts", "receipt_no", "receipt_date"),
     getDailyChecklist(), getOrdersDue(), getOrderTasks(), getChequeDiary(), getCreditHolds(), getMfmsPending(), getCreditExcess(date), getCreditExcessSales(date, date),
+    all<{ id: string; challan_no: string; book_no: string | null; manual_no: string; party_name: string; invoices: string | null }>("Challans", (a, b) =>
+      supabase.from("vw_sale_challans").select("id, challan_no, book_no, manual_no, party_name, invoices").eq("organisation_id", O).eq("status", "POSTED").eq("challan_date", date).order("challan_no").order("id").range(a, b)),
+    all<{ challan_id: string; qty: number; unit_of_measure: string; unit_rate: number }>("Challan items", (a, b) =>
+      supabase.from("sale_challan_lines").select("id, challan_id, qty, unit_of_measure, unit_rate, products(name), sale_challans!inner(challan_date, status, organisation_id)")
+        .eq("sale_challans.organisation_id", O).eq("sale_challans.status", "POSTED").eq("sale_challans.challan_date", date).order("challan_id").order("line_no").range(a, b)),
+    drafts("sale_challans", "challan_no", "challan_date"),
   ]);
   if (org.error) throw new Error(org.error.message);
 
@@ -99,6 +107,9 @@ export async function getDailyPack(wanted?: string): Promise<DailyPack> {
     date, today, company: org.data?.trade_name || org.data?.legal_name || "",
     orders: orders.map((o) => ({ id: o.id, number: o.order_number, party: nameOf(o.parties, o.customer_name), status: o.status, amount: Number(o.total_amount) })),
     sales: saleDocs(lines, new Map(types.map((t) => [t.invoice_number, t.sale_type]))),
+    challans: challans.map((c) => { const mine = challanLines.filter((l) => l.challan_id === c.id);
+      return { id: c.id, paper: paperNo(c), number: c.challan_no, party: c.party_name, invoices: c.invoices, value: Math.round(mine.reduce((t, l) => t + Number(l.qty) * Number(l.unit_rate), 0) * 100) / 100,
+        goods: mine.map((l) => `${Number(l.qty)} ${l.unit_of_measure} ${(l as unknown as { products: { name: string } | null }).products?.name ?? ""}`).join(", ") }; }),
     goods: goodsSold(lines),
     purchases: purchases.map((p) => ({ key: `${p.doc_type}|${p.id}`, type: PURCHASE_LABEL[p.doc_type] ?? "Purchase invoice", number: p.invoice_number, ref: p.supplier_invoice_no,
       party: p.supplier_name, taxable: Number(p.taxable_amount), gst: Number(p.total_gst_amount), total: Number(p.total_payable) })),
@@ -111,6 +122,7 @@ export async function getDailyPack(wanted?: string): Promise<DailyPack> {
     cash, excess, excessSales,
     others: book.map((b) => ({ number: b.ref_no, description: b.description ?? "", amount: Number(b.debit_amount) })),
     drafts: [
+      { label: "Challans", numbers: dChallans.map((d) => d.challan_no) },
       { label: "Sales invoices", numbers: dSales.map((d) => d.invoice_number) }, { label: "Farmer sales", numbers: dFarmer.map((d) => d.sale_number) },
       { label: "Purchase invoices", numbers: dPurchases.map((d) => d.invoice_number) }, { label: "Receipts and payments", numbers: dMoney.map((d) => d.receipt_no) },
     ].filter((d) => d.numbers.length),

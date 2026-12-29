@@ -17,6 +17,7 @@ import {
   Unlock,
   Split,
   ReceiptText,
+  PackageCheck,
 } from "lucide-react";
 import { formatDate, formatCurrency } from "@/lib/utils";
 import type { FormLookups } from "@/actions/lookups";
@@ -518,6 +519,10 @@ export default function SalesOrdersClient({
                             <Link href={`/sales/invoices?order=${order.id}`} title="Make a tax invoice from this order"
                               className="flex items-center gap-1 rounded px-2 py-1 text-xs font-medium text-navy-950 hover:bg-surface-subtle border border-surface-border">
                               <ReceiptText className="h-3.5 w-3.5" /> Invoice
+                            </Link>
+                            <Link href={`/sales/challans?order=${order.id}`} title="Deliver on a handwritten challan, invoice later"
+                              className="flex items-center gap-1 rounded px-2 py-1 text-xs font-medium text-navy-950 hover:bg-surface-subtle border border-surface-border">
+                              <PackageCheck className="h-3.5 w-3.5" /> Challan
                             </Link>
                             {reserved + 1e-9 < pending && (
                               <button onClick={() => handleReserve(order.id, false)} disabled={isPending} title="Reserve what is short, if stock has come in"
