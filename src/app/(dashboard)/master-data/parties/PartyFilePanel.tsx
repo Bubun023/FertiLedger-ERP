@@ -11,7 +11,7 @@ import { KYC_DOC_ACCEPT, KYC_DOC_MAX_BYTES } from "@/lib/kyc-document-types";
 import { PARTY_DOC_LABEL, PARTY_DOC_TYPES, type PartyDocType } from "@/lib/party-documents";
 
 const show = (v: unknown) => (v == null || v === "" ? "blank" : v === true ? "yes" : v === false ? "no" : String(v));
-const FIELD: Record<string, string> = { name: "Concern name", addr_village: "AT", gstin: "GSTIN", pan: "PAN", mfms_id: "MFMS ID",
+const FIELD: Record<string, string> = { name: "Concern name", addr_village: "AT", gstin: "GSTIN", pan: "PAN", mfms_id: "FMS ID", mfms_id_retail: "FMS ID (retail)",
                                         approval_status: "Approval", is_active: "Active", loa_applicable: "LOA applicable" };
 const fieldLabel = (k: string) => FIELD[k] ?? (k.charAt(0).toUpperCase() + k.slice(1)).replace(/_/g, " ").replace(/^Gst /, "GST ");
 const when = (iso: string) => new Date(iso).toLocaleString("en-IN", { timeZone: "Asia/Kolkata", dateStyle: "medium", timeStyle: "short" });

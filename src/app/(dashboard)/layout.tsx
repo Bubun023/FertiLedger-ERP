@@ -4,7 +4,6 @@ import { redirect } from "next/navigation";
 import AppShell from "@/components/layout/AppShell";
 import { getUserContext } from "@/actions/context";
 import { signOutAction } from "@/actions/auth";
-import { roleLabel } from "@/lib/invite-email";
 
 export const metadata: Metadata = {
   title: { template: "%s — FertiLedger ERP", default: "FertiLedger ERP" },
@@ -54,7 +53,7 @@ export default async function DashboardLayout({
 
   const { data: profile } = await supabase.from("user_profiles").select("full_name").eq("id", user.id).maybeSingle();
   return (
-    <AppShell userName={profile?.full_name?.trim() || user.email || "User"} userRole={ctx.roleName ? roleLabel(ctx.roleName) : ""}>
+    <AppShell userName={profile?.full_name?.trim() || user.email || "User"} role={ctx.roleName}>
       {children}
     </AppShell>
   );

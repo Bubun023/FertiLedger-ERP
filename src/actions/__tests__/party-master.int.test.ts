@@ -75,6 +75,30 @@ describe("party master (071)", () => {
     expect(after.display_name).toBe(`Ramesh Ghosh(${name}) - ${MFMS}`);
   });
 
+  it("one shop: wholesale and retail fertilizer licence, seed licence; the form derives the older columns (090)", async () => {
+    actAs("admin");
+    const name = `Both Ways ${tag}`;
+    const MFMS2 = String(2000000 + (Date.now() % 7000000));
+    const [W, R, S] = [`F${n5(11)}`, `F${n5(12)}`, `S${n5(13)}`];
+    const lic = (pre: string, no: string) => ({ [`${pre}_number`]: no, [`${pre}_issue_date`]: "2024-04-01", [`${pre}_expiry_date`]: "2029-03-31" });
+    const f = (extra: Record<string, string>) => { const fd = form({ name, buyer_kind: "SHOP", mfms_wholesale: MFMS, mfms_retail: MFMS2, ...extra }); fd.delete("party_type"); return fd; };
+    expect((await addParty({}, f({}))).fieldErrors?.shop).toBeTruthy();
+    expect(await addParty({}, f({ ...lic("loa_fertw", W), ...lic("loa_fertr", R), ...lic("loa_seed", S), loa_fertw_verified: "true" }))).toMatchObject({ success: true });
+    const get = async () => (await getParties()).find((x) => x.name === name)!;
+    const p = await get();
+    expect(p.display_name).toBe(`${name} - ${MFMS}/${MFMS2}, ${S}`);
+    expect(p).toMatchObject({ mfms_id: MFMS, mfms_id_retail: MFMS2 });
+    expect(p).toMatchObject({ party_type: "CUSTOMER", fert_authorization: "WHOLESALE_RETAIL", is_wholesaler_licensed: true, is_retailer_licensed: true, loa_applicable: true, verification_mode: "LOA" });
+    expect(Object.fromEntries(p.loas.map((l) => [l.licence_number, `${l.loa_level} ${l.verification_status}`])))
+      .toEqual({ [W]: "WHOLESALE VERIFIED", [R]: "RETAIL UNVERIFIED", [S]: "null UNVERIFIED" });
+    // the same number twice is a mistake; "papers not received" is refused while a number is on file
+    expect((await updateParty(p.id, {}, f({ ...lic("loa_fertw", W), ...lic("loa_fertr", W) }))).fieldErrors?.loa_fertr_number).toBeTruthy();
+    expect((await get()).loas).toHaveLength(3);
+    expect((await updateParty(p.id, {}, f({ is_retailer_licensed: "true", no_licence: "PENDING" }))).error).toMatch(/licence number on file/);
+    expect(await updateParty(p.id, {}, f({ is_retailer_licensed: "true", no_licence: "AADHAAR_PAN" }))).toMatchObject({ success: true });
+    expect(await get()).toMatchObject({ loas: [], loa_applicable: false, fert_authorization: "RETAILER", verification_mode: "AADHAAR_PAN" });
+  });
+
   it("refuses a wrong LOA number before saving anything", async () => {
     actAs("sales");
     const r = await addParty({}, form({

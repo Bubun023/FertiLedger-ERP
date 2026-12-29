@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { cn } from "@/lib/utils";
+import { roleLabel, showInMenu } from "@/lib/roles";
 import { LayoutDashboard, Users, Package, Warehouse, FileCheck, ShoppingCart, Truck, ReceiptText, FileText, ArrowLeftRight, ClipboardList, BookOpen, CreditCard, Building2, PiggyBank, BarChart3, ScrollText, RefreshCcw, Settings, Shield, FileSearch, ChevronDown, ChevronRight, Sprout, Boxes, FilePlus2, Banknote, Calculator, AlertCircle, Upload, PackageCheck, CalendarCheck, AlertOctagon, Network, Undo2, Fingerprint, Store, Gauge, ListChecks, Activity, X } from "lucide-react";
 import { useState } from "react";
 
@@ -237,7 +238,7 @@ function NavGroup({
 }
 
 // ─── Sidebar ───────────────────────────────────────────────────────────────
-export default function Sidebar({ open, onClose, userName, userRole }: { open: boolean; onClose: () => void; userName: string; userRole: string }) {
+export default function Sidebar({ open, onClose, userName, role }: { open: boolean; onClose: () => void; userName: string; role: string | null }) {
   const pathname = usePathname();
 
   return (
@@ -284,7 +285,7 @@ export default function Sidebar({ open, onClose, userName, userRole }: { open: b
         className="flex-1 overflow-y-auto px-3 py-3 space-y-0.5"
         aria-label="Main navigation"
       >
-        {NAV_GROUPS.map((group) => (
+        {NAV_GROUPS.map((g) => ({ ...g, items: g.items.filter((i) => showInMenu(role, g.label, i.href)) })).filter((g) => g.items.length > 0).map((group) => (
           <NavGroup key={group.label} group={group} pathname={pathname} />
         ))}
       </nav>
@@ -297,7 +298,7 @@ export default function Sidebar({ open, onClose, userName, userRole }: { open: b
           </div>
           <div className="min-w-0 flex-1">
             <div className="text-xs font-medium text-white truncate">{userName}</div>
-            <div className="text-2xs text-navy-400 truncate">{userRole}</div>
+            <div className="text-2xs text-navy-400 truncate">{roleLabel(role)}</div>
           </div>
         </div>
       </div>

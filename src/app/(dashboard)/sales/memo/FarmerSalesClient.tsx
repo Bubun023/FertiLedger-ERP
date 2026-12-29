@@ -8,6 +8,7 @@ import { approveAcrOverride, checkAcr, type AcrStatus } from "@/actions/acr";
 import { formatCurrency, formatDate, cn } from "@/lib/utils";
 import type { FormLookups } from "@/actions/lookups";
 import LookupSelect, { locationOptions, productOptions } from "@/components/forms/LookupSelect";
+import { useDraftsOnly } from "@/components/layout/StaffRole";
 
 type FarmerSale = {
   id: string; sale_number: string; sale_date: string; status: string;
@@ -35,6 +36,7 @@ const GST_RATES = ["0","5","12","18","28"];
 const UOM_LIST = ["BAG","KG","LTR","ML","NOS","BOX","TON","MT","QTL","PKT"];
 
 export default function FarmerSalesClient({ initialSales, lookups }: { initialSales: FarmerSale[]; lookups: FormLookups }) {
+  const draftsOnly = useDraftsOnly();
   const [sales, setSales] = useState(initialSales);
   const [statusFilter, setStatusFilter] = useState("ALL");
   const [search, setSearch] = useState("");
@@ -234,7 +236,7 @@ export default function FarmerSalesClient({ initialSales, lookups }: { initialSa
                   </td>
                   <td><span className={cn("badge text-xs", STATUS_CLASS[s.status] ?? "badge")}>{s.status.replace("_", " ")}</span></td>
                   <td>
-                    {(s.status === "POS_PENDING" || s.status === "POS_RECORDED") && (
+                    {(s.status === "POS_PENDING" || s.status === "POS_RECORDED") && !draftsOnly && (
                       <button onClick={() => handlePost(s.id, s.sale_number)} disabled={isPending}
                         className="text-xs px-2 py-1 bg-leaf-700 text-white rounded hover:bg-leaf-700/90 disabled:opacity-50">
                         Post

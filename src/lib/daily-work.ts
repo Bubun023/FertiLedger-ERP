@@ -1,5 +1,5 @@
 // Shared by the Daily Work screen and its actions (migration 075).
-export const DAILY_TABS = ["checklist", "mfms", "orders", "tasks", "export"] as const;
+export const DAILY_TABS = ["checklist", "drafts", "mfms", "orders", "tasks", "export"] as const;
 export type DailyTab = (typeof DAILY_TABS)[number];
 export type Recurrence = "DAILY" | "WEEKLY" | "MONTHLY" | "QUARTERLY" | "ONCE";
 export type TaskPriority = "CRITICAL" | "HIGH" | "MEDIUM" | "LOW";
@@ -53,8 +53,27 @@ export const STANDARD_TASKS: { name: string; description: string; recurrence: Re
   { name: "Bank resolution submitted to admin",     description: "",                                      recurrence: "MONTHLY", priority: "HIGH",   tag: "COMPLIANCE" },
 ];
 
-export const CHECKLIST: { item: string; label: string; href: string; tab?: "mfms" | "orders" | "tasks"; urgent?: boolean }[] = [
+/** Where each kind of draft is checked and posted (rpt_open_drafts). */
+export const DRAFT_KINDS: Record<string, { name: string; href: string }> = {
+  sales_invoices:    { name: "Sales invoice",     href: "/sales/invoices" },
+  sales_orders:      { name: "Sales order",       href: "/sales/orders" },
+  sales_quotations:  { name: "Quotation",         href: "/sales/quotations" },
+  farmer_sales:      { name: "Farmer sale",       href: "/sales/memo" },
+  credit_notes:      { name: "Credit note",       href: "/sales/credit-notes" },
+  sale_challans:     { name: "Challan",           href: "/sales/challans?tab=drafts" },
+  payment_receipts:  { name: "Receipt / payment", href: "/accounting/receipts" },
+  journal_vouchers:  { name: "Journal voucher",   href: "/accounting/vouchers" },
+  purchase_invoices: { name: "Purchase invoice",  href: "/purchases/invoices" },
+  purchase_orders:   { name: "Purchase order",    href: "/purchases/orders" },
+  memo_purchases:    { name: "Memo purchase",     href: "/purchases/memo" },
+  purchase_returns:  { name: "Debit note",        href: "/purchases/returns" },
+  stock_transfers:   { name: "Stock transfer",    href: "/logistics/transfers" },
+  delivery_challans: { name: "Delivery challan",  href: "/logistics/challans" },
+};
+
+export const CHECKLIST: { item: string; label: string; href: string; tab?: "drafts" | "mfms" | "orders" | "tasks"; urgent?: boolean }[] = [
   { item: "ORDERS_OVERDUE",     label: "Orders past their date, not invoiced or carried over", href: "/daily?tab=orders", tab: "orders", urgent: true },
+  { item: "STAFF_DRAFTS",       label: "Drafts of CO-2 / DO-2 to check and post",               href: "/daily?tab=drafts", tab: "drafts", urgent: true },
   { item: "ORDER_TASKS",        label: "Order tasks due today or late",                        href: "/daily?tab=tasks",  tab: "tasks",  urgent: true },
   { item: "CHALLANS_TO_INVOICE", label: "Goods delivered on challan, not invoiced yet",       href: "/sales/challans", urgent: true },
   { item: "DRAFT_CHALLANS",     label: "Challans entered but not taken out of stock",          href: "/sales/challans?tab=drafts", urgent: true },

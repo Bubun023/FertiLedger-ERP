@@ -7,6 +7,7 @@ import { toast } from "sonner";
 import type { FormLookups } from "@/actions/lookups";
 import type { OrderToInvoice } from "@/actions/sales-invoices";
 import { approveSaleChallan, postSaleChallan, returnChallanGoods, saveSaleChallan, type SaleChallanInput } from "@/actions/sale-challans";
+import { useDraftsOnly } from "@/components/layout/StaffRole";
 import { getStockBalance } from "@/actions/stock-ledger";
 import { EditBanner, correctedToast, type EntryEdit } from "@/components/entries/useEntryEdit";
 import LookupSelect, { keepOptions, locationOptions, partyOptions, productOptions } from "@/components/forms/LookupSelect";
@@ -60,6 +61,7 @@ const s = (v: unknown) => (v === null || v === undefined ? "" : String(v));
 export function ChallanForm({ lookups, orders, waiting, edit, admin, initialOrder, onClose }: {
   lookups: FormLookups; orders: OrderToInvoice[]; /** party id -> value delivered and not invoiced */ waiting: Map<string, number>; edit: EntryEdit; admin: boolean; initialOrder?: OrderToInvoice; onClose: () => void;
 }) {
+  const draftsOnly = useDraftsOnly();
   const router = useRouter();
   const [pending, start] = useTransition();
   const old = edit.entry?.header;
@@ -133,11 +135,11 @@ export function ChallanForm({ lookups, orders, waiting, edit, admin, initialOrde
       <input id={`ch-${key}`} maxLength={max} value={f[key]} placeholder={extra?.placeholder} onChange={(e) => setF({ ...f, [key]: e.target.value })} className={`input w-full${extra?.upper ? " uppercase placeholder:normal-case" : ""}`} /></div>);
 
   return (
-    <Panel title={edit.entry ? `Correct ${edit.entry.number}` : "New challan"} sub="Copy it from the paper challan. The invoice follows later." onClose={onClose} onSubmit={() => save(true)} footer={<>
+    <Panel title={edit.entry ? `Correct ${edit.entry.number}` : "New challan"} sub="Copy it from the paper challan. The invoice follows later." onClose={onClose} onSubmit={() => save(!draftsOnly || !!edit.entry)} footer={<>
       <span className="mr-auto text-sm text-ink-muted">About <b className="text-ink">{formatCurrency(value)}</b> with GST</span>
       <button type="button" onClick={onClose} className="btn btn-secondary">Close</button>
-      {!edit.entry && <button type="button" disabled={pending} onClick={() => save(false)} className="btn btn-secondary disabled:opacity-50">Save draft</button>}
-      <button type="submit" disabled={pending} className="btn btn-primary disabled:opacity-50">{pending ? "Saving…" : edit.entry ? "Save correction" : "Save, goods have left"}</button></>}>
+      {!edit.entry && !draftsOnly && <button type="button" disabled={pending} onClick={() => save(false)} className="btn btn-secondary disabled:opacity-50">Save draft</button>}
+      <button type="submit" disabled={pending} className="btn btn-primary disabled:opacity-50">{pending ? "Saving…" : edit.entry ? "Save correction" : draftsOnly ? "Save draft" : "Save, goods have left"}</button></>}>
       <EditBanner edit={edit} effect="the stock follows the corrected quantities" />
       <div className="grid gap-4 sm:grid-cols-3">
         <div><label className="form-label" htmlFor="ch-manual_no">Number on the paper *</label>

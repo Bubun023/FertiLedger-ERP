@@ -1,4 +1,5 @@
 // Shared by the purchase request and purchase order screens and their actions (migration 080).
+import { hasRole } from "./roles";
 export type RequestStatus = "PENDING" | "APPROVED" | "REJECTED" | "CANCELLED" | "CLOSED";
 export type RequestLine = {
   id: string; product_id: string; product: string; uom: string; qty: number; est_rate: number | null; note: string | null;
@@ -17,7 +18,7 @@ export type PurchaseRequest = {
 };
 
 /** Mirror save_purchase_request / decide_purchase_request. */
-export const mayRaiseRequest = (role: string | null) => ["SUPER_ADMIN", "BRANCH_ADMIN", "ACCOUNTANT", "STOCK_MANAGER"].includes(role ?? "");
+export const mayRaiseRequest = (role: string | null) => hasRole(role, ["SUPER_ADMIN", "BRANCH_ADMIN", "ACCOUNTANT", "STOCK_MANAGER"]);
 export const mayDecideRequest = (role: string | null) => ["SUPER_ADMIN", "BRANCH_ADMIN"].includes(role ?? "");
 
 export const toOrder = (r: Pick<PurchaseRequest, "status" | "lines">) => r.status === "APPROVED" && r.lines.some((l) => l.remaining_qty > 0);

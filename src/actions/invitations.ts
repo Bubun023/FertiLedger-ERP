@@ -2,14 +2,11 @@
 
 import { createAdminClient } from "@/lib/supabase/admin";
 import { createClient } from "@/lib/supabase/server";
+import { roleLabel } from "@/lib/roles";
 
 export type InvitePreview = { found: boolean; email?: string; role?: string; company?: string; usable?: boolean; reason?: string };
 
 const TOKEN = /^[0-9a-f-]{36}$/i;
-const ROLE_LABEL: Record<string, string> = {
-  SUPER_ADMIN: "Super Admin", BRANCH_ADMIN: "Branch Admin", ACCOUNTANT: "Accountant", SALES_MANAGER: "Sales Manager",
-  STOCK_MANAGER: "Stock Manager", FMS_COMPLIANCE: "FMS Compliance Officer", VIEWER: "Viewer",
-};
 
 /** Public: what an invitation link says (email, role, company) and whether it can still be used. Reveals nothing else. */
 export async function getInvitePreview(token: string): Promise<InvitePreview> {
@@ -19,7 +16,7 @@ export async function getInvitePreview(token: string): Promise<InvitePreview> {
     if (error) return { found: false, reason: "This invitation could not be checked right now." };
     const r = (data as { email: string; role_name: string; company: string; status: string; expired: boolean }[] | null)?.[0];
     if (!r) return { found: false, reason: "This invitation link is not valid." };
-    const base = { found: true, email: r.email, role: ROLE_LABEL[r.role_name] ?? r.role_name, company: r.company };
+    const base = { found: true, email: r.email, role: roleLabel(r.role_name), company: r.company };
     if (r.status !== "PENDING") return { ...base, usable: false, reason: `This invitation has already been ${r.status.toLowerCase()}.` };
     if (r.expired) return { ...base, usable: false, reason: "This invitation has expired. Ask an administrator to send a new one." };
     return { ...base, usable: true };

@@ -9,12 +9,15 @@ import {
   addStandardTasks, carryOverSalesOrder, loadSalesExport, saveWorkTask, setInvoiceMfmsReceipt, setWorkTaskDone,
   type ChecklistRow, type MfmsPending, type OrderDue, type SalesExportRow, type WorkTask, type WorkTaskRow,
 } from "@/actions/daily-work";
+import type { OpenDraft } from "@/actions/daily-work";
 import type { OrderTask } from "@/actions/order-tasks";
 import { OrderTaskItem } from "@/components/sales/OrderTasks";
 import { setInvoiceMfmsDd } from "@/actions/sales-invoices";
 import { downloadCsv } from "@/lib/csv-export";
-import { CHECKLIST, exportRanges, type DailyTab, type Recurrence, type TaskPriority, type TaskTag } from "@/lib/daily-work";
+import { CHECKLIST, DRAFT_KINDS, exportRanges, type DailyTab, type Recurrence, type TaskPriority, type TaskTag } from "@/lib/daily-work";
 import { cn, formatCurrency, formatDate } from "@/lib/utils";
+import { roleLabel } from "@/lib/roles";
+import { useDraftsOnly } from "@/components/layout/StaffRole";
 
 const RECURRENCES: Recurrence[] = ["DAILY", "WEEKLY", "MONTHLY", "QUARTERLY", "ONCE"];
 const PRIORITIES: TaskPriority[] = ["CRITICAL", "HIGH", "MEDIUM", "LOW"];
@@ -34,17 +37,18 @@ const EXPORT_COLUMNS: [string, (r: SalesExportRow) => unknown][] = [
 ];
 
 type Props = {
-  initialTab: DailyTab; today: string; canWrite: boolean; isAdmin: boolean; checklist: ChecklistRow[]; mfms: MfmsPending[]; orders: OrderDue[];
+  initialTab: DailyTab; today: string; canWrite: boolean; isAdmin: boolean; checklist: ChecklistRow[]; drafts: OpenDraft[]; mfms: MfmsPending[]; orders: OrderDue[];
   tasks: WorkTaskRow[]; taskList: WorkTask[]; people: { id: string; name: string }[];
   orderTasks: OrderTask[]; userId: string;
 };
 
-export default function DailyWorkClient({ initialTab, today, canWrite, isAdmin, checklist, mfms, orders, tasks, taskList, people, orderTasks, userId }: Props) {
+export default function DailyWorkClient({ initialTab, today, canWrite, isAdmin, checklist, drafts, mfms, orders, tasks, taskList, people, orderTasks, userId }: Props) {
+  const draftsOnly = useDraftsOnly();
   const [tab, setTab] = useState<DailyTab>(initialTab);
   const openTasks = tasks.filter((t) => t.status !== "DONE").length;
   const overdue = orders.filter((o) => o.days_overdue > 0).length;
   const tabs: [DailyTab, string][] = [
-    ["checklist", "Morning checklist"], ["mfms", `MFMS (${mfms.length})`], ["orders", `Open orders (${orders.length})`],
+    ["checklist", "Morning checklist"], ["drafts", `Drafts to check (${drafts.filter((d) => d.junior).length})`], ["mfms", `MFMS (${mfms.length})`], ["orders", `Open orders (${orders.length})`],
     ["tasks", `Tasks (${openTasks + orderTasks.filter((t) => t.status === "OPEN").length})`], ["export", "Sales export"],
   ];
   return (
@@ -64,8 +68,9 @@ export default function DailyWorkClient({ initialTab, today, canWrite, isAdmin, 
         ))}
       </div>
       {tab === "checklist" && <Checklist rows={checklist} openTasks={openTasks} go={setTab} />}
-      {tab === "mfms" && <Mfms rows={mfms} today={today} canWrite={canWrite} />}
-      {tab === "orders" && <Orders rows={orders} overdue={overdue} today={today} canWrite={canWrite} />}
+      {tab === "drafts" && <Drafts rows={drafts} />}
+      {tab === "mfms" && <Mfms rows={mfms} today={today} canWrite={canWrite && !draftsOnly} />}
+      {tab === "orders" && <Orders rows={orders} overdue={overdue} today={today} canWrite={canWrite && !draftsOnly} />}
       {tab === "tasks" && <OrderTaskList rows={orderTasks} me={{ userId, isAdmin, canWrite }} />}
       {tab === "tasks" && <Tasks rows={tasks} list={taskList} people={people} today={today} canWrite={canWrite} isAdmin={isAdmin} />}
       {tab === "export" && <SalesExport today={today} />}
@@ -75,6 +80,42 @@ export default function DailyWorkClient({ initialTab, today, canWrite, isAdmin, 
 
 function Empty({ children }: { children: React.ReactNode }) {
   return <p className="card p-10 text-center text-sm text-ink-muted">{children}</p>;
+}
+
+// ─── drafts to check ─────────────────────────────────────────
+function Drafts({ rows }: { rows: OpenDraft[] }) {
+  const [all, setAll] = useState(false);
+  const shown = all ? rows : rows.filter((r) => r.junior);
+  return (
+    <div className="space-y-3">
+      <label className="flex items-center gap-2 text-sm text-ink-muted">
+        <input type="checkbox" checked={all} onChange={(e) => setAll(e.target.checked)} /> Show the drafts of everybody ({rows.length})
+      </label>
+      {shown.length === 0 ? <Empty>{all ? "No drafts." : "No drafts of CO-2 or DO-2 are waiting."}</Empty> : (
+        <div className="card overflow-x-auto">
+          <table className="data-table stack-phone">
+            <thead><tr><th>Entry</th><th>Number</th><th>Date</th><th>Party</th><th className="text-right">Amount</th><th>Made by</th><th></th></tr></thead>
+            <tbody>
+              {shown.map((d) => {
+                const kind = DRAFT_KINDS[d.entry_type];
+                return (
+                  <tr key={d.id}>
+                    <td data-label="Entry">{kind?.name ?? d.entry_type}</td>
+                    <td data-label="Number" className="font-medium">{d.doc_no}</td>
+                    <td data-label="Date">{formatDate(d.doc_date)}</td>
+                    <td data-label="Party">{d.party ?? "—"}</td>
+                    <td data-label="Amount" className="text-right">{d.amount === null ? "—" : formatCurrency(d.amount)}</td>
+                    <td data-label="Made by"><div>{d.maker ?? "—"}{d.maker_role && <span className="block text-xs text-ink-muted">{roleLabel(d.maker_role)}</span>}</div></td>
+                    <td><Link href={kind?.href ?? "/"} className="text-leaf-700 hover:underline">Open</Link></td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </div>
+  );
 }
 
 // ─── checklist ────────────────────────────────────────────────

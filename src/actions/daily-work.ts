@@ -9,6 +9,10 @@ import { STANDARD_TASKS, istToday, type Recurrence, type TaskPriority, type Task
 import { getUserContext, writeAuditLog } from "./context";
 
 export type ChecklistRow = { item: string; pending: number; oldest: string | null };
+export type OpenDraft = {
+  entry_type: string; id: string; doc_no: string; doc_date: string; party: string | null; amount: number | null;
+  maker: string | null; maker_role: string | null; junior: boolean; created_at: string;
+};
 export type MfmsPending = {
   id: string; invoice_number: string; invoice_date: string; order_number: string | null; customer_name: string | null; mfms_id: string | null;
   net_receivable: number; fertilizer_qty: number; products: string | null; mfms_dd_number: string | null; stage: "DD" | "RECEIPT"; days_pending: number;
@@ -44,6 +48,15 @@ export async function getDailyChecklist(): Promise<ChecklistRow[]> {
   const { data, error } = await supabase.rpc("rpt_daily_checklist");
   if (error) throw new Error(`Checklist: ${error.message}`);
   return ((data ?? []) as ChecklistRow[]).map((r) => ({ ...r, pending: Number(r.pending) }));
+}
+
+/** Every draft of the company, the juniors' first. */
+export async function getOpenDrafts(): Promise<OpenDraft[]> {
+  const supabase = createClient();
+  await getUserContext();
+  const { data, error } = await supabase.rpc("rpt_open_drafts").limit(500);
+  if (error) throw new Error(`Drafts: ${error.message}`);
+  return ((data ?? []) as OpenDraft[]).map((d) => ({ ...d, amount: d.amount === null ? null : Number(d.amount) }));
 }
 
 export async function getMfmsPending(): Promise<MfmsPending[]> {

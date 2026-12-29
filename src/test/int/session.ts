@@ -30,6 +30,8 @@ export const USERS = {
   stock: "stock@fertiledger.test",           // STOCK_MANAGER
   fms: "fms@fertiledger.test",               // FMS_COMPLIANCE
   viewer: "viewer@fertiledger.test",         // VIEWER
+  manager: "manager@fertiledger.test",       // MANAGER
+  co1: "co1@fertiledger.test", co2: "co2@fertiledger.test", do1: "do1@fertiledger.test", do2: "do2@fertiledger.test",
 } as const;
 export type TestUser = keyof typeof USERS;
 

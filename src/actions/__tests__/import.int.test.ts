@@ -137,7 +137,7 @@ describe("opening stock and balances", () => {
 
     const tb = await admin.from("vw_trial_balance").select("period_debit, period_credit").eq("tenant_id", tid);
     const net = (tb.data ?? []).reduce((a, x) => a + Number(x.period_debit) - Number(x.period_credit), 0);
-    expect(Math.round(net * 100)).toBe(0);
+    expect(Math.abs(Math.round(net * 100))).toBe(0);
 
     // the same file cannot be posted twice
     const again = await importOpeningBalances({ ...input, dryRun: false });

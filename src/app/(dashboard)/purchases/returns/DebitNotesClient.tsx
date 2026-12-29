@@ -16,6 +16,7 @@ import { EntryNote } from "@/components/entries/useEntryEdit";
 import type { EntryRight } from "@/lib/entries";
 import { istToday } from "@/lib/daily-work";
 import { formatCurrency, formatDate } from "@/lib/utils";
+import { useDraftsOnly } from "@/components/layout/StaffRole";
 
 const STATUS_CLASS: Record<string, string> = { DRAFT: "badge-warning", POSTED: "badge-success", CANCELLED: "badge-danger" };
 const today = istToday;
@@ -29,6 +30,7 @@ export default function DebitNotesClient({ notes, invoices, locations, right }: 
   /** may this user cancel / delete debit notes (migration 084) */
   right: EntryRight;
 }) {
+  const draftsOnly = useDraftsOnly();
   const router = useRouter();
   const [open, setOpen] = useState(false);
   const [pending, start] = useTransition();
@@ -176,7 +178,7 @@ export default function DebitNotesClient({ notes, invoices, locations, right }: 
                   <td className="text-right font-semibold">{formatCurrency(n.total_amount)}</td>
                   <td><span className={STATUS_CLASS[n.status] ?? "badge"}>{n.status}</span><EntryNote row={n} /></td>
                   <td className="whitespace-nowrap text-right">
-                    {n.status === "DRAFT" && (
+                    {n.status === "DRAFT" && !draftsOnly && (
                       <button className="btn-primary text-xs px-2 py-1" disabled={pending} onClick={() => post(n.id, n.return_number)}>Post</button>
                     )}
                     <EntryActions type="purchase_returns" id={n.id} number={n.return_number} status={n.status} right={right} />

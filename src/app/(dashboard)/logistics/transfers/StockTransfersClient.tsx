@@ -20,6 +20,7 @@ import type { EntryRight } from '@/lib/entries';
 import type { EntryEdit } from '@/components/entries/useEntryEdit';
 import type { FormLookups } from '@/actions/lookups';
 import LookupSelect, { keepOptions, partyOptions, locationOptions, productOptions, batchOptions } from '@/components/forms/LookupSelect';
+import { useDraftsOnly } from '@/components/layout/StaffRole';
 
 // ─── Types ──────────────────────────────────────────────────────────────────
 type TransferItem = {
@@ -119,6 +120,7 @@ export default function StockTransfersClient({
   lookups: FormLookups;
   right: EntryRight;
 }) {
+  const draftsOnly = useDraftsOnly();
   const router = useRouter();
   const edit = useEntryEdit('stock_transfers');
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('ALL');
@@ -279,7 +281,7 @@ export default function StockTransfersClient({
                     <td><StatusBadge status={t.status} /><EntryNote row={t} /></td>
                     <td onClick={(e) => e.stopPropagation()}>
                       <div className="flex items-center gap-2">
-                        {t.status === 'DRAFT' && isCnf(t) && (
+                        {t.status === 'DRAFT' && isCnf(t) && !draftsOnly && (
                           <button
                             onClick={() => setApproving(t)}
                             disabled={isPending}
@@ -288,7 +290,7 @@ export default function StockTransfersClient({
                             Approve
                           </button>
                         )}
-                        {((t.status === 'DRAFT' && !isCnf(t)) || t.status === 'APPROVED') && (
+                        {!draftsOnly && ((t.status === 'DRAFT' && !isCnf(t)) || t.status === 'APPROVED') && (
                           <button
                             onClick={() => handleDispatch(t.id, t.transfer_no)}
                             disabled={isPending}
@@ -297,7 +299,7 @@ export default function StockTransfersClient({
                             Dispatch
                           </button>
                         )}
-                        {t.status === 'IN_TRANSIT' && (
+                        {t.status === 'IN_TRANSIT' && !draftsOnly && (
                           <button
                             onClick={() => setReceiving(t)}
                             disabled={isPending}

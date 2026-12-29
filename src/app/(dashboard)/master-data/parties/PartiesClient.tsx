@@ -1,13 +1,13 @@
 "use client";
 // PartiesClient.tsx — interactive client component for Parties master data.
-// Slide-over add/edit panel (concern + proprietor, LOA block, MFMS ID, GST details, AT/PO/PS address),
+// Slide-over add/edit panel (what the party is, name, licences, address, phone, GST, credit; the rest under More details),
 // list with display names, LOA badges and area filters.
 
 import { useState, useEffect, useCallback, useMemo, useRef, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { useFormState, useFormStatus } from "react-dom";
 import { toast } from "sonner";
-import { Plus, Search, X, Users, Check, Ban, FileText } from "lucide-react";
+import { Plus, Search, X, Users, Check, Ban, FileText, ChevronDown } from "lucide-react";
 import {
   addParty,
   updateParty,
@@ -18,7 +18,10 @@ import {
   type PartyLoa,
 } from "@/actions/parties";
 import { formatCurrency } from "@/lib/utils";
-import { LOA_TYPES, LOA_LABEL, LOA_PREFIX, matchesSearch, panFromGstin, partyDisplayName, partyGstName, partySearchText, type LoaType } from "@/lib/party-master";
+import {
+  BUYER_KINDS, LOA_LABEL, LOA_SLOTS, fmsIdText, fmsIdsOf, inSlot, matchesSearch, panFromGstin, partyDisplayName, partyGstName, partyRoles,
+  partySearchText, type LoaSlot,
+} from "@/lib/party-master";
 import PartyFilePanel from "./PartyFilePanel";
 import { MasterActions } from "@/components/entries/EntryActions";
 import ArchivedToggle from "@/components/entries/ArchivedToggle";
@@ -50,9 +53,10 @@ function GstBadge({ status }: { status: string }) {
 function LoaBadge({ loa }: { loa: PartyLoa }) {
   const expired = loa.status === "EXPIRED" || (loa.valid_to != null && loa.valid_to < new Date().toISOString().slice(0, 10));
   const cls = expired ? "badge badge-red" : loa.verification_status === "VERIFIED" ? "badge badge-green" : "badge badge-gold";
-  const title = `${LOA_LABEL[loa.licence_type] ?? loa.licence_type} LOA, ${expired ? "expired" : (loa.verification_status ?? "UNVERIFIED").toLowerCase()}` +
+  const title = `${LOA_LABEL[loa.licence_type] ?? loa.licence_type} licence, ${expired ? "expired" : (loa.verification_status ?? "UNVERIFIED").toLowerCase()}` +
     (loa.valid_to ? `, valid to ${loa.valid_to}` : "");
-  return <span className={`${cls} font-mono`} title={title}>{loa.licence_number}</span>;
+  const level = loa.loa_level ? { WHOLESALE: "Wholesale", RETAIL: "Retail", BOTH: "Wholesale + retail" }[loa.loa_level] : null;
+  return <span className={cls} title={title}><span className="font-mono">{loa.licence_number}</span>{level && <span className="ml-1">{level}</span>}</span>;
 }
 
 function ApprovalBadge({ party }: { party: Party }) {
@@ -78,21 +82,68 @@ function SubmitButton({ label }: { label: string }) {
   );
 }
 
-// ─── Role Checkbox ─────────────────────────────────────────────
-function RoleCheck({ name, label, checked, onChange }: {
-  name: string; label: string; checked: boolean; onChange: (v: boolean) => void;
+// ─── Tick with an explanation ──────────────────────────────────
+function Tick({ name, label, note, checked, onChange }: {
+  name: string; label: string; note?: string; checked: boolean; onChange: (v: boolean) => void;
 }) {
   return (
-    <label className="flex items-center gap-2 text-sm cursor-pointer select-none">
-      <input
-        type="checkbox"
-        className="h-4 w-4 rounded border-surface-border text-leaf-600 focus:ring-leaf-500"
-        checked={checked}
-        onChange={(e) => onChange(e.target.checked)}
-      />
+    <label className={`flex cursor-pointer select-none items-start gap-2 rounded-lg border p-2.5 text-sm ${checked ? "border-leaf-500 bg-leaf-50" : "border-surface-border"}`}>
+      <input type="checkbox" className="mt-0.5 h-4 w-4 rounded border-surface-border text-leaf-600 focus:ring-leaf-500"
+             checked={checked} onChange={(e) => onChange(e.target.checked)} />
       <input type="hidden" name={name} value={checked ? "true" : "false"} />
-      {label}
+      <span><span className="font-medium text-ink">{label}</span>{note && <span className="block text-xs text-ink-muted">{note}</span>}</span>
     </label>
+  );
+}
+
+// ─── One licence: the number is always there, the dates open when it is typed ───
+function LicenceBox({ slot, current, number, onNumber, fe, canVerify, fmsId }: {
+  slot: LoaSlot; current?: PartyLoa; number: string; onNumber: (v: string) => void; fe: Record<string, string[]>; canVerify: boolean;
+  /** fertilizer only: the FMS ID that goes with this licence */
+  fmsId?: string;
+}) {
+  const pre = slot.prefix;
+  const fmsName = slot.level === "RETAIL" ? "mfms_retail" : "mfms_wholesale";
+  const date = (key: "issue_date" | "expiry_date" | "renewal_date", label: string, value: string | null | undefined, required: boolean) => (
+    <Field id={`p-${pre}_${key}`} label={label} error={fe[`${pre}_${key}`]}>
+      <input id={`p-${pre}_${key}`} name={`${pre}_${key}`} type="date" required={required} defaultValue={value ?? ""} className="input w-full" />
+    </Field>
+  );
+  return (
+    <div className={number ? "space-y-3 rounded-lg border border-leaf-500 bg-leaf-50 p-3" : ""}>
+      <div className={fmsId === undefined ? "" : "grid grid-cols-2 gap-3"}>
+        <Field id={`p-${pre}_number`} error={fe[`${pre}_number`]}
+               label={<>{slot.label} number{current && number && (
+                 <span className={`ml-2 ${current.verification_status === "VERIFIED" ? "badge badge-green" : "badge badge-gold"}`}>
+                   {current.verification_status === "VERIFIED" ? "Verified" : "Not verified"}
+                 </span>)}</>}>
+          <input id={`p-${pre}_number`} name={`${pre}_number`} value={number} onChange={(e) => onNumber(e.target.value.toUpperCase())}
+                 className="input w-full font-mono" maxLength={6} placeholder={`e.g. ${slot.type[0]}05189`} />
+        </Field>
+        {fmsId !== undefined && slot.level && (
+          <Field id={`p-${fmsName}`} error={fe[fmsName]}
+                 label={<>{slot.level === "RETAIL" ? "Retail" : "Wholesale"} FMS ID{number.trim() && <span className="text-danger-600"> *</span>}</>}>
+            <input id={`p-${fmsName}`} name={fmsName} defaultValue={fmsId} className="input w-full font-mono" inputMode="numeric" maxLength={7} placeholder="e.g. 1234567" />
+          </Field>
+        )}
+      </div>
+      {number.trim() !== "" && (
+        <>
+          <div className="grid grid-cols-3 gap-3">
+            {date("issue_date", "Issued on *", current?.valid_from, true)}
+            {date("expiry_date", "Valid till *", current?.valid_to, true)}
+            {date("renewal_date", "Renewed on", current?.renewal_date, false)}
+          </div>
+          {canVerify && (
+            <label className="flex cursor-pointer select-none items-center gap-2 text-sm">
+              <input type="checkbox" name={`${pre}_verified`} value="true" defaultChecked={current?.verification_status === "VERIFIED"}
+                     className="h-4 w-4 rounded border-surface-border text-leaf-600" />
+              I have checked the original paper
+            </label>
+          )}
+        </>
+      )}
+    </div>
   );
 }
 
@@ -120,6 +171,7 @@ function Section({ title, children }: { title: string; children: React.ReactNode
 
 // ─── Slide-over Form ───────────────────────────────────────────
 const INIT: PartyFormState = {};
+const MORE_FIELDS = ["code", "alias", "address", "place_of_business", "phone_contact", "alt_phone", "alt_phone_contact", "email"];
 
 type Preview = { name: string; proprietor_name: string; addr_village: string; mfms_id: string; loa_applicable: boolean;
                  loas: { type: string; number: string }[];
@@ -128,7 +180,7 @@ type Preview = { name: string; proprietor_name: string; addr_village: string; mf
 function previewFrom(p: Party | null): Preview {
   return {
     name: p?.name ?? "", proprietor_name: p?.proprietor_name ?? "", addr_village: p?.addr_village ?? "",
-    mfms_id: p?.mfms_id ?? "", loa_applicable: p?.loa_applicable ?? false,
+    mfms_id: fmsIdText(p?.mfms_id, p?.mfms_id_retail), loa_applicable: p?.loa_applicable ?? false,
     loas: (p?.loas ?? []).map((l) => ({ type: l.licence_type, number: l.licence_number })),
     gstin: p?.gstin ?? "", gst_concern_name: p?.gst_concern_name ?? "", gst_proprietor_name: p?.gst_proprietor_name ?? "",
   };
@@ -140,32 +192,40 @@ function PartySlideOver({ isOpen, editItem, onClose, canVerify }: {
   const router = useRouter();
   const formRef = useRef<HTMLFormElement>(null);
 
-  const [roles, setRoles] = useState({
-    is_customer: false, is_supplier: false, is_cf_agent: false, is_transporter: false,
-    is_wholesaler_licensed: false, is_retailer_licensed: false,
+  // the panel is mounted afresh each time it is opened (key), so the first values are those of the party
+  const [roles, setRoles] = useState(editItem ? partyRoles(editItem)
+    : { is_customer: true, is_supplier: false, is_cf_agent: false, is_transporter: false });
+  const auth = editItem?.fert_authorization ?? "";
+  const [kind, setKind] = useState(BUYER_KINDS.some(([k]) => k === auth) ? auth : "SHOP");
+  const [shop, setShop] = useState({
+    is_retailer_licensed: !!editItem && (editItem.is_retailer_licensed || ["RETAILER", "WHOLESALE_RETAIL"].includes(auth)),
+    is_wholesaler_licensed: !!editItem && (editItem.is_wholesaler_licensed || ["WHOLESALER", "WHOLESALE_RETAIL"].includes(auth)),
   });
-  const [loaApplicable, setLoaApplicable] = useState(false);
-  const [ticked, setTicked] = useState<Record<LoaType, boolean>>({ FERTILIZER: false, PESTICIDE: false, SEED: false });
-  const [gstin, setGstin] = useState("");
-  const [preview, setPreview] = useState<Preview>(previewFrom(null));
+  const fms = editItem ? fmsIdsOf(editItem) : { wholesale: "", retail: "" };
+  const loaOf = (slot: LoaSlot) => editItem?.loas.find((l) => inSlot(slot, l, auth));
+  const [numbers, setNumbers] = useState<Record<string, string>>(() => Object.fromEntries(LOA_SLOTS.map((x) => [x.prefix, loaOf(x)?.licence_number ?? ""])));
+  const [noLicence, setNoLicence] = useState(
+    editItem?.loa_applicable && editItem.loas.length === 0 ? "PENDING" : editItem?.verification_mode === "LOA" ? "" : editItem?.verification_mode ?? "");
+  const [gstin, setGstin] = useState(editItem?.gstin ?? "");
+  const [gstStatus, setGstStatus] = useState(editItem?.gst_status ?? "UNREGISTERED");
+  const [preview, setPreview] = useState<Preview>(previewFrom(editItem));
+  const [more, setMore] = useState(false);
 
-  // Sync state when the panel opens or the edited party changes
-  useEffect(() => {
-    const has = (t: LoaType) => !!editItem?.loas.some((l) => l.licence_type === t);
-    if (editItem) {
-      setRoles({
-        is_customer: editItem.is_customer, is_supplier: editItem.is_supplier, is_cf_agent: editItem.is_cf_agent,
-        is_transporter: editItem.is_transporter, is_wholesaler_licensed: editItem.is_wholesaler_licensed,
-        is_retailer_licensed: editItem.is_retailer_licensed,
-      });
-    } else {
-      setRoles({ is_customer: true, is_supplier: false, is_cf_agent: false, is_transporter: false, is_wholesaler_licensed: false, is_retailer_licensed: false });
-    }
-    setLoaApplicable(editItem?.loa_applicable ?? false);
-    setTicked({ FERTILIZER: has("FERTILIZER"), PESTICIDE: has("PESTICIDE"), SEED: has("SEED") });
-    setGstin(editItem?.gstin ?? "");
-    setPreview(previewFrom(editItem));
-  }, [editItem, isOpen]);
+  const licensed = LOA_SLOTS.some((x) => numbers[x.prefix]?.trim());
+  // a transporter or an agent has no dealer licence; what is on file stays visible
+  const showLicences = roles.is_customer || roles.is_supplier || !!editItem?.loas.length || !!editItem?.mfms_id;
+
+  const askTradeLicence = showLicences && !licensed && roles.is_customer && noLicence === "TRADE_LICENCE_PAN";
+
+  // a licence number says what the shop is
+  const setNumber = (slot: LoaSlot, v: string) => {
+    setNumbers((n) => ({ ...n, [slot.prefix]: v }));
+    if (v && slot.level) setShop((x) => ({ ...x, [slot.level === "RETAIL" ? "is_retailer_licensed" : "is_wholesaler_licensed"]: true }));
+  };
+  const typeGstin = (v: string) => {
+    setGstin(v.toUpperCase());
+    setGstStatus((x) => (v.trim() && x === "UNREGISTERED" ? "REGULAR" : !v.trim() && x === "REGULAR" ? "UNREGISTERED" : x));
+  };
 
   const boundAction = editItem ? updateParty.bind(null, editItem.id) : addParty;
   const [state, formAction] = useFormState(boundAction, INIT);
@@ -183,7 +243,6 @@ function PartySlideOver({ isOpen, editItem, onClose, canVerify }: {
   }, [state]);
 
   const fe = state.fieldErrors ?? {};
-  const loaOf = (t: LoaType) => editItem?.loas.find((l) => l.licence_type === t);
   const derivedPan = panFromGstin(gstin);
 
   // live display-name preview, read straight from the form
@@ -193,15 +252,17 @@ function PartySlideOver({ isOpen, editItem, onClose, canVerify }: {
     const fd = new FormData(f);
     const s = (k: string) => String(fd.get(k) ?? "");
     setPreview({
-      name: s("name"), proprietor_name: s("proprietor_name"), addr_village: s("addr_village"), mfms_id: s("mfms_id"),
-      loa_applicable: s("loa_applicable") === "true",
-      loas: LOA_TYPES.map((t) => ({ type: t, number: s(`${LOA_PREFIX[t]}_number`) })),
+      name: s("name"), proprietor_name: s("proprietor_name"), addr_village: s("addr_village"), mfms_id: fmsIdText(s("mfms_wholesale"), s("mfms_retail")),
+      loa_applicable: LOA_SLOTS.some((x) => s(`${x.prefix}_number`).trim()),
+      loas: LOA_SLOTS.map((x) => ({ type: x.type, number: s(`${x.prefix}_number`) })),
       gstin: s("gstin"), gst_concern_name: s("gst_concern_name"), gst_proprietor_name: s("gst_proprietor_name"),
     });
   };
-  // ticking / unticking changes which inputs exist: recompute after render
+  // the numbers are kept in state: recompute after they are rendered
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  useEffect(() => { refreshPreview(); }, [loaApplicable, ticked]);
+  useEffect(() => { refreshPreview(); }, [numbers, gstin]);
+  // a mistake in a closed part of the form must be seen
+  useEffect(() => { if (MORE_FIELDS.some((k) => state.fieldErrors?.[k])) setMore(true); }, [state]);
 
   const displayName = partyDisplayName(preview);
   const gstName = partyGstName(preview);
@@ -240,177 +301,122 @@ function PartySlideOver({ isOpen, editItem, onClose, canVerify }: {
             <input type="hidden" name="fms_retailer_id" defaultValue={editItem?.fms_retailer_id ?? ""} />
 
             {/* Display name preview */}
-            <div className="rounded-lg bg-surface-subtle px-3 py-2">
-              <p className="text-xs text-ink-muted">Shown in lists and pickers as</p>
-              <p className="font-medium text-ink break-words">{displayName || "—"}</p>
-              <p className="mt-1 text-xs text-ink-muted">Invoice: Bill to <span className="text-ink">{gstName ?? (displayName || "—")}</span></p>
-            </div>
+            {displayName && (
+              <div className="rounded-lg bg-surface-subtle px-3 py-2">
+                <p className="text-xs text-ink-muted">Shown in lists and pickers as</p>
+                <p className="font-medium text-ink break-words">{displayName || "—"}</p>
+                <p className="mt-1 text-xs text-ink-muted">Invoice: Bill to <span className="text-ink">{gstName ?? (displayName || "—")}</span></p>
+              </div>
+            )}
 
-            <Section title="Party">
-              <div className="grid grid-cols-2 gap-3">
-                <Field id="p-name" label={<>Concern name (as on LOA) <span className="text-danger-600">*</span></>} error={fe.name} className="col-span-2">
-                  <input id="p-name" name="name" defaultValue={editItem?.name ?? ""} className="input w-full" required placeholder="e.g. Maa Tara Traders" />
-                </Field>
-                <Field id="p-proprietor_name" label="Proprietor name" error={fe.proprietor_name} className="col-span-2"
-                       hint="Leave blank if the party is known only by its concern name.">
-                  <input id="p-proprietor_name" name="proprietor_name" defaultValue={editItem?.proprietor_name ?? ""} className="input w-full" placeholder="e.g. Ramesh Ghosh" />
-                </Field>
-                <Field id="p-code" label="Code" error={fe.code}>
-                  <input id="p-code" name="code" defaultValue={editItem?.code ?? ""} className="input w-full" placeholder="e.g. RT001" />
-                </Field>
-                <Field id="p-alias" label="Alias" error={fe.alias}>
-                  <input id="p-alias" name="alias" defaultValue={editItem?.alias ?? ""} className="input w-full" placeholder="Short name" />
-                </Field>
-                <Field id="p-party_type" label="Party type">
-                  <select id="p-party_type" name="party_type" defaultValue={editItem?.party_type ?? "CUSTOMER"} className="input w-full">
-                    <option value="CUSTOMER">Customer</option>
-                    <option value="SUPPLIER">Supplier</option>
-                    <option value="CF_AGENT">C&F Agent</option>
-                    <option value="BOTH">Both</option>
-                  </select>
-                </Field>
-                <Field id="p-fert_authorization" label="Fertilizer authorization" error={fe.fert_authorization}>
-                  <select id="p-fert_authorization" name="fert_authorization" defaultValue={editItem?.fert_authorization ?? ""} className="input w-full">
-                    <option value="">Not classified</option>
-                    <option value="WHOLESALER">Licensed wholesaler</option>
-                    <option value="RETAILER">Licensed retailer</option>
-                    <option value="WHOLESALE_RETAIL">Wholesale and retail</option>
-                    <option value="COOPERATIVE">Cooperative society</option>
-                    <option value="FPO">FPO</option>
-                    <option value="INSTITUTIONAL">Institutional consumer</option>
-                    <option value="FARMER">Farmer / end user</option>
-                  </select>
-                </Field>
+            <Section title="What is this party?">
+              <div className="grid grid-cols-2 gap-2">
+                <Tick name="is_customer" label="Customer" note="We sell to them" checked={roles.is_customer} onChange={(v) => setRoles((x) => ({ ...x, is_customer: v }))} />
+                <Tick name="is_supplier" label="Supplier" note="We buy from them" checked={roles.is_supplier} onChange={(v) => setRoles((x) => ({ ...x, is_supplier: v }))} />
+                <Tick name="is_cf_agent" label="C&F agent" note="Keeps stock for the company" checked={roles.is_cf_agent} onChange={(v) => setRoles((x) => ({ ...x, is_cf_agent: v }))} />
+                <Tick name="is_transporter" label="Transporter" note="Carries our goods" checked={roles.is_transporter} onChange={(v) => setRoles((x) => ({ ...x, is_transporter: v }))} />
               </div>
-              <div>
-                <p className="form-label mb-2">Roles</p>
-                <div className="grid grid-cols-3 gap-2 rounded-lg border border-surface-border bg-surface-subtle p-3">
-                  {(
-                    [
-                      ["is_customer", "Customer"],
-                      ["is_supplier", "Supplier"],
-                      ["is_cf_agent", "C&F Agent"],
-                      ["is_transporter", "Transporter"],
-                      ["is_wholesaler_licensed", "Wholesaler"],
-                      ["is_retailer_licensed", "Retailer"],
-                    ] as [keyof typeof roles, string][]
-                  ).map(([key, label]) => (
-                    <RoleCheck key={key} name={key} label={label} checked={roles[key]}
-                               onChange={(v) => setRoles((p) => ({ ...p, [key]: v }))} />
-                  ))}
-                </div>
-              </div>
-            </Section>
-
-            <Section title="LOA (letter of authorisation)">
-              <div className="grid grid-cols-2 gap-3">
-                <Field id="p-loa_applicable" label="LOA applicable?" error={fe.loa_applicable}>
-                  <select id="p-loa_applicable" name="loa_applicable" value={loaApplicable ? "true" : "false"}
-                          onChange={(e) => setLoaApplicable(e.target.value === "true")} className="input w-full">
-                    <option value="false">No</option>
-                    <option value="true">Yes</option>
-                  </select>
-                </Field>
-                <Field id="p-mfms_id" label={<>MFMS ID{ticked.FERTILIZER && loaApplicable && <span className="text-danger-600"> *</span>}</>}
-                       error={fe.mfms_id} hint="6 or 7 digits; required with a fertilizer LOA.">
-                  <input id="p-mfms_id" name="mfms_id" defaultValue={editItem?.mfms_id ?? ""} className="input w-full font-mono"
-                         inputMode="numeric" maxLength={7} placeholder="e.g. 1234567" />
-                </Field>
-                {!loaApplicable && (
-                  <>
-                    <Field id="p-verification_mode" label="Verified by" error={fe.verification_mode}>
-                      <select id="p-verification_mode" name="verification_mode" className="input w-full"
-                              defaultValue={editItem?.verification_mode === "LOA" ? "" : editItem?.verification_mode ?? ""}>
-                        <option value="">Not verified yet</option>
-                        <option value="TRADE_LICENCE_PAN">Trade licence + PAN</option>
-                        <option value="AADHAAR_PAN">Aadhaar + PAN</option>
-                      </select>
-                    </Field>
-                    <Field id="p-trade_licence_no" label="Trade licence number" error={fe.trade_licence_no}>
-                      <input id="p-trade_licence_no" name="trade_licence_no" defaultValue={editItem?.trade_licence_no ?? ""} className="input w-full" />
-                    </Field>
-                  </>
-                )}
-                {loaApplicable && <input type="hidden" name="trade_licence_no" defaultValue={editItem?.trade_licence_no ?? ""} />}
-              </div>
-              {loaApplicable && (
-                <div className="space-y-3">
-                  <div className="flex gap-4">
-                    {LOA_TYPES.map((t) => (
-                      <label key={t} className="flex items-center gap-2 text-sm cursor-pointer select-none">
-                        <input type="checkbox" className="h-4 w-4 rounded border-surface-border text-leaf-600"
-                               checked={ticked[t]} onChange={(e) => setTicked((p) => ({ ...p, [t]: e.target.checked }))} />
-                        {LOA_LABEL[t]}
-                      </label>
-                    ))}
-                  </div>
-                  {!LOA_TYPES.some((t) => ticked[t]) && !editItem?.loas.length && (
-                    <p className="text-xs text-warning-600">
-                      <input type="hidden" name="loa_pending" value="true" />
-                      Nothing ticked: the party is saved with its LOA details missing, and fertilizer cannot be invoiced to it until they are entered.
-                    </p>
-                  )}
-                  {LOA_TYPES.filter((t) => ticked[t]).map((t) => {
-                    const pre = LOA_PREFIX[t];
-                    const cur = loaOf(t);
-                    return (
-                      <div key={t} className="rounded-lg border border-surface-border bg-surface-subtle p-3 space-y-2">
-                        <div className="flex items-center justify-between">
-                          <p className="text-sm font-medium text-ink">{LOA_LABEL[t]} LOA</p>
-                          {cur && (
-                            <span className={cur.verification_status === "VERIFIED" ? "badge badge-green" : "badge badge-gold"}>
-                              {cur.verification_status ?? "UNVERIFIED"}
-                            </span>
-                          )}
-                        </div>
-                        <div className="grid grid-cols-2 gap-3">
-                          <Field id={`p-${pre}_number`} label="LOA number" error={fe[`${pre}_number`]}>
-                            <input id={`p-${pre}_number`} name={`${pre}_number`} defaultValue={cur?.licence_number ?? ""} required
-                                   className="input w-full font-mono uppercase" maxLength={6} placeholder={`${t[0]}05189`} />
-                          </Field>
-                          <Field id={`p-${pre}_issue_date`} label="Issue date" error={fe[`${pre}_issue_date`]}>
-                            <input id={`p-${pre}_issue_date`} name={`${pre}_issue_date`} type="date" required
-                                   defaultValue={cur?.valid_from ?? ""} className="input w-full" />
-                          </Field>
-                          <Field id={`p-${pre}_renewal_date`} label="Renewal date" error={fe[`${pre}_renewal_date`]}>
-                            <input id={`p-${pre}_renewal_date`} name={`${pre}_renewal_date`} type="date"
-                                   defaultValue={cur?.renewal_date ?? ""} className="input w-full" />
-                          </Field>
-                          <Field id={`p-${pre}_expiry_date`} label="Expiry date" error={fe[`${pre}_expiry_date`]}>
-                            <input id={`p-${pre}_expiry_date`} name={`${pre}_expiry_date`} type="date" required
-                                   defaultValue={cur?.valid_to ?? ""} className="input w-full" />
-                          </Field>
-                        </div>
-                        {canVerify ? (
-                          <label className="flex items-center gap-2 text-sm cursor-pointer select-none">
-                            <input type="checkbox" name={`${pre}_verified`} value="true"
-                                   defaultChecked={cur?.verification_status === "VERIFIED"}
-                                   className="h-4 w-4 rounded border-surface-border text-leaf-600" />
-                            Verified against the original LOA
-                          </label>
-                        ) : (
-                          <p className="text-xs text-ink-muted">An admin verifies the LOA; a fertilizer sale needs a verified LOA. Changing the number or dates needs it verified again.</p>
-                        )}
+              <p className="text-xs text-ink-muted">Tick all that apply.</p>
+              {fe.roles && <p className="form-error">{fe.roles[0]}</p>}
+              <input type="hidden" name="buyer_kind" value={kind} />
+              {roles.is_customer && (
+                <>
+                  <Field id="p-buyer_kind" label="What kind of customer?">
+                    <select id="p-buyer_kind" value={kind} onChange={(e) => setKind(e.target.value)} className="input w-full">
+                      {BUYER_KINDS.map(([k, label]) => <option key={k} value={k}>{label}</option>)}
+                    </select>
+                  </Field>
+                  {kind === "SHOP" && (
+                    <div>
+                      <p className="form-label">The shop is a</p>
+                      <div className="grid grid-cols-2 gap-2">
+                        <Tick name="is_retailer_licensed" label="Retailer" note="Sells to farmers" checked={shop.is_retailer_licensed} onChange={(v) => setShop((x) => ({ ...x, is_retailer_licensed: v }))} />
+                        <Tick name="is_wholesaler_licensed" label="Wholesaler" note="Sells to other shops" checked={shop.is_wholesaler_licensed} onChange={(v) => setShop((x) => ({ ...x, is_wholesaler_licensed: v }))} />
                       </div>
-                    );
-                  })}
-                  <p className="text-xs text-ink-muted">Unticking a category removes its LOA from the party (it stays in the licence history).</p>
-                </div>
+                      <p className="mt-1 text-xs text-ink-muted">Tick both if it is both.</p>
+                      {fe.shop && <p className="form-error">{fe.shop[0]}</p>}
+                    </div>
+                  )}
+                </>
               )}
             </Section>
 
-            <Section title="GST">
+            <Section title="Name">
+              <Field id="p-name" label={<>{roles.is_customer && kind !== "SHOP" ? "Name" : "Shop / company name"} <span className="text-danger-600">*</span></>} error={fe.name}
+                     hint={showLicences ? "As written on the licence, if there is one." : undefined}>
+                <input id="p-name" name="name" defaultValue={editItem?.name ?? ""} className="input w-full" required placeholder="e.g. Maa Tara Traders" />
+              </Field>
+              <Field id="p-proprietor_name" label="Owner's name" error={fe.proprietor_name} hint="Leave blank for a company.">
+                <input id="p-proprietor_name" name="proprietor_name" defaultValue={editItem?.proprietor_name ?? ""} className="input w-full" placeholder="e.g. Ramesh Ghosh" />
+              </Field>
+            </Section>
+
+            {showLicences ? (
+              <Section title="Licences">
+                <p className="text-xs text-ink-muted">Fill in only the licences this party has and leave the others blank. A shop that is wholesaler and retailer has two separate fertilizer licence numbers.</p>
+                <p className="text-xs text-ink-muted">Each fertilizer licence has its own FMS (MFMS) ID, 6 or 7 digits.</p>
+                {LOA_SLOTS.map((x) => (
+                  <LicenceBox key={x.prefix} slot={x} current={loaOf(x)} number={numbers[x.prefix] ?? ""} onNumber={(v) => setNumber(x, v)} fe={fe} canVerify={canVerify}
+                              fmsId={x.level === "WHOLESALE" ? fms.wholesale : x.level === "RETAIL" ? fms.retail : undefined} />
+                ))}
+                {licensed && !canVerify && (
+                  <p className="text-xs text-ink-muted">An admin checks the papers afterwards. Fertilizer can be invoiced only after that.</p>
+                )}
+                {!licensed && roles.is_customer && (
+                  <Field id="p-no_licence" label="No licence number? Say why" error={fe.verification_mode ?? fe.loa_applicable}
+                         hint={noLicence === "PENDING" ? "Saved now, numbers later. Fertilizer cannot be invoiced until then." : undefined}>
+                    <select id="p-no_licence" name="no_licence" value={noLicence} onChange={(e) => setNoLicence(e.target.value)} className="input w-full">
+                      <option value="">Choose…</option>
+                      <option value="PENDING">Has a licence, papers not received yet</option>
+                      <option value="TRADE_LICENCE_PAN">No licence: checked with trade licence and PAN</option>
+                      <option value="AADHAAR_PAN">No licence: checked with Aadhaar and PAN</option>
+                    </select>
+                  </Field>
+                )}
+                {askTradeLicence && (
+                  <Field id="p-trade_licence_no" label="Trade licence number" error={fe.trade_licence_no}>
+                    <input id="p-trade_licence_no" name="trade_licence_no" defaultValue={editItem?.trade_licence_no ?? ""} className="input w-full" />
+                  </Field>
+                )}
+                {!licensed && !roles.is_customer && <input type="hidden" name="no_licence" value={noLicence} />}
+              </Section>
+            ) : <input type="hidden" name="no_licence" value={noLicence} />}
+            {!askTradeLicence && <input type="hidden" name="trade_licence_no" defaultValue={editItem?.trade_licence_no ?? ""} />}
+
+            <Section title="Address and phone">
               <div className="grid grid-cols-2 gap-3">
-                <Field id="p-gstin" label="GSTIN" error={fe.gstin} className="col-span-2">
-                  <input id="p-gstin" name="gstin" value={gstin} onChange={(e) => setGstin(e.target.value.toUpperCase())}
-                         className="input w-full font-mono" placeholder="19AAAAA0000A1Z5" maxLength={15} />
+                <Field id="p-addr_village" label="Village / town" error={fe.addr_village}>
+                  <input id="p-addr_village" name="addr_village" defaultValue={editItem?.addr_village ?? ""} className="input w-full" />
                 </Field>
-                <Field id="p-gst_status" label="GST status">
-                  <select id="p-gst_status" name="gst_status" defaultValue={editItem?.gst_status ?? "UNREGISTERED"} className="input w-full">
-                    {["REGULAR", "COMPOSITION", "UNREGISTERED", "EXEMPT", "SUSPENDED", "CANCELLED"].map((s) => (
-                      <option key={s} value={s}>{s}</option>
-                    ))}
-                  </select>
+                <Field id="p-post_office" label="Post office" error={fe.post_office}>
+                  <input id="p-post_office" name="post_office" defaultValue={editItem?.post_office ?? ""} className="input w-full" />
+                </Field>
+                <Field id="p-police_station" label="Police station" error={fe.police_station}>
+                  <input id="p-police_station" name="police_station" defaultValue={editItem?.police_station ?? ""} className="input w-full" />
+                </Field>
+                <Field id="p-sub_division" label="Sub-division" error={fe.sub_division}>
+                  <input id="p-sub_division" name="sub_division" defaultValue={editItem?.sub_division ?? ""} className="input w-full" />
+                </Field>
+                <Field id="p-district" label="District" error={fe.district}>
+                  <input id="p-district" name="district" defaultValue={editItem?.district ?? ""} className="input w-full" />
+                </Field>
+                <Field id="p-pincode" label="PIN code" error={fe.pincode}>
+                  <input id="p-pincode" name="pincode" defaultValue={editItem?.pincode ?? ""} className="input w-full" inputMode="numeric" maxLength={6} />
+                </Field>
+                <Field id="p-state" label="State" error={fe.state}>
+                  <input id="p-state" name="state" defaultValue={editItem?.state ?? ""} className="input w-full" placeholder="West Bengal" />
+                </Field>
+                <Field id="p-phone" label="Phone" error={fe.phone}>
+                  <input id="p-phone" name="phone" defaultValue={editItem?.phone ?? ""} className="input w-full" inputMode="tel" placeholder="9876543210" />
+                </Field>
+              </div>
+            </Section>
+
+            <Section title="GST and PAN">
+              <div className="grid grid-cols-2 gap-3">
+                <Field id="p-gstin" label="GSTIN" error={fe.gstin} className="col-span-2" hint={gstin ? undefined : "Leave blank if the party has no GST registration."}>
+                  <input id="p-gstin" name="gstin" value={gstin} onChange={(e) => typeGstin(e.target.value)}
+                         className="input w-full font-mono" placeholder="19AAAAA0000A1Z5" maxLength={15} />
                 </Field>
                 <Field id="p-pan" label="PAN" error={fe.pan} hint={derivedPan ? "Taken from the GSTIN." : undefined}>
                   {derivedPan ? (
@@ -420,82 +426,83 @@ function PartySlideOver({ isOpen, editItem, onClose, canVerify }: {
                            placeholder="AAAAA0000A" maxLength={10} />
                   )}
                 </Field>
-                <Field id="p-gst_concern_name" label="Concern name (as on GST)" error={fe.gst_concern_name}>
-                  <input id="p-gst_concern_name" name="gst_concern_name" defaultValue={editItem?.gst_concern_name ?? ""} className="input w-full" />
-                </Field>
-                <Field id="p-gst_proprietor_name" label="Proprietor name (as on GST)" error={fe.gst_proprietor_name}>
-                  <input id="p-gst_proprietor_name" name="gst_proprietor_name" defaultValue={editItem?.gst_proprietor_name ?? ""} className="input w-full" />
-                </Field>
-                <Field id="p-gst_address" label="Address (as on GST)" error={fe.gst_address} className="col-span-2">
-                  <textarea id="p-gst_address" name="gst_address" defaultValue={editItem?.gst_address ?? ""} rows={2} className="input w-full" />
+                <Field id="p-gst_status" label="GST status">
+                  <select id="p-gst_status" name="gst_status" value={gstStatus} onChange={(e) => setGstStatus(e.target.value)} className="input w-full">
+                    {[["REGULAR", "Regular"], ["COMPOSITION", "Composition"], ["UNREGISTERED", "Not registered"], ["EXEMPT", "Exempt"], ["SUSPENDED", "Suspended"], ["CANCELLED", "Cancelled"]].map(([k, label]) => (
+                      <option key={k} value={k}>{label}</option>
+                    ))}
+                  </select>
                 </Field>
               </div>
+              {gstin || editItem?.gst_concern_name || editItem?.gst_proprietor_name || editItem?.gst_address ? (
+                <div className="grid grid-cols-2 gap-3">
+                  <Field id="p-gst_concern_name" label="Shop name on the GST certificate" error={fe.gst_concern_name} className="col-span-2" hint="Printed on the invoice. Blank = the name above.">
+                    <input id="p-gst_concern_name" name="gst_concern_name" defaultValue={editItem?.gst_concern_name ?? ""} className="input w-full" />
+                  </Field>
+                  <Field id="p-gst_proprietor_name" label="Owner's name on the GST certificate" error={fe.gst_proprietor_name} className="col-span-2">
+                    <input id="p-gst_proprietor_name" name="gst_proprietor_name" defaultValue={editItem?.gst_proprietor_name ?? ""} className="input w-full" />
+                  </Field>
+                  <Field id="p-gst_address" label="Address on the GST certificate" error={fe.gst_address} className="col-span-2">
+                    <textarea id="p-gst_address" name="gst_address" defaultValue={editItem?.gst_address ?? ""} rows={2} className="input w-full" />
+                  </Field>
+                </div>
+              ) : null}
             </Section>
 
-            <Section title="Address">
-              <div className="grid grid-cols-2 gap-3">
-                <Field id="p-place_of_business" label="Place of business" error={fe.place_of_business} className="col-span-2"
-                       hint="Where the shop really is, if that differs from the village on the documents.">
-                  <input id="p-place_of_business" name="place_of_business" defaultValue={editItem?.place_of_business ?? ""} className="input w-full" />
-                </Field>
-                <Field id="p-addr_village" label="AT (village / town)" error={fe.addr_village}>
-                  <input id="p-addr_village" name="addr_village" defaultValue={editItem?.addr_village ?? ""} className="input w-full" />
-                </Field>
-                <Field id="p-post_office" label="PO (post office)" error={fe.post_office}>
-                  <input id="p-post_office" name="post_office" defaultValue={editItem?.post_office ?? ""} className="input w-full" />
-                </Field>
-                <Field id="p-police_station" label="PS (police station)" error={fe.police_station}>
-                  <input id="p-police_station" name="police_station" defaultValue={editItem?.police_station ?? ""} className="input w-full" />
-                </Field>
-                <Field id="p-sub_division" label="Sub-division" error={fe.sub_division}>
-                  <input id="p-sub_division" name="sub_division" defaultValue={editItem?.sub_division ?? ""} className="input w-full" />
-                </Field>
-                <Field id="p-district" label="District" error={fe.district} hint="Checked against a licence's approved districts.">
-                  <input id="p-district" name="district" defaultValue={editItem?.district ?? ""} className="input w-full" />
-                </Field>
-                <Field id="p-pincode" label="PIN" error={fe.pincode}>
-                  <input id="p-pincode" name="pincode" defaultValue={editItem?.pincode ?? ""} className="input w-full" inputMode="numeric" maxLength={6} />
-                </Field>
-                <Field id="p-state" label="State" error={fe.state}>
-                  <input id="p-state" name="state" defaultValue={editItem?.state ?? ""} className="input w-full" placeholder="West Bengal" />
-                </Field>
-                <Field id="p-address" label="Street / landmark" error={fe.address}>
-                  <input id="p-address" name="address" defaultValue={editItem?.address ?? ""} className="input w-full" />
-                </Field>
-              </div>
-            </Section>
+            {roles.is_customer ? (
+              <Section title="Credit">
+                <div className="grid grid-cols-2 gap-3">
+                  <Field id="p-credit_limit" label="Credit limit (₹)" hint="0 = no limit. Over the limit you only get a warning." error={fe.credit_limit}>
+                    <input id="p-credit_limit" name="credit_limit" type="number" min={0} step={100} defaultValue={editItem?.credit_limit ?? 0} className="input w-full" />
+                  </Field>
+                  <Field id="p-credit_days" label="Days to pay" error={fe.credit_days}>
+                    <input id="p-credit_days" name="credit_days" type="number" min={0} max={365} defaultValue={editItem?.credit_days ?? 0} className="input w-full" />
+                  </Field>
+                  <label className="col-span-2 flex items-center gap-2 text-sm cursor-pointer select-none">
+                    <input type="checkbox" name="credit_cash_only" value="true" defaultChecked={editItem?.credit_cash_only ?? false} className="h-4 w-4 rounded border-surface-border text-leaf-600" />
+                    Cash only, no credit for this party
+                  </label>
+                </div>
+              </Section>
+            ) : (
+              <>
+                <input type="hidden" name="credit_limit" defaultValue={editItem?.credit_limit ?? 0} />
+                <input type="hidden" name="credit_days" defaultValue={editItem?.credit_days ?? 0} />
+                <input type="hidden" name="credit_cash_only" defaultValue={String(editItem?.credit_cash_only ?? false)} />
+              </>
+            )}
 
-            <Section title="Contact and credit">
-              <div className="grid grid-cols-2 gap-3">
-                <Field id="p-phone" label="Phone" error={fe.phone}>
-                  <input id="p-phone" name="phone" defaultValue={editItem?.phone ?? ""} className="input w-full" placeholder="9876543210" />
-                </Field>
-                <Field id="p-phone_contact" label="Whose number" error={fe.phone_contact}>
-                  <input id="p-phone_contact" name="phone_contact" defaultValue={editItem?.phone_contact ?? ""} className="input w-full" placeholder="e.g. Proprietor" />
-                </Field>
-                <Field id="p-alt_phone" label="Second phone" error={fe.alt_phone}>
-                  <input id="p-alt_phone" name="alt_phone" defaultValue={editItem?.alt_phone ?? ""} className="input w-full" />
-                </Field>
-                <Field id="p-alt_phone_contact" label="Whose number" error={fe.alt_phone_contact}>
-                  <input id="p-alt_phone_contact" name="alt_phone_contact" defaultValue={editItem?.alt_phone_contact ?? ""} className="input w-full" placeholder="e.g. Shop manager" />
-                </Field>
-                <Field id="p-email" label="Email" error={fe.email} className="col-span-2">
-                  <input id="p-email" name="email" type="email" defaultValue={editItem?.email ?? ""} className="input w-full" />
-                </Field>
-                <Field id="p-credit_limit" label="Credit limit (₹)" hint="0 = no limit set. A sale over the limit is posted with a warning and recorded" error={fe.credit_limit}>
-                  <input id="p-credit_limit" name="credit_limit" type="number" min={0} step={100}
-                         defaultValue={editItem?.credit_limit ?? 0} className="input w-full" />
-                </Field>
-                <Field id="p-credit_days" label="Credit days" error={fe.credit_days}>
-                  <input id="p-credit_days" name="credit_days" type="number" min={0} max={365}
-                         defaultValue={editItem?.credit_days ?? 0} className="input w-full" />
-                </Field>
-                <label className="col-span-2 flex items-center gap-2 text-sm cursor-pointer select-none">
-                  <input type="checkbox" name="credit_cash_only" value="true" defaultChecked={editItem?.credit_cash_only ?? false} className="h-4 w-4 rounded border-surface-border text-leaf-600" />
-                  Cash only: no credit for this party (the limit is ignored)
-                </label>
-              </div>
-            </Section>
+            <button type="button" onClick={() => setMore((x) => !x)} aria-expanded={more} aria-controls="p-more"
+                    className="flex w-full items-center justify-between rounded-lg border border-surface-border px-3 py-2 text-sm font-medium text-ink hover:bg-surface-subtle">
+              <span>More details <span className="font-normal text-ink-muted">(code, second phone, email…)</span></span>
+              <ChevronDown className={`h-4 w-4 transition-transform ${more ? "rotate-180" : ""}`} />
+            </button>
+            <div id="p-more" className={more ? "grid grid-cols-2 gap-3" : "hidden"}>
+              <Field id="p-code" label="Party code" error={fe.code}>
+                <input id="p-code" name="code" defaultValue={editItem?.code ?? ""} className="input w-full" placeholder="e.g. RT001" />
+              </Field>
+              <Field id="p-alias" label="Short name" error={fe.alias}>
+                <input id="p-alias" name="alias" defaultValue={editItem?.alias ?? ""} className="input w-full" />
+              </Field>
+              <Field id="p-phone_contact" label="Phone belongs to" error={fe.phone_contact}>
+                <input id="p-phone_contact" name="phone_contact" defaultValue={editItem?.phone_contact ?? ""} className="input w-full" placeholder="e.g. Owner" />
+              </Field>
+              <Field id="p-email" label="Email" error={fe.email}>
+                <input id="p-email" name="email" type="text" inputMode="email" defaultValue={editItem?.email ?? ""} className="input w-full" />
+              </Field>
+              <Field id="p-alt_phone" label="Second phone" error={fe.alt_phone}>
+                <input id="p-alt_phone" name="alt_phone" defaultValue={editItem?.alt_phone ?? ""} className="input w-full" inputMode="tel" />
+              </Field>
+              <Field id="p-alt_phone_contact" label="Second phone belongs to" error={fe.alt_phone_contact}>
+                <input id="p-alt_phone_contact" name="alt_phone_contact" defaultValue={editItem?.alt_phone_contact ?? ""} className="input w-full" placeholder="e.g. Shop manager" />
+              </Field>
+              <Field id="p-address" label="Street / landmark" error={fe.address} className="col-span-2">
+                <input id="p-address" name="address" defaultValue={editItem?.address ?? ""} className="input w-full" />
+              </Field>
+              <Field id="p-place_of_business" label="Shop address, if different" error={fe.place_of_business} className="col-span-2" hint="Only if the shop is not in the village written above.">
+                <input id="p-place_of_business" name="place_of_business" defaultValue={editItem?.place_of_business ?? ""} className="input w-full" />
+              </Field>
+            </div>
 
             {canVerify && editItem?.approval_status !== "APPROVED" && (
               <Section title="Approval">
@@ -621,7 +628,7 @@ export default function PartiesClient({ initialData, canVerify, right, archived 
             type="text"
             value={search}
             onChange={(e) => setSearch(e.target.value)}
-            placeholder="Name, place, LOA, MFMS ID, GSTIN, PAN, phone…"
+            placeholder="Name, place, licence, FMS ID, GSTIN, PAN, phone…"
             className="w-full pl-9 pr-4 py-2 bg-white border border-surface-border rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-leaf-500/20 focus:border-leaf-500 placeholder:text-ink-faint shadow-sm"
             aria-label="Search parties"
           />
@@ -656,8 +663,8 @@ export default function PartiesClient({ initialData, canVerify, right, archived 
               <tr>
                 <th>Code</th>
                 <th>Party</th>
-                <th>Roles</th>
-                <th>LOA</th>
+                <th>What they are</th>
+                <th>Licences</th>
                 <th>Area</th>
                 <th>GSTIN</th>
                 <th>GST Status</th>
@@ -697,19 +704,19 @@ export default function PartiesClient({ initialData, canVerify, right, archived 
                         {p.is_supplier && <span className="badge badge-navy">Supplier</span>}
                         {p.is_cf_agent && <span className="badge badge-gold">C&F</span>}
                         {p.is_transporter && <span className="badge badge-gray">Transport</span>}
-                        {p.is_wholesaler_licensed && <span className="badge badge-green">Wholesale</span>}
-                        {p.is_retailer_licensed && <span className="badge badge-green">Retail</span>}
+                        {p.is_wholesaler_licensed && <span className="badge badge-green">Wholesaler</span>}
+                        {p.is_retailer_licensed && <span className="badge badge-green">Retailer</span>}
                       </div>
                     </td>
                     <td>
                       {p.loa_applicable ? (
                         <div className="flex flex-wrap gap-1">
                           {p.loas.map((l) => <LoaBadge key={l.id} loa={l} />)}
-                          {p.loas.length === 0 && <span className="badge badge-red">LOA details missing</span>}
-                          {p.mfms_id && <span className="badge badge-gray font-mono" title="MFMS ID">{p.mfms_id}</span>}
+                          {p.loas.length === 0 && <span className="badge badge-red">Licence numbers missing</span>}
+                          {p.mfms_id && <span className="badge badge-gray font-mono" title="FMS (MFMS) ID">FMS {fmsIdText(p.mfms_id, p.mfms_id_retail)}</span>}
                         </div>
                       ) : (
-                        <span className="text-xs text-ink-muted">Non-LOA</span>
+                        <span className="text-xs text-ink-muted">No licence</span>
                       )}
                     </td>
                     <td className="text-xs text-ink-muted">

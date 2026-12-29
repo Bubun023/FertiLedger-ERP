@@ -24,6 +24,7 @@ import { cannotInvoiceTogether, invoiceItems, type OpenChallan } from "@/lib/sal
 import { formatCurrency, formatDate, cn } from "@/lib/utils";
 import { istToday } from "@/lib/daily-work";
 import { resolvePlaceOfSupply, expectedInterstate, supplyTypeMismatch } from "@/lib/gst";
+import { useDraftsOnly } from "@/components/layout/StaffRole";
 
 /* ── types ── */
 export type InvoiceFormOptions = {
@@ -102,6 +103,7 @@ export default function SalesInvoicesClient({
   /** may this user edit / cancel / delete invoices (migration 084) */
   right: EntryRight;
 }) {
+  const draftsOnly = useDraftsOnly();
   const router = useRouter();
   const [invoices, setInvoices] = useState(initialInvoices);
   useEffect(() => setInvoices(initialInvoices), [initialInvoices]);
@@ -581,14 +583,14 @@ export default function SalesInvoicesClient({
                           {inv.due_date ? formatDate(inv.due_date) : "—"}
                         </td>
                         <td className="text-xs">
-                          {inv.is_counter_memo || inv.status === "CANCELLED" ? <span className="text-ink-faint">—</span> : (
+                          {inv.is_counter_memo || inv.status === "CANCELLED" || (draftsOnly && !inv.mfms_dd_number) ? <span className="text-ink-faint">—</span> : draftsOnly ? <span className="font-mono">{inv.mfms_dd_number}</span> : (
                             <button onClick={() => handleMfmsDd(inv.id, inv.invoice_number, inv.mfms_dd_number)} disabled={isPending}
                               title={inv.mfms_dd_number ? "Change the MFMS DD number" : "Record the MFMS DD number"}
                               className={cn("font-mono hover:underline disabled:opacity-50", inv.mfms_dd_number ? "text-ink" : "text-leaf-700")}>
                               {inv.mfms_dd_number ?? "+ Add"}
                             </button>
                           )}
-                          {inv.mfms_receipt_ref && (
+                          {inv.mfms_receipt_ref && !draftsOnly && (
                             <button onClick={() => handleMfmsReceipt(inv)} disabled={isPending} title="Correct the MFMS receipt"
                               className="block font-mono text-ink-muted hover:underline disabled:opacity-50">
                               Receipt {inv.mfms_receipt_ref}
@@ -597,7 +599,7 @@ export default function SalesInvoicesClient({
                         </td>
                         <td><span className={cn("badge text-xs", STATUS_CLASS[inv.status] ?? "badge")}>{inv.status}</span><EntryNote row={inv} /></td>
                         <td className="whitespace-nowrap">
-                          {inv.status === "DRAFT" && (
+                          {inv.status === "DRAFT" && !draftsOnly && (
                             <button onClick={() => handlePost(inv.id, inv.invoice_number)} disabled={isPending}
                               className="text-xs px-2 py-1 bg-leaf-700 text-white rounded hover:bg-leaf-700/90 disabled:opacity-50">
                               Post
@@ -681,10 +683,10 @@ export default function SalesInvoicesClient({
                     <td className="text-right">{formatCurrency(r.net_receivable)}</td>
                     <td className={cn("text-right", r.days_pending > 1 ? "font-semibold text-red-600" : "")}>{r.days_pending}</td>
                     <td>
-                      <button onClick={() => handleMfmsDd(r.id, r.invoice_number, null)} disabled={isPending}
+                      {!draftsOnly && <button onClick={() => handleMfmsDd(r.id, r.invoice_number, null)} disabled={isPending}
                         className="text-xs px-2 py-1 border border-leaf-700 text-leaf-700 rounded hover:bg-leaf-700/10 disabled:opacity-50">
                         Add DD no
-                      </button>
+                      </button>}
                     </td>
                   </tr>
                 ))}

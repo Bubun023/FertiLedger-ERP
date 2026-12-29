@@ -8,6 +8,7 @@ import { getOrdersToInvoice } from "@/actions/sales-invoices";
 import LoadError from "@/components/LoadError";
 import { dbErrorMessage } from "@/lib/db-error";
 import ChallansClient, { type Tab } from "./ChallansClient";
+import { hasRole, isAdminRole, isDraftsOnly } from "@/lib/roles";
 
 export const metadata: Metadata = { title: "Deliveries on Challan — Sales" };
 
@@ -23,5 +24,5 @@ export default async function SaleChallansPage({ searchParams }: { searchParams?
   const tab = (["open", "drafts", "all", "gaps"] as const).find((t) => t === searchParams?.tab) as Tab | undefined;
   return <ChallansClient key={`${tab ?? ""}${searchParams?.order ?? ""}`} open={open} drafts={drafts} latest={latest} gaps={controls.gaps} days={controls.days} lookups={lookups}
     orders={orders} right={rights.sale_challans} initialTab={tab} initialOrderId={searchParams?.order}
-    can={{ enter: role !== "VIEWER" && role !== "FMS_COMPLIANCE", admin: ["SUPER_ADMIN", "BRANCH_ADMIN"].includes(role), invoice: ["SUPER_ADMIN", "BRANCH_ADMIN", "SALES_MANAGER", "ACCOUNTANT"].includes(role) }} />;
+    can={{ enter: role !== "VIEWER" && role !== "FMS_COMPLIANCE", post: !isDraftsOnly(role), admin: isAdminRole(role), invoice: isDraftsOnly(role) || hasRole(role, ["SUPER_ADMIN", "BRANCH_ADMIN", "SALES_MANAGER", "ACCOUNTANT"]) }} />;
 }

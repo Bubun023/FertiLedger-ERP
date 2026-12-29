@@ -15,6 +15,7 @@ import EntryActions from '@/components/entries/EntryActions';
 import { useEntryEdit, correctedToast, EditBanner, EntryNote, type EntryEdit } from '@/components/entries/useEntryEdit';
 import type { EntryRight } from '@/lib/entries';
 import { CHEQUE_LABEL, PURPOSES, isChequeMode, purposeLabel, unusedAmount, type ChequeStatus, type ReceiptPurpose } from '@/lib/receipts';
+import { useDraftsOnly } from '@/components/layout/StaffRole';
 
 type Allocation = { id: string; invoice_type: string; invoice_id: string; allocated_amount: number };
 
@@ -53,6 +54,7 @@ const toIdentify = (r: Receipt) => r.receipt_purpose === 'UNIDENTIFIED' && r.sta
 type Show = 'ALL' | 'UNIDENTIFIED' | 'UNUSED';
 
 export default function ReceiptsClient({ initialData: receipts, lookups, today, canWrite, right, initialShow }: { initialData: Receipt[]; lookups: FormLookups; today: string; canWrite: boolean; right: EntryRight; initialShow: Show }) {
+  const draftsOnly = useDraftsOnly();
   const router = useRouter();
   const [show, setShow] = useState<Show>(initialShow);
   const [identifying, setIdentifying] = useState<Receipt | null>(null);
@@ -194,7 +196,7 @@ export default function ReceiptsClient({ initialData: receipts, lookups, today, 
                   <td><span className={cn('badge', r.status === 'POSTED' ? 'badge-success' : r.status === 'DRAFT' ? 'badge-warning' : 'badge-danger')}>{r.status.charAt(0) + r.status.slice(1).toLowerCase()}</span>
                     {chequeOf(r) && <div className={cn('mt-0.5 text-xs', noMoney(r) ? 'font-medium text-red-700' : 'text-ink-muted')}>Cheque: {CHEQUE_LABEL[chequeOf(r)!].toLowerCase()}</div>}
                     <EntryNote row={r} /></td>
-                  <td className="text-right whitespace-nowrap">{canWrite && <>
+                  <td className="text-right whitespace-nowrap">{canWrite && (!draftsOnly || r.status === 'DRAFT') && <>
                     {toIdentify(r) && <button onClick={() => setIdentifying(r)} className="btn-primary text-xs px-3 py-1">Identify</button>}
                     {r.receipt_type === 'RECEIPT' && r.receipt_purpose === 'ADVANCE' && r.status !== 'CANCELLED' && !noMoney(r) && (
                       <button onClick={() => setLinking(r)} className="mr-2 rounded border border-slate-300 px-3 py-1 text-xs hover:bg-slate-50">{r.sales_order ? 'Change order' : 'Link order'}</button>
@@ -202,7 +204,7 @@ export default function ReceiptsClient({ initialData: receipts, lookups, today, 
                     {((r.status === 'DRAFT' && r.receipt_purpose === 'INVOICE') || unusedOf(r) > 0) && (
                       <button onClick={() => setAllocatingId(r.id)} className="mr-2 rounded border border-slate-300 px-3 py-1 text-xs hover:bg-slate-50">Allocate</button>
                     )}
-                    {r.status === 'DRAFT' && (
+                    {r.status === 'DRAFT' && !draftsOnly && (
                       <button onClick={() => handlePost(r)} disabled={postingId === r.id} className="btn-primary text-xs px-3 py-1 disabled:opacity-50">
                         {postingId === r.id ? 'Posting…' : 'Post'}
                       </button>

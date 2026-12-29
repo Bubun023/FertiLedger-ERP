@@ -1,4 +1,5 @@
 // Audit log (migration 082): plain words for what the database recorded.
+import { roleLabel } from "./roles";
 export type AuditChange = { field: string; old: string | null; new: string | null };
 export type AuditRow = {
   id: string; at: string; user_name: string | null; user_email: string | null; user_role: string | null;
@@ -127,7 +128,7 @@ export function leadChanges(r: Pick<AuditRow, "changes" | "kind">, max = 4): Aud
   const list = r.kind === "CREATED" ? r.changes.filter((c) => !["0", "0.00", "false"].includes(c.new ?? "")) : r.changes;
   return [...list].sort((a, b) => rank(a.field) - rank(b.field)).slice(0, max);
 }
-export const roleLabel = (r: string | null) => (r ? sentence(r.toLowerCase()) : "");
+export { roleLabel };
 
 /** Entries from before migration 082 carry no old and new values. */
 export const isOld = (r: Pick<AuditRow, "source">) => r.source !== "db";

@@ -88,6 +88,11 @@ const USERS = [
   ["stock@fertiledger.test", "Demo Stock Manager", "STOCK_MANAGER"],
   ["fms@fertiledger.test", "Demo FMS Officer", "FMS_COMPLIANCE"],
   ["viewer@fertiledger.test", "Demo Viewer", "VIEWER"],
+  ["manager@fertiledger.test", "Demo Manager", "MANAGER"],
+  ["co1@fertiledger.test", "Demo CO-1", "CO_1"],
+  ["co2@fertiledger.test", "Demo CO-2", "CO_2"],
+  ["do1@fertiledger.test", "Demo DO-1", "DO_1"],
+  ["do2@fertiledger.test", "Demo DO-2", "DO_2"],
 ];
 for (const [email, name, role] of USERS) {
   if (sql(`select count(*) from auth.users where email = '${email}'`) !== "0") continue;

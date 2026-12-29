@@ -12,6 +12,7 @@ import EntryActions from "@/components/entries/EntryActions";
 import { useEntryEdit, correctedToast, EditBanner, EntryNote } from "@/components/entries/useEntryEdit";
 import type { EntryForEdit, EntryRight } from "@/lib/entries";
 import { istToday } from "@/lib/daily-work";
+import { useDraftsOnly } from "@/components/layout/StaffRole";
 
 type Invoice = {
   id: string;
@@ -82,6 +83,7 @@ export default function PurchaseInvoicesClient({
   /** may this user edit / cancel / delete purchase invoices (migration 084) */
   right: EntryRight;
 }) {
+  const draftsOnly = useDraftsOnly();
   const router = useRouter();
   const [search, setSearch]         = useState("");
   const [statusFilter, setStatus]   = useState("ALL");
@@ -292,7 +294,7 @@ export default function PurchaseInvoicesClient({
                         </td>
                         <td className="px-4 py-3"><span className={`${STATUS_BADGE[inv.status] ?? "badge"} text-xs`}>{inv.status}</span><EntryNote row={inv} /></td>
                         <td className="px-4 py-3">
-                          {inv.status === "DRAFT" && (
+                          {inv.status === "DRAFT" && !draftsOnly && (
                             <button onClick={() => handlePost(inv.id, inv.invoice_number)}
                               className="inline-flex items-center gap-1 text-xs px-2 py-1 bg-leaf-600 text-white rounded hover:bg-leaf-700 transition-colors">
                               <CheckCircle className="w-3 h-3" />Post

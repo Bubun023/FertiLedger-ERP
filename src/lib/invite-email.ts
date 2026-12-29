@@ -1,4 +1,5 @@
 // Content of the invitation email. Pure functions (no I/O) so they can be unit tested.
+import { roleLabel } from "./roles";
 
 export interface InviteEmailInput {
   organisationName: string;
@@ -8,19 +9,7 @@ export interface InviteEmailInput {
   invitedBy?: string | null;
 }
 
-const ROLE_LABELS: Record<string, string> = {
-  SUPER_ADMIN: "Super Admin",
-  BRANCH_ADMIN: "Branch Admin",
-  ACCOUNTANT: "Accountant",
-  SALES_MANAGER: "Sales Manager",
-  STOCK_MANAGER: "Stock Manager",
-  FMS_COMPLIANCE: "FMS Compliance",
-  VIEWER: "Viewer",
-};
-
-export function roleLabel(role: string): string {
-  return ROLE_LABELS[role] ?? role.replace(/_/g, " ").toLowerCase().replace(/\b\w/g, (c) => c.toUpperCase());
-}
+export { roleLabel };
 
 export function escapeHtml(s: string): string {
   return s.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!);

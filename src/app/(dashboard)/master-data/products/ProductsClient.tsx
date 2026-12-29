@@ -16,6 +16,7 @@ import { formatCurrency } from "@/lib/utils";
 import { MasterActions } from "@/components/entries/EntryActions";
 import ArchivedToggle from "@/components/entries/ArchivedToggle";
 import type { EntryRight } from "@/lib/entries";
+import { useDraftsOnly } from "@/components/layout/StaffRole";
 
 // ─── Types ─────────────────────────────────────────────────────
 type Product = {
@@ -393,6 +394,7 @@ function ProductSlideOver({
 
 // ─── Main Client Component ─────────────────────────────────────
 export default function ProductsClient({ initialData, right, archived }: Props) {
+  const draftsOnly = useDraftsOnly();
   const [search, setSearch] = useState("");
   const [isOpen, setIsOpen] = useState(false);
   const [editItem, setEditItem] = useState<Product | null>(null);
@@ -415,9 +417,9 @@ export default function ProductsClient({ initialData, right, archived }: Props) 
           <h1 className="page-title">Products</h1>
           <p className="page-subtitle">Fertilizers, pesticides, seeds and all traded items</p>
         </div>
-        <button onClick={openAdd} className="btn btn-primary inline-flex items-center gap-2">
+        {!draftsOnly && <button onClick={openAdd} className="btn btn-primary inline-flex items-center gap-2">
           <Plus className="w-4 h-4" /> Add Product
-        </button>
+        </button>}
       </div>
 
       <ArchivedToggle archived={archived} />

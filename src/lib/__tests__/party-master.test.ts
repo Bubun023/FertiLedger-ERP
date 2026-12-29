@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { loaNumberError, matchesSearch, mfmsIdError, panFromGstin, partyDisplayName, partyGstName, partySearchText, readLoas } from "../party-master";
+import { loaNumberError, matchesSearch, mfmsIdError, panFromGstin, partyDisplayName, partyGstName, partySearchText, partyRoles, inSlot, FERT_RETAIL, FERT_WHOLESALE, readLoas, readSimpleParty, fmsIdText, fmsIdsOf } from "../party-master";
 
 describe("MFMS ID", () => {
   it("accepts 6 or 7 digits", () => {
@@ -83,5 +83,65 @@ describe("GST name and search (076)", () => {
     const hay = partySearchText({ ...p, place_of_business: "Nadanghat", post_office: "Kalna", loas: [{ licence_number: "F05189" }] });
     for (const q of ["dhara nadanghat", "f05189", "484284", "kalna KRISHI", "", "  "]) expect(matchesSearch(hay, q)).toBe(true);
     expect(matchesSearch(hay, "dhara burdwan")).toBe(false);
+  });
+});
+
+describe("wholesale and retail fertilizer licence (090)", () => {
+  const form = (o: Record<string, string>) => (k: string) => o[k];
+  const lic = (pre: string, no: string, to = "2028-12-31") => ({ [`${pre}_number`]: no, [`${pre}_issue_date`]: "2024-01-01", [`${pre}_expiry_date`]: to });
+  it("reads one number for each", () => {
+    const r = readLoas(form({ ...lic("loa_fertw", "f00001"), ...lic("loa_fertr", "F00002"), ...lic("loa_seed", "S00001") }));
+    expect(r.errors).toEqual({});
+    expect(r.loas.map((l) => [l.number, l.level])).toEqual([["F00001", "WHOLESALE"], ["F00002", "RETAIL"], ["S00001", undefined]]);
+  });
+  it("refuses the same number in both boxes: they are two licences", () => {
+    const r = readLoas(form({ ...lic("loa_fertw", "F00001"), ...lic("loa_fertr", "f00001") }));
+    expect(r.errors.loa_fertr_number?.[0]).toMatch(/separate licence numbers/);
+  });
+  it("puts a licence on file in its box", () => {
+    const f = (loa_level: string | null) => ({ licence_type: "FERTILIZER", loa_level });
+    expect([inSlot(FERT_WHOLESALE, f("BOTH")), inSlot(FERT_RETAIL, f("BOTH")), inSlot(FERT_RETAIL, f("WHOLESALE"))]).toEqual([true, true, false]);
+    expect([inSlot(FERT_WHOLESALE, f(null), "WHOLESALER"), inSlot(FERT_RETAIL, f(null), "WHOLESALER"), inSlot(FERT_RETAIL, f(null))]).toEqual([true, false, true]);
+  });
+});
+
+describe("the simple party form (090)", () => {
+  const read = (o: Record<string, string>) => readSimpleParty((k) => o[k])!;
+  const shop = { buyer_kind: "SHOP", is_customer: "true" };
+  it("is not used for a CSV row", () => expect(readSimpleParty(() => null)).toBeNull());
+  it("works out the older columns from the answers", () => {
+    expect(read({ ...shop, is_retailer_licensed: "true", is_wholesaler_licensed: "true", no_licence: "PENDING" }).values).toMatchObject({
+      party_type: "CUSTOMER", fert_authorization: "WHOLESALE_RETAIL", loa_applicable: "true", loa_pending: "true", verification_mode: "" });
+    expect(read({ ...shop, is_supplier: "true", is_retailer_licensed: "true", no_licence: "AADHAAR_PAN" }).values).toMatchObject({
+      party_type: "BOTH", fert_authorization: "RETAILER", loa_applicable: "false", loa_pending: "false", verification_mode: "AADHAAR_PAN" });
+    expect(read({ buyer_kind: "COOPERATIVE", is_customer: "true" }).values).toMatchObject({ fert_authorization: "COOPERATIVE", is_retailer_licensed: "false" });
+    expect(read({ buyer_kind: "SHOP", is_supplier: "true" }).values).toMatchObject({ party_type: "SUPPLIER", fert_authorization: "" });
+    expect(read({ buyer_kind: "SHOP", is_cf_agent: "true" }).values.party_type).toBe("CF_AGENT");
+  });
+  it("for fertilizer the licences on file count, not the ticks", () => {
+    const r = read({ ...shop, is_retailer_licensed: "true", is_wholesaler_licensed: "true", loa_fertr_number: "F00002", mfms_retail: "123456", no_licence: "PENDING" });
+    expect(r.values).toMatchObject({ mfms_id: "123456", mfms_id_retail: "123456", fert_authorization: "RETAILER", is_wholesaler_licensed: "true", loa_applicable: "true", loa_pending: "false" });
+    expect(read({ ...shop, loa_fertw_number: "F00001", mfms_wholesale: "123456" })).toMatchObject({ errors: {}, values: { fert_authorization: "WHOLESALER", is_wholesaler_licensed: "true" } });
+  });
+  it("each fertilizer licence has its own FMS ID (091)", () => {
+    const both = { ...shop, loa_fertw_number: "F00001", loa_fertr_number: "F00002" };
+    expect(read({ ...both, mfms_wholesale: "111111", mfms_retail: "2222222" })).toMatchObject({ errors: {}, values: { mfms_id: "111111", mfms_id_retail: "2222222" } });
+    expect(Object.keys(read(both).errors)).toEqual(["mfms_wholesale", "mfms_retail"]);
+    expect(read({ ...both, mfms_wholesale: "111111", mfms_retail: "111111" }).errors.mfms_retail?.[0]).toMatch(/separate FMS IDs/);
+    expect(read({ ...both, mfms_wholesale: "111111", mfms_retail: "12" }).errors.mfms_retail?.[0]).toMatch(/6 or 7 digits/);
+    expect([fmsIdText("1", "2"), fmsIdText("1", "1"), fmsIdText("1", null), fmsIdText(null, null)]).toEqual(["1/2", "1", "1", ""]);
+    const p = (mfms_id: string, mfms_id_retail: string | null, fert_authorization: string) => fmsIdsOf({ mfms_id, mfms_id_retail, fert_authorization });
+    expect([p("1", "2", "WHOLESALE_RETAIL"), p("2", "2", "RETAILER"), p("1", null, "WHOLESALER"), p("2", null, "RETAILER")]).toEqual([
+      { wholesale: "1", retail: "2" }, { wholesale: "", retail: "2" }, { wholesale: "1", retail: "" }, { wholesale: "", retail: "2" }]);
+  });
+  it("asks for what is missing", () => {
+    expect(read({ buyer_kind: "SHOP" }).errors.roles).toBeDefined();
+    expect(read(shop).errors.shop).toBeDefined();
+  });
+  it("reads the ticks from older records", () => {
+    const p = { party_type: "CUSTOMER", is_customer: false, is_supplier: false, is_cf_agent: false, is_transporter: false };
+    expect(partyRoles(p).is_customer).toBe(true);
+    expect(partyRoles({ ...p, party_type: "BOTH" })).toMatchObject({ is_customer: true, is_supplier: true });
+    expect(partyRoles({ ...p, is_supplier: true })).toMatchObject({ is_customer: false, is_supplier: true });
   });
 });

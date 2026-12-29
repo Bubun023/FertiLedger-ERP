@@ -57,7 +57,7 @@ describe("O-form register import", () => {
     };
     expect(await edit(B)).toEqual({ success: true });
     expect((await party(B)).phone).toBe("9000000009");
-    expect((await edit(A)).error).toMatch(/already has an LOA/);
+    expect((await edit(A)).error).toMatch(/licence number on file/);
   });
 
   it("a corrected register fills in the dates and renews, keeping other LOAs and what was typed since", async () => {

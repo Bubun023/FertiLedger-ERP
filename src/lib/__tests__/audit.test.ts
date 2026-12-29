@@ -40,7 +40,7 @@ describe("audit wording", () => {
   });
   it("one CSV line has everything", () => {
     expect(csvRow(row({ changes: [{ field: "credit_limit", old: "1", new: "2" }], reason: "asked" }))).toEqual(
-      ["27-12-2026", "12:15:05 AM", "Asha", "a@x.test", "Super admin", "Edited", "Party", "Krishi", "", "Credit limit: 1 → 2", "asked"]);
+      ["27-12-2026", "12:15:05 AM", "Asha", "a@x.test", "Super Admin", "Edited", "Party", "Krishi", "", "Credit limit: 1 → 2", "asked"]);
   });
   it("sums up who did what to one record", () => {
     const s = lifeSummary([row({ kind: "CANCELLED", user_name: "C" }), row({ user_name: "B2" }), row({ user_name: "B1" }), row({ kind: "CREATED", user_name: "A" })]);

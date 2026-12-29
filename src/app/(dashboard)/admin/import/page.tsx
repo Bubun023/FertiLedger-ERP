@@ -1,12 +1,13 @@
 import { getUserContext } from "@/actions/context";
 import ImportClient from "./ImportClient";
+import { hasRole } from "@/lib/roles";
 
 export const metadata = { title: "Data Import | FertiLedger ERP" };
 export const dynamic = "force-dynamic";
 
 export default async function ImportPage() {
   const ctx = await getUserContext();
-  const allowed = ["SUPER_ADMIN", "BRANCH_ADMIN", "ACCOUNTANT"].includes(ctx.roleName ?? "");
+  const allowed = hasRole(ctx.roleName, ["SUPER_ADMIN", "BRANCH_ADMIN", "ACCOUNTANT"]);
   return (
     <div className="p-6 space-y-6">
       <div>

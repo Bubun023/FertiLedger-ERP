@@ -5,7 +5,7 @@ import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import { dbErrorMessage } from "@/lib/db-error";
 import { getUserContext, writeAuditLog } from "./context";
-import { panFromGstin, readLoas, type LoaInput } from "@/lib/party-master";
+import { panFromGstin, readLoas, readSimpleParty, type LoaInput, type LoaLevel } from "@/lib/party-master";
 
 // ─── Zod Schemas ──────────────────────────────────────────────
 const GSTIN_REGEX = /^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z]{1}[1-9A-Z]{1}Z[0-9A-Z]{1}$/;
@@ -78,6 +78,7 @@ const PartySchema = z.object({
 
   // MFMS / FMS identifiers
   mfms_id:                z.string().trim().regex(/^\d{6,7}$/, "MFMS ID must be 6 or 7 digits").optional().or(z.literal("")),
+  mfms_id_retail:         z.string().trim().regex(/^\d{6,7}$/, "Retail MFMS ID must be 6 or 7 digits").optional().or(z.literal("")),
   fms_dealer_id:          opt(50),
   fms_retailer_id:        opt(50),
 });
@@ -96,7 +97,7 @@ const TEXT_FIELDS = [
   "name", "proprietor_name", "code", "alias", "fert_authorization", "gstin", "pan", "state_code", "place_of_supply",
   "gst_concern_name", "gst_proprietor_name", "gst_address", "phone", "alt_phone", "email", "website", "addr_village",
   "post_office", "police_station", "sub_division", "address", "state", "district", "pincode", "payment_terms_text",
-  "mfms_id", "fms_dealer_id", "fms_retailer_id", "place_of_business", "phone_contact", "alt_phone_contact", "verification_mode",
+  "mfms_id", "mfms_id_retail", "fms_dealer_id", "fms_retailer_id", "place_of_business", "phone_contact", "alt_phone_contact", "verification_mode",
   "trade_licence_no",
 ] as const;
 const FLAG_FIELDS = [
@@ -107,7 +108,10 @@ type Parsed = { row: Record<string, unknown>; loaApplicable: boolean; loas: LoaI
 
 /** Reads and validates the whole party form (or CSV row), LOA block included. */
 function readPartyForm(fd: FormData): { fieldErrors: Record<string, string[]> } | Parsed {
-  const get = (k: string) => (fd.get(k) as string | null) ?? null;
+  const field = (k: string) => (fd.get(k) as string | null) ?? null;
+  // the form asks once what the party is; a CSV file gives the columns themselves
+  const simple = readSimpleParty(field);
+  const get = (k: string) => simple?.values[k] ?? field(k);
   const raw: Record<string, unknown> = {
     party_type: get("party_type") || "CUSTOMER",
     gst_status: get("gst_status") || "UNREGISTERED",
@@ -128,9 +132,13 @@ function readPartyForm(fd: FormData): { fieldErrors: Record<string, string[]> } 
   // an LOA dealer whose LOA papers are still to come: saved without an LOA, so fertilizer stays blocked for it
   const loaPending = get("loa_pending") === "true" && loa.applicable && loa.loas.length === 0;
   if (loaPending) delete loa.errors.loa_applicable;
-  const fieldErrors: Record<string, string[]> = { ...(parsed.success ? {} : parsed.error.flatten().fieldErrors), ...loa.errors };
-  if (parsed.success && loa.loas.some((l) => l.type === "FERTILIZER") && !parsed.data.mfms_id) {
-    fieldErrors.mfms_id = ["Enter the MFMS ID (6-7 digits) for a party with a fertilizer LOA"];
+  const fieldErrors: Record<string, string[]> = { ...(parsed.success ? {} : parsed.error.flatten().fieldErrors), ...loa.errors, ...simple?.errors };
+  if (parsed.success && !simple) {
+    const levels = loa.loas.filter((l) => l.type === "FERTILIZER");
+    if (levels.length && !parsed.data.mfms_id) fieldErrors.mfms_id = ["Enter the FMS (MFMS) ID, 6 or 7 digits: a party with a fertilizer licence needs it"];
+    else if (levels.length > 1 && (!parsed.data.mfms_id_retail || parsed.data.mfms_id_retail === parsed.data.mfms_id)) {
+      fieldErrors.mfms_id_retail = ["Enter the retail FMS ID too (mfms_id_retail): wholesale and retail have separate IDs"];
+    }
   }
   if (!parsed.success || Object.keys(fieldErrors).length) return { fieldErrors };
 
@@ -152,7 +160,7 @@ function readPartyForm(fd: FormData): { fieldErrors: Record<string, string[]> } 
       addr_village: nz(d.addr_village), post_office: nz(d.post_office), police_station: nz(d.police_station),
       sub_division: nz(d.sub_division), address: nz(d.address), state: nz(d.state), district: nz(d.district), pincode: nz(d.pincode),
       credit_limit: d.credit_limit, credit_days: d.credit_days, credit_cash_only: d.credit_cash_only, payment_terms_text: nz(d.payment_terms_text),
-      mfms_id: nz(d.mfms_id), fms_dealer_id: nz(d.fms_dealer_id), fms_retailer_id: nz(d.fms_retailer_id),
+      mfms_id: nz(d.mfms_id), mfms_id_retail: nz(d.mfms_id_retail), fms_dealer_id: nz(d.fms_dealer_id), fms_retailer_id: nz(d.fms_retailer_id),
       loa_applicable: loa.applicable,
       place_of_business: nz(d.place_of_business), phone_contact: nz(d.phone_contact), alt_phone_contact: nz(d.alt_phone_contact),
       verification_mode: nz(d.verification_mode), trade_licence_no: nz(d.trade_licence_no),
@@ -248,7 +256,7 @@ export async function addParty(
     try { await saveLoas(inserted.id, p); }
     catch (e) {
       revalidatePath("/master-data/parties");
-      return { savedId: inserted.id, error: `Party saved, but its LOA details were not: ${e instanceof Error ? e.message : e}. Edit the party to add them.` };
+      return { savedId: inserted.id, error: `Party saved, but its licence details were not: ${e instanceof Error ? e.message : e}. Edit the party to add them.` };
     }
 
     await writeAuditLog({ ctx, action: "INSERT", tableName: "parties", recordId: inserted?.id, newValues: { ...data, loas: p.loas } });
@@ -276,7 +284,7 @@ export async function updateParty(
       const { count, error } = await supabase.from("licences").select("id", { count: "exact", head: true })
         .eq("party_id", id).eq("tenant_id", ctx.tenantId).eq("is_loa", true).eq("is_active", true);
       if (error) throw new Error(error.message);
-      if (count) return { error: "This party already has an LOA on file: reload the page and edit it again" };
+      if (count) return { error: "This party has a licence number on file. Keep the number, or choose one of the No licence answers" };
     }
 
     const data = { ...p.row, updated_by: ctx.userId, updated_at: new Date().toISOString() };
@@ -295,13 +303,17 @@ export async function updateParty(
 
 function firstError(fe: Record<string, string[]>): string {
   const [k, v] = Object.entries(fe)[0] ?? [];
-  return k ? `${k}: ${v?.[0] ?? "invalid"}` : "Check the form";
+  const m = v?.[0] ?? "Not valid";
+  // our own messages are sentences; zod's standard ones need the name of the field
+  return k ? (/^(String|Number|Expected|Required|Invalid (input|enum))/.test(m) ? `${k.replace(/_/g, " ")}: ${m}` : m) : "Check the form";
 }
 
 // ─── Get Parties ──────────────────────────────────────────────
 export type PartyLoa = {
   id: string; licence_type: "FERTILIZER" | "PESTICIDE" | "SEED"; licence_number: string;
   valid_from: string | null; valid_to: string | null; renewal_date: string | null;
+  /** fertilizer only (090) */
+  loa_level: LoaLevel | null;
   verification_status: string | null; status: string | null; is_loa: boolean; is_active: boolean;
 };
 export type PartyRecord = {
@@ -314,7 +326,7 @@ export type PartyRecord = {
   addr_village: string | null; post_office: string | null; police_station: string | null; sub_division: string | null;
   address: string | null; state: string | null; district: string | null; pincode: string | null;
   credit_limit: number; credit_days: number; credit_cash_only: boolean; payment_terms_text: string | null;
-  mfms_id: string | null; fms_dealer_id: string | null; fms_retailer_id: string | null;
+  mfms_id: string | null; mfms_id_retail: string | null; fms_dealer_id: string | null; fms_retailer_id: string | null;
   loa_applicable: boolean; is_active: boolean; created_at: string;
   place_of_business: string | null; phone_contact: string | null; alt_phone_contact: string | null; gst_name: string | null;
   verification_mode: string | null; trade_licence_no: string | null;
@@ -331,8 +343,8 @@ export async function getParties(includeArchived = false): Promise<PartyRecord[]
 
     let query = supabase
       .from("parties")
-      .select("id,name,display_name,proprietor_name,code,alias,party_type,is_customer,is_supplier,is_cf_agent,is_transporter,is_wholesaler_licensed,is_retailer_licensed,fert_authorization,gstin,gst_status,pan,state_code,place_of_supply,gst_concern_name,gst_proprietor_name,gst_address,phone,alt_phone,email,website,addr_village,post_office,police_station,sub_division,address,state,district,pincode,credit_limit,credit_days,credit_cash_only,payment_terms_text,mfms_id,fms_dealer_id,fms_retailer_id,loa_applicable,is_active,created_at,place_of_business,phone_contact,alt_phone_contact,gst_name,verification_mode,trade_licence_no,approval_status,approval_note,approved_at," +
-        "licences!licences_party_id_fkey(id,licence_type,licence_number,valid_from,valid_to,renewal_date,verification_status,status,is_loa,is_active)")
+      .select("id,name,display_name,proprietor_name,code,alias,party_type,is_customer,is_supplier,is_cf_agent,is_transporter,is_wholesaler_licensed,is_retailer_licensed,fert_authorization,gstin,gst_status,pan,state_code,place_of_supply,gst_concern_name,gst_proprietor_name,gst_address,phone,alt_phone,email,website,addr_village,post_office,police_station,sub_division,address,state,district,pincode,credit_limit,credit_days,credit_cash_only,payment_terms_text,mfms_id,mfms_id_retail,fms_dealer_id,fms_retailer_id,loa_applicable,is_active,created_at,place_of_business,phone_contact,alt_phone_contact,gst_name,verification_mode,trade_licence_no,approval_status,approval_note,approved_at," +
+        "licences!licences_party_id_fkey(id,licence_type,licence_number,valid_from,valid_to,renewal_date,loa_level,verification_status,status,is_loa,is_active)")
       .eq("tenant_id", ctx.tenantId)
       .order("display_name", { ascending: true });
 

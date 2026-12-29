@@ -13,6 +13,7 @@ import EntryActions from '@/components/entries/EntryActions';
 import { useEntryEdit, correctedToast, EditBanner, EntryNote, type EntryEdit } from '@/components/entries/useEntryEdit';
 import type { EntryRight } from '@/lib/entries';
 import { istToday } from '@/lib/daily-work';
+import { useDraftsOnly } from '@/components/layout/StaffRole';
 
 type JVLine = {
   id: string;
@@ -46,6 +47,7 @@ const VOUCHER_TYPES = ['JOURNAL', 'PAYMENT', 'RECEIPT', 'CONTRA', 'PURCHASE', 'S
 const STATUS_FILTERS = ['ALL', 'DRAFT', 'POSTED', 'CANCELLED'] as const;
 
 export default function JournalVouchersClient({ initialData: vouchers, lookups, right }: { initialData: JV[]; lookups: FormLookups; right: EntryRight }) {
+  const draftsOnly = useDraftsOnly();
   const router = useRouter();
   const edit = useEntryEdit('journal_vouchers');
   const [statusFilter, setStatusFilter] = useState<typeof STATUS_FILTERS[number]>('ALL');
@@ -132,7 +134,7 @@ export default function JournalVouchersClient({ initialData: vouchers, lookups, 
                     </td>
                     <td onClick={(e) => e.stopPropagation()}>
                       <div className="flex gap-2">
-                        {v.status === 'DRAFT' && (
+                        {v.status === 'DRAFT' && !draftsOnly && (
                           <button onClick={() => handlePost(v.id, v.voucher_no)} disabled={isPending} className="btn-sm bg-leaf-600 hover:bg-leaf-700 text-white font-semibold flex items-center gap-1">
                             <CheckCircle className="w-3.5 h-3.5" />Post
                           </button>

@@ -16,7 +16,7 @@ import { cn, formatCurrency, formatDate } from "@/lib/utils";
 import { ChallanForm, ReturnForm, approveAndPost } from "./ChallanForm";
 
 export type Tab = "open" | "drafts" | "all" | "gaps";
-type Can = { enter: boolean; admin: boolean; invoice: boolean };
+type Can = { enter: boolean; post: boolean; admin: boolean; invoice: boolean };
 const n = (v: number) => v.toLocaleString("en-IN", { maximumFractionDigits: 3 });
 
 export default function ChallansClient({ open, drafts, latest, gaps, days, lookups, orders, right, can, initialTab, initialOrderId }: {
@@ -116,7 +116,7 @@ export default function ChallansClient({ open, drafts, latest, gaps, days, looku
                   <td><div className="flex flex-wrap items-center gap-1">
                     {c.draft_invoices && <span className="text-xs font-medium text-amber-800">Draft invoice {c.draft_invoices}: <Link href="/sales/invoices" className="underline">post it</Link></span>}
                     {can.invoice && !c.draft_invoices && <Link href={`/sales/invoices?challans=${c.id}`} className="btn btn-secondary btn-sm inline-flex items-center gap-1"><ReceiptText className="h-3.5 w-3.5" /> Invoice</Link>}
-                    {can.enter && <button onClick={() => setReturning(c)} className="btn btn-ghost btn-sm inline-flex items-center gap-1"><Undo2 className="h-3.5 w-3.5" /> Came back</button>}
+                    {can.enter && can.post && <button onClick={() => setReturning(c)} className="btn btn-ghost btn-sm inline-flex items-center gap-1"><Undo2 className="h-3.5 w-3.5" /> Came back</button>}
                     {actions(c)}
                   </div></td>
                 </tr>))}
@@ -187,7 +187,7 @@ function Row({ c, can, pending, mayUndo, actions, onPost }: { c: SaleChallan; ca
         <td data-label="State"><span className="block"><span className={cn("badge text-xs", st.badge)}>{st.text}</span><EntryNote row={c} /></span></td>
         <td data-label="Invoices" className="font-mono text-xs">{c.invoices ?? "—"}</td>
         <td><div className="flex flex-wrap items-center gap-1">
-          {c.status === "DRAFT" && can.enter && <button onClick={onPost} disabled={pending} className="btn btn-primary btn-sm inline-flex items-center gap-1 disabled:opacity-50"><PackageCheck className="h-3.5 w-3.5" /> Goods have left</button>}
+          {c.status === "DRAFT" && can.enter && can.post && <button onClick={onPost} disabled={pending} className="btn btn-primary btn-sm inline-flex items-center gap-1 disabled:opacity-50"><PackageCheck className="h-3.5 w-3.5" /> Goods have left</button>}
           {actions}</div></td>
       </tr>
       {open && <tr><td colSpan={7} className="bg-surface-subtle">

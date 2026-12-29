@@ -15,6 +15,7 @@ import {
 import { MasterActions } from "@/components/entries/EntryActions";
 import ArchivedToggle from "@/components/entries/ArchivedToggle";
 import type { EntryRight } from "@/lib/entries";
+import { useDraftsOnly } from "@/components/layout/StaffRole";
 
 // ─── Types ─────────────────────────────────────────────────────
 type Location = {
@@ -258,6 +259,7 @@ function LocationSlideOver({
 
 // ─── Main Client Component ─────────────────────────────────────
 export default function LocationsClient({ initialData, right, archived }: Props) {
+  const draftsOnly = useDraftsOnly();
   const [search, setSearch] = useState("");
   const [isOpen, setIsOpen] = useState(false);
   const [editItem, setEditItem] = useState<Location | null>(null);
@@ -280,9 +282,9 @@ export default function LocationsClient({ initialData, right, archived }: Props)
           <h1 className="page-title">Locations</h1>
           <p className="page-subtitle">Warehouses, depots, godowns and virtual stock locations</p>
         </div>
-        <button onClick={openAdd} className="btn btn-primary inline-flex items-center gap-2">
+        {!draftsOnly && <button onClick={openAdd} className="btn btn-primary inline-flex items-center gap-2">
           <Plus className="w-4 h-4" /> Add Location
-        </button>
+        </button>}
       </div>
 
       <ArchivedToggle archived={archived} />

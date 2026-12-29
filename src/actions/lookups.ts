@@ -44,7 +44,7 @@ export async function getFormLookups(need: Need[] = ["parties", "locations", "pr
 
   const [pa, lo, pr, ba, ac, tr, fa] = await Promise.all([
     want.has("parties") ? supabase.from("parties")
-      .select("id, name, display_name, code, gstin, party_type, is_customer, is_supplier, is_cf_agent, is_transporter, approval_status, gst_name, proprietor_name, pan, mfms_id, place_of_business, addr_village, post_office, police_station, sub_division, district, phone, alt_phone, licences!licences_party_id_fkey(licence_number)")
+      .select("id, name, display_name, code, gstin, party_type, is_customer, is_supplier, is_cf_agent, is_transporter, approval_status, gst_name, proprietor_name, pan, mfms_id, mfms_id_retail, place_of_business, addr_village, post_office, police_station, sub_division, district, phone, alt_phone, licences!licences_party_id_fkey(licence_number)")
       .eq("tenant_id", ctx.tenantId).eq("organisation_id", ctx.organisationId).eq("is_active", true).order("display_name").limit(5000) : skip,
     want.has("locations") ? supabase.from("locations")
       .select("id, name, code, location_type, ownership, is_retail_counter")

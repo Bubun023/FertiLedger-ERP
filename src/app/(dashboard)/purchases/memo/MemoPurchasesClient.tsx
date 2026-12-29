@@ -16,6 +16,7 @@ import EntryActions from "@/components/entries/EntryActions";
 import { useEntryEdit, correctedToast, EditBanner, EntryNote } from "@/components/entries/useEntryEdit";
 import type { EntryEdit } from "@/components/entries/useEntryEdit";
 import type { EntryRight } from "@/lib/entries";
+import { useDraftsOnly } from "@/components/layout/StaffRole";
 
 const AGE_ALERT_DAYS = 30;
 const today = () => new Date().toISOString().slice(0, 10);
@@ -31,6 +32,7 @@ type Props = {
 const STATUS_BADGE = { DRAFT: "badge-warning", POSTED: "badge-success", CANCELLED: "badge-gray" } as const;
 
 export default function MemoPurchasesClient({ memos, pendingLines, pendingSuppliers, parties, products, locations, journalLookups, right }: Props) {
+  const draftsOnly = useDraftsOnly();
   const edit = useEntryEdit("memo_purchases");
   const router = useRouter();
   const [tab, setTab] = useState<"pending" | "memos">(pendingSuppliers.length > 0 ? "pending" : "memos");
@@ -146,7 +148,7 @@ export default function MemoPurchasesClient({ memos, pendingLines, pendingSuppli
                         <td><span className={cn("badge text-2xs", STATUS_BADGE[m.status])}>{m.status}</span>
                           {m.status === "POSTED" && <div className="text-xs text-ink-faint">{pend > 0 ? `${pend} unit(s) awaiting invoice` : "fully matched"}</div>}<EntryNote row={m} /></td>
                         <td className="text-right whitespace-nowrap">
-                          {m.status === "DRAFT" && <button onClick={() => post(m)} disabled={pendingTx} className="btn-primary mr-1 text-xs px-3 py-1">Post</button>}
+                          {m.status === "DRAFT" && !draftsOnly && <button onClick={() => post(m)} disabled={pendingTx} className="btn-primary mr-1 text-xs px-3 py-1">Post</button>}
                           <EntryActions type="memo_purchases" id={m.id} number={m.memo_no} status={m.status} right={right} busy={edit.opening} onEdit={() => edit.open(m.id, () => setShowNew(true))} />
                         </td>
                       </tr>

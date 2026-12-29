@@ -15,6 +15,7 @@ import LookupSelect, { partyOptions, locationOptions, productOptions } from "@/c
 import EntryActions from "@/components/entries/EntryActions";
 import { useEntryEdit, correctedToast, EditBanner, EntryNote } from "@/components/entries/useEntryEdit";
 import type { EntryForEdit, EntryRight } from "@/lib/entries";
+import { useDraftsOnly } from "@/components/layout/StaffRole";
 
 type PO = {
   id: string;
@@ -76,6 +77,7 @@ export default function PurchaseOrdersClient({ initialOrders: orders, lookups, r
   /** may this user edit / cancel / delete purchase orders (migration 084) */
   right: EntryRight;
 }) {
+  const draftsOnly = useDraftsOnly();
   const router = useRouter();
   const [search, setSearch]           = useState("");
   const [statusFilter, setStatus]     = useState("ALL");
@@ -253,7 +255,7 @@ export default function PurchaseOrdersClient({ initialOrders: orders, lookups, r
                   <td className="px-4 py-3"><span className={`${STATUS_BADGE[po.status] ?? "badge"} text-xs`}>{po.status.replace(/_/g," ")}</span><EntryNote row={po} /></td>
                   <td className="px-4 py-3">
                     <div className="flex gap-1">
-                      {(STATUS_ACTIONS[po.status] ?? []).map((a) => (
+                      {!draftsOnly && (STATUS_ACTIONS[po.status] ?? []).map((a) => (
                         <button key={a.next} onClick={() => handleStatusUpdate(po.id, a.next)}
                           className="text-xs px-2 py-1 rounded border transition-colors border-surface-border text-ink-muted hover:bg-surface-subtle">{a.label}</button>
                       ))}

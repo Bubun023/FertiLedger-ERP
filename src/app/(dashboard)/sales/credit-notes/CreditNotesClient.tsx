@@ -13,6 +13,7 @@ import LookupSelect, { locationOptions, productOptions } from "@/components/form
 import EntryActions from "@/components/entries/EntryActions";
 import { EntryNote } from "@/components/entries/useEntryEdit";
 import type { EntryRight } from "@/lib/entries";
+import { useDraftsOnly } from "@/components/layout/StaffRole";
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -129,6 +130,7 @@ export default function CreditNotesClient({
   /** may this user cancel / delete credit notes (migration 084) */
   right: EntryRight;
 }) {
+  const draftsOnly = useDraftsOnly();
   const router = useRouter();
   const [filter, setFilter] = useState<FilterStatus>("ALL");
   const [slideOver, setSlideOver] = useState(false);
@@ -383,7 +385,7 @@ export default function CreditNotesClient({
                     </td>
                     {/* Action */}
                     <td className="px-4 py-3 whitespace-nowrap">
-                      {note.status === "DRAFT" && (
+                      {note.status === "DRAFT" && !draftsOnly && (
                         <button
                           onClick={() => handlePost(note)}
                           disabled={postingId === note.id || isPending}

@@ -3,6 +3,7 @@
 import { createClient } from "@/lib/supabase/server";
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
+import { fmsIdText } from "@/lib/party-master";
 import { getUserContext, writeAuditLog } from "./context";
 import type { CreditOver } from "@/lib/credit";
 import { dbErrorMessage } from "@/lib/db-error";
@@ -584,7 +585,7 @@ export async function getInvoiceForPrint(invoiceId: string): Promise<InvoicePrin
   const ctx = await getUserContext();
   const [{ data: inv, error }, { data: org, error: oErr }, { data: names, error: nErr }] = await Promise.all([
     supabase.from("sales_invoices").select(`*, locations(name),
-        parties!sales_invoices_customer_id_fkey(gstin, phone, mfms_id),
+        parties!sales_invoices_customer_id_fkey(gstin, phone, mfms_id, mfms_id_retail),
         sales_invoice_lines(line_no, hsn_code, batch_number, expiry_date, qty, free_qty, unit_of_measure, unit_price, mrp,
                             discount_amount, taxable_amount, gst_rate, cgst_amount, sgst_amount, igst_amount, line_total,
                             products(name), locations(name), sale_challan_lines(sale_challans(manual_no, book_no, challan_date)))`)
@@ -611,7 +612,7 @@ export async function getInvoiceForPrint(invoiceId: string): Promise<InvoicePrin
     invoice: i,
     shipTo: bs.ship_to_name ? { name: bs.ship_to_name, address: bs.ship_to_address ?? null } : null,
     customer: p ? { name: bs.bill_to_name ?? "", gstin: i.customer_gstin ?? p.gstin ?? null, address: bs.bill_to_address ?? null,
-                    phone: i.customer_phone ?? p.phone ?? null, mfmsId: p.mfms_id ?? null }
+                    phone: i.customer_phone ?? p.phone ?? null, mfmsId: fmsIdText(p.mfms_id, p.mfms_id_retail) || null }
               : (i.customer_name ? { name: i.customer_name, gstin: i.customer_gstin, address: i.customer_address, phone: i.customer_phone, mfmsId: null } : null),
     challans: Array.from(new Set(((i.sales_invoice_lines ?? []) as any[]).map((l) => l.sale_challan_lines?.sale_challans).filter(Boolean)
       .sort((a, b) => a.challan_date.localeCompare(b.challan_date)).map((c) => `${paperNo(c)} dated ${c.challan_date.split("-").reverse().join("-")}`))),

@@ -38,6 +38,7 @@ import {
   type ReservationResult,
 } from "@/actions/sales-orders";
 import { describeSplit, needsSplit, splitLine } from "@/lib/case-split";
+import { useDraftsOnly } from "@/components/layout/StaffRole";
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -198,6 +199,7 @@ export default function SalesOrdersClient({
   /** may this user edit / cancel / delete orders (migration 084) */
   right: EntryRight;
 }) {
+  const draftsOnly = useDraftsOnly();
   const router = useRouter();
   const [orders, setOrders] = useState<SO[]>(initialOrders);
   useEffect(() => setOrders(initialOrders), [initialOrders]);
@@ -503,7 +505,7 @@ export default function SalesOrdersClient({
                     </td>
                     <td className="px-4 py-3">
                       <div className="flex items-center justify-center gap-2">
-                        {order.status === "DRAFT" && (
+                        {order.status === "DRAFT" && !draftsOnly && (
                           <button
                             onClick={() => handleReserve(order.id, true)}
                             disabled={isPending}
@@ -524,13 +526,13 @@ export default function SalesOrdersClient({
                               className="flex items-center gap-1 rounded px-2 py-1 text-xs font-medium text-navy-950 hover:bg-surface-subtle border border-surface-border">
                               <PackageCheck className="h-3.5 w-3.5" /> Challan
                             </Link>
-                            {reserved + 1e-9 < pending && (
+                            {reserved + 1e-9 < pending && !draftsOnly && (
                               <button onClick={() => handleReserve(order.id, false)} disabled={isPending} title="Reserve what is short, if stock has come in"
                                 className="flex items-center gap-1 rounded px-2 py-1 text-xs font-medium text-leaf-700 hover:bg-leaf-50 border border-leaf-200 disabled:opacity-50">
                                 <Lock className="h-3.5 w-3.5" /> Reserve
                               </button>
                             )}
-                            {reserved > 0 && (
+                            {reserved > 0 && !draftsOnly && (
                               <button onClick={() => handleRelease(order)} disabled={isPending} title="Let other sales use the held stock"
                                 className="flex items-center gap-1 rounded px-2 py-1 text-xs font-medium text-ink-muted hover:bg-surface-subtle border border-surface-border disabled:opacity-50">
                                 <Unlock className="h-3.5 w-3.5" /> Release
@@ -538,7 +540,7 @@ export default function SalesOrdersClient({
                             )}
                           </>
                         )}
-                        {order.status === "PARTIALLY_INVOICED" && (
+                        {order.status === "PARTIALLY_INVOICED" && !draftsOnly && (
                           <button onClick={() => handleClose(order)} disabled={isPending} title="No more invoices against this order"
                             className="flex items-center gap-1 rounded px-2 py-1 text-xs font-medium text-red-600 hover:bg-red-50 border border-red-200 disabled:opacity-50">
                             <XCircle className="h-3.5 w-3.5" /> Close

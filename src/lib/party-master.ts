@@ -10,8 +10,28 @@ export const LOA_LABEL: Record<LoaType, string> = { FERTILIZER: "Fertilizer", PE
 /** form-field prefix per category: loa_fert_number, loa_fert_issue_date, ... */
 export const LOA_PREFIX: Record<LoaType, string> = { FERTILIZER: "loa_fert", PESTICIDE: "loa_pest", SEED: "loa_seed" };
 
+/**
+ * The licence boxes of the party form (090). A shop may be wholesaler AND retailer, with a fertilizer licence for each.
+ * loa_fert (no level) is the CSV file and the dealer register: there the party's classification says which one it is.
+ */
+export type LoaLevel = "WHOLESALE" | "RETAIL" | "BOTH";
+export type LoaSlot = { prefix: string; type: LoaType; level?: LoaLevel; label: string };
+export const FERT_WHOLESALE: LoaSlot = { prefix: "loa_fertw", type: "FERTILIZER", level: "WHOLESALE", label: "Fertilizer wholesale licence" };
+export const FERT_RETAIL: LoaSlot = { prefix: "loa_fertr", type: "FERTILIZER", level: "RETAIL", label: "Fertilizer retail licence" };
+export const LOA_SLOTS: LoaSlot[] = [FERT_WHOLESALE, FERT_RETAIL,
+  { prefix: "loa_pest", type: "PESTICIDE", label: "Pesticide licence" }, { prefix: "loa_seed", type: "SEED", label: "Seed licence" }];
+
+/** Which box a licence on file belongs to; an older entry marked BOTH shows in both until corrected. */
+export function inSlot(s: LoaSlot, l: { licence_type: string; loa_level?: string | null }, fertAuthorization?: string | null): boolean {
+  if (l.licence_type !== s.type) return false;
+  if (!s.level) return true;
+  const level = l.loa_level ?? (fertAuthorization === "WHOLESALER" ? "WHOLESALE" : "RETAIL");
+  return level === "BOTH" || level === s.level;
+}
+
 export interface LoaInput {
   type: LoaType;
+  level?: LoaLevel;
   number: string;
   issue_date: string;
   renewal_date: string | null;
@@ -25,6 +45,19 @@ const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 /** MFMS ID: 6 or 7 digits. Returns an error message, or null when valid. */
 export function mfmsIdError(v: string): string | null {
   return /^\d{6,7}$/.test(v.trim()) ? null : "MFMS ID must be 6 or 7 digits";
+}
+
+/** Same rule as public._party_fms_ids: both FMS IDs of a wholesaler-retailer, otherwise the only one. */
+export function fmsIdText(main: string | null | undefined, retail: string | null | undefined): string {
+  const m = (main ?? "").trim(), r = (retail ?? "").trim();
+  return m && r && m !== r ? `${m}/${r}` : m || r;
+}
+
+/** The IDs per box of the form. mfms_id is the wholesale (or the only) one; older records do not say which it is. */
+export function fmsIdsOf(p: { mfms_id: string | null; mfms_id_retail: string | null; fert_authorization: string | null }): { wholesale: string; retail: string } {
+  const m = p.mfms_id ?? "", r = p.mfms_id_retail ?? "";
+  if (r) return { wholesale: m === r ? "" : m, retail: r };
+  return p.fert_authorization === "WHOLESALER" || p.fert_authorization === "WHOLESALE_RETAIL" ? { wholesale: m, retail: "" } : { wholesale: "", retail: m };
 }
 
 /** LOA number: F / P / S (matching the category) followed by 5 digits, e.g. F05189. */
@@ -78,7 +111,7 @@ export function partyGstName(p: {
 export function partySearchText(p: { [k: string]: unknown; loas?: { licence_number: string }[] }): string {
   const r: Record<string, unknown> = p;
   return ["display_name", "name", "proprietor_name", "alias", "code", "gst_name", "gst_concern_name", "gst_proprietor_name", "gst_address",
-          "gstin", "pan", "mfms_id", "trade_licence_no", "place_of_business", "addr_village", "post_office", "police_station",
+          "gstin", "pan", "mfms_id", "mfms_id_retail", "trade_licence_no", "place_of_business", "addr_village", "post_office", "police_station",
           "sub_division", "district", "state", "pincode", "address", "phone", "phone_contact", "alt_phone", "alt_phone_contact", "email"]
     .map((k) => r[k]).concat((p.loas ?? []).map((l) => l.licence_number))
     .filter((v) => typeof v === "string" && v).join(" | ").toLowerCase();
@@ -99,13 +132,13 @@ export function readLoas(get: (key: string) => string | null | undefined): {
 } {
   const errors: Record<string, string[]> = {};
   const loas: LoaInput[] = [];
-  const anyNumber = LOA_TYPES.some((t) => (get(`${LOA_PREFIX[t]}_number`) ?? "").trim() !== "");
+  const slots: LoaSlot[] = [{ prefix: LOA_PREFIX.FERTILIZER, type: "FERTILIZER", label: "Fertilizer licence" }, ...LOA_SLOTS];
+  const anyNumber = slots.some((s) => (get(`${s.prefix}_number`) ?? "").trim() !== "");
   const flag = get("loa_applicable");
   const applicable = flag == null || flag === "" ? anyNumber : truthy(flag);
   if (!applicable) return { applicable, loas, errors };
 
-  for (const t of LOA_TYPES) {
-    const pre = LOA_PREFIX[t];
+  for (const { prefix: pre, type: t, level } of slots) {
     const number = (get(`${pre}_number`) ?? "").trim().toUpperCase();
     if (!number) continue;
     const issue = (get(`${pre}_issue_date`) ?? "").trim();
@@ -120,9 +153,79 @@ export function readLoas(get: (key: string) => string | null | undefined): {
     else if (renewal && ((DATE_RE.test(issue) && renewal < issue) || (DATE_RE.test(expiry) && renewal > expiry))) {
       errors[`${pre}_renewal_date`] = ["Renewal date must be between the issue and expiry dates"];
     }
-    loas.push({ type: t, number, issue_date: issue, renewal_date: renewal || null, expiry_date: expiry,
+    loas.push({ type: t, ...(level && { level }), number, issue_date: issue, renewal_date: renewal || null, expiry_date: expiry,
                 verified: truthy(get(`${pre}_verified`)) });
+  }
+  // wholesale and retail are two licences with two numbers (client, 2026-12-29)
+  const w = loas.find((l) => l.level === "WHOLESALE"), r = loas.find((l) => l.level === "RETAIL");
+  if (w && r && w.number === r.number) {
+    errors[`${FERT_RETAIL.prefix}_number`] = ["Wholesale and retail have separate licence numbers: enter the retail number here, or clear the box that does not apply"];
   }
   if (loas.length === 0) errors.loa_applicable = ["LOA is marked applicable: tick Fertilizer, Pesticide or Seed and enter its number"];
   return { applicable, loas, errors };
+}
+
+// ─── The simple form (090) ────────────────────────────────────
+/** What a customer is. A shop also says Retailer, Wholesaler or both. */
+export const BUYER_KINDS = [
+  ["SHOP", "Shop / dealer"], ["FARMER", "Farmer"], ["COOPERATIVE", "Co-operative society"], ["FPO", "Farmer producer company (FPO)"],
+  ["INSTITUTIONAL", "Institution / company, own use"],
+] as const;
+
+/** The ticks a party on file stands for: older records say it in party_type, in the flags or in both. */
+export function partyRoles(p: { party_type: string; is_customer: boolean; is_supplier: boolean; is_cf_agent: boolean; is_transporter: boolean }) {
+  return {
+    is_customer: p.is_customer || p.party_type === "BOTH" || (p.party_type === "CUSTOMER" && !p.is_supplier && !p.is_cf_agent && !p.is_transporter),
+    is_supplier: p.is_supplier || p.party_type === "SUPPLIER" || p.party_type === "BOTH",
+    is_cf_agent: p.is_cf_agent || p.party_type === "CF_AGENT",
+    is_transporter: p.is_transporter,
+  };
+}
+
+/**
+ * The form asks once what a party is; the columns the rest of the application reads (party_type, fert_authorization, the
+ * wholesaler / retailer flags, loa_applicable, verification_mode) follow from the answers. null = not the simple form (CSV).
+ */
+export function readSimpleParty(get: (key: string) => string | null | undefined): null | {
+  values: Record<string, string>; errors: Record<string, string[]>;
+} {
+  const kind = get("buyer_kind");
+  if (kind == null) return null;
+  const errors: Record<string, string[]> = {};
+  const on = (k: string) => truthy(get(k));
+  const has = (s: LoaSlot) => (get(`${s.prefix}_number`) ?? "").trim() !== "";
+  const customer = on("is_customer"), supplier = on("is_supplier"), agent = on("is_cf_agent"), transporter = on("is_transporter");
+  if (!customer && !supplier && !agent && !transporter) errors.roles = ["Tick what this party is: customer, supplier, C&F agent or transporter"];
+
+  const shop = !customer || kind === "SHOP";
+  const wNo = has(FERT_WHOLESALE), rNo = has(FERT_RETAIL);
+  const w = shop && ((customer && on("is_wholesaler_licensed")) || wNo), r = shop && ((customer && on("is_retailer_licensed")) || rNo);
+  if (customer && shop && !w && !r) errors.shop = ["Tick Retailer, Wholesaler or both"];
+  // for fertilizer the licences on file count; without any, what the shop says it is
+  const level = wNo || rNo ? [wNo, rNo] : [w, r];
+  const authorization = !shop ? kind! : level[0] && level[1] ? "WHOLESALE_RETAIL" : level[0] ? "WHOLESALER" : level[1] ? "RETAILER" : "";
+
+  // each fertilizer licence has its own FMS ID (091)
+  const fmsW = (get("mfms_wholesale") ?? "").trim(), fmsR = (get("mfms_retail") ?? "").trim();
+  for (const [key, id, no, what] of [["mfms_wholesale", fmsW, wNo, "wholesale"], ["mfms_retail", fmsR, rNo, "retail"]] as const) {
+    if (id && mfmsIdError(id)) errors[key] = [`The ${what} FMS ID must be 6 or 7 digits`];
+    else if (no && !id) errors[key] = [`Enter the ${what} FMS ID: it goes with the ${what} licence`];
+  }
+  if (fmsW && fmsW === fmsR) errors.mfms_retail = ["Wholesale and retail have separate FMS IDs: enter the retail ID here, or clear the box that does not apply"];
+
+  const licensed = LOA_SLOTS.some(has);
+  const reason = get("no_licence") ?? "";
+  const pending = !licensed && reason === "PENDING";
+  return {
+    errors,
+    values: {
+      // a transporter is paid like a supplier
+      party_type: customer ? (supplier ? "BOTH" : "CUSTOMER") : supplier ? "SUPPLIER" : agent ? "CF_AGENT" : "SUPPLIER",
+      is_wholesaler_licensed: String(w), is_retailer_licensed: String(r), is_institutional: String(!shop && kind === "INSTITUTIONAL"),
+      fert_authorization: authorization,
+      mfms_id: fmsW || fmsR, mfms_id_retail: fmsR,
+      loa_applicable: String(licensed || pending), loa_pending: String(pending),
+      verification_mode: licensed || pending ? "" : reason,
+    },
+  };
 }

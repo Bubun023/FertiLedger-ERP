@@ -4,6 +4,7 @@ import { useEffect, useState, useTransition } from 'react';
 import { createInvitation, revokeInvitation, toggleUserActive, changeUserRole, sendInvitationEmail } from '@/actions/admin';
 import type { OrgUser, UserInvitation } from '@/actions/admin';
 import type { EntryRights } from '@/lib/entries';
+import { ROLES, roleColor, roleLabel } from '@/lib/roles';
 import RightsDialog, { rightsSummary } from './RightsDialog';
 
 type Props = {
@@ -16,17 +17,6 @@ type Props = {
   mayGiveRights:      boolean;
 };
 
-const ROLES = ['SUPER_ADMIN', 'BRANCH_ADMIN', 'ACCOUNTANT', 'SALES_MANAGER', 'STOCK_MANAGER', 'FMS_COMPLIANCE', 'VIEWER'];
-
-const ROLE_COLORS: Record<string, string> = {
-  SUPER_ADMIN:    'bg-purple-100 text-purple-800',
-  BRANCH_ADMIN:   'bg-blue-100 text-blue-800',
-  ACCOUNTANT:     'bg-teal-100 text-teal-700',
-  SALES_MANAGER:  'bg-amber-100 text-amber-800',
-  STOCK_MANAGER:  'bg-indigo-100 text-indigo-700',
-  FMS_COMPLIANCE: 'bg-emerald-100 text-emerald-700',
-  VIEWER:         'bg-slate-100 text-slate-600',
-};
 
 const STATUS_COLORS: Record<string, string> = {
   PENDING:  'bg-amber-100 text-amber-700',
@@ -36,6 +26,7 @@ const STATUS_COLORS: Record<string, string> = {
 };
 
 export default function UsersAdminClient({ initialUsers, initialInvitations, emailConfigured, rights, mayGiveRights }: Props) {
+  const roles = ROLES.filter(r => mayGiveRights || r.name !== 'SUPER_ADMIN');      // only a Super Admin makes another
   const [rightsOf, setRightsOf]       = useState<OrgUser | null>(null);
   const [users, setUsers]             = useState<OrgUser[]>(initialUsers);
   const [invitations, setInvitations] = useState<UserInvitation[]>(initialInvitations);
@@ -162,7 +153,7 @@ export default function UsersAdminClient({ initialUsers, initialInvitations, ema
               <label className="block text-xs font-medium text-slate-500 mb-1">Role</label>
               <select value={inviteRole} onChange={e => setInviteRole(e.target.value)}
                 className="text-sm border border-slate-200 rounded-lg px-3 py-2 focus:outline-none focus:ring-2 focus:ring-green-500">
-                {ROLES.map(r => <option key={r} value={r}>{r}</option>)}
+                {roles.map(r => <option key={r.name} value={r.name}>{r.label}</option>)}
               </select>
             </div>
             <button type="submit" disabled={isPending}
@@ -174,6 +165,7 @@ export default function UsersAdminClient({ initialUsers, initialInvitations, ema
               Cancel
             </button>
           </form>
+          <p className="mt-3 text-xs text-slate-500">{roleLabel(inviteRole)}: {ROLES.find(r => r.name === inviteRole)?.what}.</p>
         </div>
       )}
 
@@ -209,10 +201,10 @@ export default function UsersAdminClient({ initialUsers, initialInvitations, ema
                       <select
                         value={u.role_name}
                         onChange={e => handleRoleChange(u.user_profile_id, e.target.value)}
-                        disabled={isPending}
-                        className={`text-xs font-medium px-2 py-1 rounded border-0 focus:outline-none focus:ring-1 focus:ring-green-500 ${ROLE_COLORS[u.role_name] ?? 'bg-slate-100'}`}
+                        disabled={isPending || (u.role_name === 'SUPER_ADMIN' && !mayGiveRights)}
+                        className={`text-xs font-medium px-2 py-1 rounded border-0 focus:outline-none focus:ring-1 focus:ring-green-500 ${roleColor(u.role_name)}`}
                       >
-                        {ROLES.map(r => <option key={r} value={r}>{r}</option>)}
+                        {ROLES.filter(r => mayGiveRights || r.name !== 'SUPER_ADMIN' || u.role_name === r.name).map(r => <option key={r.name} value={r.name}>{r.label}</option>)}
                       </select>
                     </td>
                     <td className="px-4 py-3 text-xs text-slate-600">
@@ -266,7 +258,7 @@ export default function UsersAdminClient({ initialUsers, initialInvitations, ema
                   <tr key={inv.id} className="hover:bg-slate-50">
                     <td className="px-4 py-3 text-slate-700">{inv.email}</td>
                     <td className="px-4 py-3">
-                      <span className={`inline-flex px-2 py-0.5 rounded text-xs font-medium ${ROLE_COLORS[inv.role_name] ?? 'bg-slate-100'}`}>
+                      <span className={`inline-flex px-2 py-0.5 rounded text-xs font-medium ${roleColor(inv.role_name)}`}>
                         {inv.role_name}
                       </span>
                     </td>

@@ -1,4 +1,5 @@
 // Shared by the company allocation screen and its actions (migration 081).
+import { hasRole } from "./roles";
 export type SourceType = "RAIL_RACK" | "COMPANY_GODOWN";
 export const SOURCE_LABEL: Record<SourceType, string> = { RAIL_RACK: "Rail-rack point", COMPANY_GODOWN: "Company godown" };
 
@@ -26,7 +27,7 @@ export type ShortOrder = {
 };
 
 /** Mirror _require_allocation_role / decide_company_allocation / set_allocation_order / set_lifting_mfms_ref. */
-const oneOf = (roles: string[]) => (role: string | null) => roles.includes(role ?? "");
+const oneOf = (roles: string[]) => (role: string | null) => hasRole(role, roles);
 export const mayEnterAllocation = oneOf(["SUPER_ADMIN", "BRANCH_ADMIN", "ACCOUNTANT", "STOCK_MANAGER"]);
 export const mayDecideAllocation = oneOf(["SUPER_ADMIN", "BRANCH_ADMIN"]);
 export const maySetAside = oneOf(["SUPER_ADMIN", "BRANCH_ADMIN", "ACCOUNTANT", "STOCK_MANAGER", "SALES_MANAGER"]);
