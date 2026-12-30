@@ -5,7 +5,8 @@ import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import { getUserContext, writeAuditLog } from "./context";
 import { orderFilters, quotationFilters, type OrderList, type QuotationList } from "@/lib/order-list";
-import { VOUCHER_PAGE_SIZE, type RawFilters } from "@/lib/voucher-list";
+import { readPage } from "@/lib/read-page";
+import type { RawFilters } from "@/lib/voucher-list";
 import { amendEntry, editOf } from "@/lib/entries-server";
 
 // ─── Schemas ──────────────────────────────────────────────────
@@ -215,19 +216,8 @@ export async function closeSalesOrder(soId: string): Promise<SOFormState> {
 // ─── Get Sales Orders ─────────────────────────────────────────
 /** One page of the orders with their items; search, dates, counts and totals are done by the database (rpt_sales_orders). */
 export async function getSalesOrders(raw: RawFilters = {}): Promise<OrderList> {
-  return readList<OrderList>("rpt_sales_orders", orderFilters(raw));
-}
-
-async function readList<L extends OrderList | QuotationList>(fn: "rpt_sales_orders" | "rpt_sales_quotations", f: L["filters"]): Promise<L> {
-  const supabase = createClient();
   await getUserContext();
-  const { data, error } = await supabase.rpc(fn, {
-    p_status: f.status === "ALL" ? null : f.status, p_show: f.show === "ALL" ? null : f.show,
-    p_q: f.q || null, p_from: f.from || null, p_to: f.to || null, p_page: f.page, p_size: VOUCHER_PAGE_SIZE,
-  });
-  if (error) throw new Error(error.message);
-  const { page, ...list } = data as Omit<L, "filters"> & { page: number };
-  return { ...list, filters: { ...f, page } } as unknown as L;
+  return readPage<OrderList>("rpt_sales_orders", orderFilters(raw));
 }
 
 /** The number of one order, for links that open it (?order=<id>); null when there is none. */
@@ -316,5 +306,6 @@ export async function createQuotation(_prev: SOFormState, formData: FormData): P
 // ─── Get Quotations ───────────────────────────────────────────
 /** One page of the quotations (rpt_sales_quotations). */
 export async function getQuotations(raw: RawFilters = {}): Promise<QuotationList> {
-  return readList<QuotationList>("rpt_sales_quotations", quotationFilters(raw));
+  await getUserContext();
+  return readPage<QuotationList>("rpt_sales_quotations", quotationFilters(raw));
 }

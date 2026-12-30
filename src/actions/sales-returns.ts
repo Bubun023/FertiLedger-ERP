@@ -82,20 +82,13 @@ export async function getReturnRequestDetail(requestId: string): Promise<ReturnR
 // ─── Picking the invoice to return ────────────────────────────
 export interface ReturnableInvoice { id: string; invoice_number: string; invoice_date: string; customer_name: string | null }
 
-export async function getReturnableInvoices(): Promise<ReturnableInvoice[]> {
-  const ctx = await getUserContext();
-  const supabase = createClient();
-  const { data, error } = await supabase.from("sales_invoices")
-    .select("id,invoice_number,invoice_date,customer_name,parties!sales_invoices_customer_id_fkey(name)")
-    .eq("tenant_id", ctx.tenantId).eq("organisation_id", ctx.organisationId).eq("status", "POSTED")
-    .order("invoice_date", { ascending: false }).limit(500);
+/** Posted invoices for a picker: the latest 100, or the latest 100 that match the search (all invoices are searched: migration 094). */
+export async function getReturnableInvoices(search = ""): Promise<ReturnableInvoice[]> {
+  await getUserContext();
+  const { data, error } = await createClient().rpc("rpt_sales_invoices", { p_status: "POSTED", p_q: search.trim().slice(0, 100) || null, p_size: 100 });
   if (error) throw new Error(`Invoices error: ${error.message}`);
-  type Row = { id: string; invoice_number: string; invoice_date: string; customer_name: string | null;
-               parties: { name: string } | { name: string }[] | null };
-  return ((data ?? []) as unknown as Row[]).map((r) => ({
-    id: r.id, invoice_number: r.invoice_number, invoice_date: r.invoice_date,
-    customer_name: (Array.isArray(r.parties) ? r.parties[0]?.name : r.parties?.name) ?? r.customer_name,
-  }));
+  return (data.rows as { id: string; invoice_number: string; invoice_date: string; customer: string | null }[])
+    .map((r) => ({ id: r.id, invoice_number: r.invoice_number, invoice_date: r.invoice_date, customer_name: r.customer }));
 }
 
 export interface ReturnableLine {

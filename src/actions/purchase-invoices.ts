@@ -6,6 +6,9 @@ import { z } from "zod";
 import { getUserContext, writeAuditLog } from "./context";
 import { computeLine, sumLines, round2 } from "@/lib/gst";
 import { amendEntry, editOf } from "@/lib/entries-server";
+import { billFilters, type BillList } from "@/lib/purchase-list";
+import { readPage } from "@/lib/read-page";
+import type { RawFilters } from "@/lib/voucher-list";
 
 // ─── Zod Schemas ──────────────────────────────────────────────
 const InvoiceLineSchema = z.object({
@@ -260,50 +263,10 @@ export async function postPurchaseInvoice(invoiceId: string): Promise<PIFormStat
 }
 
 // ─── Get Purchase Invoices ────────────────────────────────────
-export async function getPurchaseInvoices(filters?: {
-  supplierId?: string;
-  status?: string;
-  fromDate?: string;
-  toDate?: string;
-  overdueOnly?: boolean;
-}) {
-  try {
-    const supabase = createClient();
-    const ctx = await getUserContext();
-
-    let query = supabase
-      .from("purchase_invoices")
-      .select(`
-        id, invoice_number, invoice_date, status,
-        supplier_invoice_no, supplier_invoice_date,
-        supplier_id, parties(name, gstin),
-        received_at_location, locations(name, code),
-        is_interstate, is_reverse_charge,
-        taxable_amount, cgst_amount, sgst_amount, igst_amount,
-        other_charges, net_payable, amount_paid, outstanding_amount,
-        payment_terms_days, due_date,
-        cancelled_at, cancelled_by_name, cancel_reason, corrected_at,
-        created_at, posted_at
-      `)
-      .eq("tenant_id", ctx.tenantId)
-      .eq("organisation_id", ctx.organisationId)
-      .eq("is_active", true)
-      .order("invoice_date", { ascending: false })
-      .limit(200);
-
-    if (filters?.supplierId)  query = query.eq("supplier_id", filters.supplierId);
-    if (filters?.status)      query = query.eq("status", filters.status);
-    if (filters?.fromDate)    query = query.gte("invoice_date", filters.fromDate);
-    if (filters?.toDate)      query = query.lte("invoice_date", filters.toDate);
-    if (filters?.overdueOnly) query = query.gt("outstanding_amount", 0).lt("due_date", new Date().toISOString().split("T")[0]);
-
-    const { data, error } = await query;
-    if (error) throw new Error(error.message);
-    return data ?? [];
-  } catch (err) {
-    console.error("[purchase-invoices] getPurchaseInvoices:", err);
-    return [];
-  }
+/** One page of the purchase invoices; search, dates, counts and totals are done by the database (rpt_purchase_invoices). */
+export async function getPurchaseInvoices(raw: RawFilters = {}): Promise<BillList> {
+  await getUserContext();
+  return readPage<BillList>("rpt_purchase_invoices", billFilters(raw));
 }
 
 // ─── Get Supplier Payables Summary ───────────────────────────

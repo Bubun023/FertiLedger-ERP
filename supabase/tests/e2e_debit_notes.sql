@@ -231,6 +231,17 @@ SELECT t_eq('GL 1020 = stock sub-ledger (units x batch cost)', t_bal('1020'),
 SELECT t_eq('supplier statements = invoice outstanding', -t_bal('2001'),
   (SELECT SUM(outstanding_amount) FROM purchase_invoices WHERE tenant_id = :T AND status = 'POSTED'));
 SELECT t_eq('3B ITC CGST = 4040 with RCM too', (SELECT SUM(itc_cgst) FROM vw_gstr3b_summary WHERE organisation_id = :O), 30);
+-- the list, page by page (migration 096): counts and totals agree with the invoices themselves
+CREATE TEMP TABLE lst AS SELECT rpt_purchase_invoices() AS j;
+SELECT t_eq('list: every invoice', (SELECT (j->>'total')::int FROM lst), (SELECT count(*) FROM purchase_invoices WHERE organisation_id = :O AND is_active));
+SELECT t_eq('list: posted ones', (SELECT (j->'counts'->>'POSTED')::int FROM lst), (SELECT count(*) FROM purchase_invoices WHERE organisation_id = :O AND is_active AND status = 'POSTED'));
+SELECT t_eq('list: outstanding = supplier ledger', (SELECT (j->'totals'->>'outstanding')::numeric FROM lst), -t_bal('2001'));
+SELECT t_eq('list: overdue', (SELECT (j->'totals'->>'overdue')::numeric FROM lst),
+  (SELECT COALESCE(sum(outstanding_amount), 0) FROM purchase_invoices WHERE organisation_id = :O AND status = 'POSTED' AND due_date < ist_today()));
+SELECT t_eq('list: ' || s || ' lists what its button counts', (rpt_purchase_invoices(p_show => s)->>'total')::int, (SELECT (j->'counts'->>s)::int FROM lst)) FROM unnest(ARRAY['UNPAID', 'OVERDUE']) s;
+SELECT t_eq('list: pages of one hold every invoice once', (SELECT count(DISTINCT x->>'id') FROM lst, generate_series(1, (j->>'total')::int) g,
+  LATERAL jsonb_array_elements(rpt_purchase_invoices(p_page => g, p_size => 1)->'rows') x), (SELECT (j->>'total')::int FROM lst));
+SELECT t_eq('list: a % is only a %', (rpt_purchase_invoices(p_q => '%')->>'total')::int, 0);
 SELECT t_eq('day book labels debit notes', (SELECT count(*) FROM vw_day_book WHERE organisation_id = :O AND doc_type = 'DEBIT_NOTE'), 3);
 SELECT t_eq('returnable view: 10 returned on PI-A line', (SELECT returned_qty FROM vw_purchase_returnable_lines WHERE invoice_line_id = '00000000-0000-0000-0000-0000000bf3a1'), 10);
 

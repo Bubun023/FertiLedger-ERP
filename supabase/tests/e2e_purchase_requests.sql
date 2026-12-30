@@ -148,9 +148,17 @@ SELECT t0_is('checklist is clear', (SELECT string_agg(pending::text, ',') FROM r
 
 -- ── others ──
 SELECT set_config('request.jwt.claim.sub', :UV, false);
+CREATE TEMP TABLE lst AS SELECT rpt_purchase_orders() AS j;      -- the list, page by page (migration 096)
+SELECT t0_is('list: total, open, drafts, value', (SELECT concat_ws(' ', j->>'total', j->'counts'->>'OPEN', COALESCE(j->'counts'->>'DRAFT', '0'), j->'totals'->>'value', j->'totals'->>'open') FROM lst),
+  (SELECT concat_ws(' ', count(*), count(*) FILTER (WHERE status IN ('SENT', 'ACKNOWLEDGED', 'PARTIALLY_RECEIVED')), count(*) FILTER (WHERE status = 'DRAFT'),
+     sum(total_amount) FILTER (WHERE status <> 'CANCELLED'), sum(total_amount) FILTER (WHERE status IN ('SENT', 'ACKNOWLEDGED', 'PARTIALLY_RECEIVED'))) FROM purchase_orders WHERE is_active));
+SELECT t0_is('list: orders of one request', rpt_purchase_orders(p_q => (SELECT request_number FROM purchase_requests WHERE id = current_setting('t.r1')::uuid))->>'total',
+  (SELECT count(DISTINCT l.po_id)::text FROM purchase_order_lines l JOIN purchase_request_lines r ON r.id = l.request_line_id WHERE r.request_id = current_setting('t.r1')::uuid));
+SELECT t0_is('list: pages of one hold every order once', (SELECT count(DISTINCT x->>'id')::text FROM lst, generate_series(1, (j->>'total')::int) g,
+  LATERAL jsonb_array_elements(rpt_purchase_orders(p_page => g, p_size => 1)->'rows') x), (SELECT j->>'total' FROM lst));
 SELECT t0_is('viewer reads', (SELECT count(*)::text FROM rpt_purchase_requests()), '2');
 SELECT set_config('request.jwt.claim.sub', :U2, false);
-SELECT t0_is('another company sees nothing', (SELECT count(*)::text FROM rpt_purchase_requests()) || (SELECT count(*) FROM purchase_requests) || (SELECT count(*) FROM vw_purchase_request_lines), '000');
+SELECT t0_is('another company sees nothing', (SELECT count(*)::text FROM rpt_purchase_requests()) || (SELECT count(*) FROM purchase_requests) || (SELECT count(*) FROM vw_purchase_request_lines) || (rpt_purchase_orders()->>'total') || (rpt_purchase_invoices()->>'total'), '00000');
 SELECT t0_fails('nor decides', format('SELECT decide_purchase_request(%L, false, NULL, %L)', current_setting('t.r1'), 'no way'), 'not found');
 SELECT t0_fails('nor sends its orders', 'SELECT send_po_without_request((SELECT gen_random_uuid()), ''Urgent, farmers waiting'')', 'not found');
 

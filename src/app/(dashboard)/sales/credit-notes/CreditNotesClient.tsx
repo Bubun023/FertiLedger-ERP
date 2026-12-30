@@ -7,6 +7,7 @@ import { toast } from "sonner";
 import { formatDate, formatCurrency } from "@/lib/utils";
 import { createCreditNote, postCreditNote } from "@/actions/credit-notes";
 import { getReturnableLines } from "@/actions/sales-returns";
+import InvoicePicker from "@/components/forms/InvoicePicker";
 import type { ReturnableInvoice, ReturnableLine } from "@/actions/sales-returns";
 import type { FormLookups } from "@/actions/lookups";
 import LookupSelect, { locationOptions, productOptions } from "@/components/forms/LookupSelect";
@@ -142,8 +143,6 @@ export default function CreditNotesClient({
   const [goodsReturned, setGoodsReturned] = useState(false);
   const [invoiceId, setInvoiceId] = useState("");
   const [invLines, setInvLines] = useState<ReturnableLine[]>([]);
-  const invoiceOpts = invoices.map((i) => ({ value: i.id, label: i.invoice_number,
-    hint: [i.customer_name, formatDate(i.invoice_date)].filter(Boolean).join(" · ") }));
   async function pickInvoice(id: string) {
     setInvoiceId(id); setInvLines([]); setLines([emptyLine()]);
     if (!id) return;
@@ -469,8 +468,7 @@ export default function CreditNotesClient({
                     Original Invoice{" "}
                     <span className="text-red-500">*</span>
                   </label>
-                  <LookupSelect name="original_invoice_id" required value={invoiceId} onChange={pickInvoice}
-                    options={invoiceOpts} placeholder="Choose posted invoice…" emptyText="No posted invoices yet" />
+                  <InvoicePicker name="original_invoice_id" required initial={invoices} value={invoiceId} onChange={pickInvoice} />
                   <p className="text-xs text-ink-faint mt-1">
                     Only posted invoices are valid references.
                   </p>

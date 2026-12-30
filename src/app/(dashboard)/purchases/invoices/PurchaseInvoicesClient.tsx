@@ -2,7 +2,7 @@
 
 import { useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
-import { Plus, X, Search, Trash2, Loader2, FileText, AlertTriangle, CheckCircle } from "lucide-react";
+import { Plus, X, Trash2, Loader2, FileText, AlertTriangle, CheckCircle } from "lucide-react";
 import { toast } from "sonner";
 import { createPurchaseInvoice, postPurchaseInvoice } from "@/actions/purchase-invoices";
 import { formatDate, formatCurrency } from "@/lib/utils";
@@ -12,30 +12,14 @@ import EntryActions from "@/components/entries/EntryActions";
 import { useEntryEdit, correctedToast, EditBanner, EntryNote } from "@/components/entries/useEntryEdit";
 import type { EntryForEdit, EntryRight } from "@/lib/entries";
 import { istToday } from "@/lib/daily-work";
+import { orderQuery } from "@/lib/order-list";
+import { type BillFilters, type BillList } from "@/lib/purchase-list";
+import { VOUCHER_PAGE_SIZE } from "@/lib/voucher-list";
+import { useListFilters } from "@/components/lists/useListFilters";
+import ListFilterBar from "@/components/lists/ListFilterBar";
+import ListPager from "@/components/lists/ListPager";
+import ListTotals from "@/components/lists/ListTotals";
 import { useDraftsOnly } from "@/components/layout/StaffRole";
-
-type Invoice = {
-  id: string;
-  invoice_number: string;
-  invoice_date: string;
-  status: string;
-  supplier_invoice_no: string | null;
-  parties: { name: string; gstin: string | null } | null;
-  locations: { name: string; code: string | null } | null;
-  is_interstate: boolean;
-  is_reverse_charge: boolean;
-  taxable_amount: number;
-  cgst_amount: number;
-  sgst_amount: number;
-  igst_amount: number;
-  other_charges: number;
-  net_payable: number;
-  amount_paid: number;
-  outstanding_amount: number;
-  due_date: string | null;
-  posted_at: string | null;
-  cancelled_at: string | null; cancelled_by_name: string | null; cancel_reason: string | null; corrected_at: string | null;
-};
 
 type Payable = {
   supplier_id: string;
@@ -72,12 +56,12 @@ const STATUS_BADGE: Record<string, string> = {
 };
 
 export default function PurchaseInvoicesClient({
-  initialInvoices,
+  list,
   supplierPayables,
   lookups,
   right,
 }: {
-  initialInvoices: Invoice[];
+  list: BillList;
   supplierPayables: Payable[];
   lookups: FormLookups;
   /** may this user edit / cancel / delete purchase invoices (migration 084) */
@@ -85,8 +69,9 @@ export default function PurchaseInvoicesClient({
 }) {
   const draftsOnly = useDraftsOnly();
   const router = useRouter();
-  const [search, setSearch]         = useState("");
-  const [statusFilter, setStatus]   = useState("ALL");
+  const { rows: invoices, filters } = list;
+  const { search, setSearch, loading, go } = useListFilters(filters, (f) => `/purchases/invoices${orderQuery(f)}`);
+  const filtering = orderQuery({ ...filters, page: 1 }) !== "";
   const [activeTab, setTab]         = useState<"invoices"|"payables">("invoices");
   const [isOpen, setIsOpen]         = useState(false);
   const [isPending, startTransition] = useTransition();
@@ -145,15 +130,6 @@ export default function PurchaseInvoicesClient({
       igst: acc.igst + igst,
     };
   }, { taxable: 0, cgst: 0, sgst: 0, igst: 0 });
-
-  const filtered = initialInvoices.filter((inv) => {
-    const q = search.toLowerCase();
-    const matchSearch = inv.invoice_number.toLowerCase().includes(q)
-      || (inv.parties?.name ?? "").toLowerCase().includes(q)
-      || (inv.supplier_invoice_no ?? "").toLowerCase().includes(q);
-    const matchStatus = statusFilter === "ALL" || inv.status === statusFilter;
-    return matchSearch && matchStatus;
-  });
 
   const handleCreate = (formData: FormData) => {
     if (lines.length === 0) { toast.error("Add at least one product line."); return; }
@@ -231,25 +207,14 @@ export default function PurchaseInvoicesClient({
 
       {activeTab === "invoices" ? (
         <>
-          {/* Filters */}
-          <div className="flex items-center gap-4 flex-wrap">
-            <div className="relative flex-1 max-w-sm">
-              <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-ink-muted" />
-              <input type="text" value={search} onChange={(e) => setSearch(e.target.value)}
-                placeholder="Search invoice no., supplier…"
-                className="w-full pl-9 pr-4 py-2 bg-white border border-surface-border rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-navy-500/20 shadow-sm" />
-            </div>
-            {["ALL","DRAFT","POSTED","CANCELLED"].map((s) => (
-              <button key={s} onClick={() => setStatus(s)}
-                className={`px-3 py-1.5 rounded-lg text-xs font-medium border transition-colors ${
-                  statusFilter === s ? "bg-navy-950 text-white border-navy-950" : "border-surface-border text-ink-muted hover:bg-surface-subtle"
-                }`}>{s === "ALL" ? "All" : s}</button>
-            ))}
-          </div>
+          <ListTotals items={[[filtering ? "Matching invoices" : "Invoices", list.total.toLocaleString("en-IN")], ["Posted value", formatCurrency(list.totals.posted)],
+            ["Outstanding", formatCurrency(list.totals.outstanding)], ["Overdue", formatCurrency(list.totals.overdue)]]} />
+          <ListFilterBar<BillFilters> filters={filters} counts={list.counts} statuses={[["DRAFT", "Draft"], ["POSTED", "Posted"], ["CANCELLED", "Cancelled"]]}
+            shows={[["UNPAID", "Unpaid"], ["OVERDUE", "Overdue"]]} placeholder="Invoice, supplier, supplier's bill no., GSTIN…" search={search} setSearch={setSearch} go={go} />
 
           {/* Invoice Table */}
           <div className="card overflow-hidden">
-            <div className="overflow-x-auto">
+            <div className={`overflow-x-auto transition-opacity ${loading ? "opacity-50" : ""}`} aria-busy={loading}>
               <table className="w-full text-sm text-left">
                 <thead className="bg-surface-subtle text-ink-muted font-medium border-b border-surface-border">
                   <tr>
@@ -268,28 +233,27 @@ export default function PurchaseInvoicesClient({
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-surface-border text-ink">
-                  {filtered.length === 0 ? (
+                  {invoices.length === 0 ? (
                     <tr><td colSpan={12} className="px-4 py-12 text-center">
                       <FileText className="w-10 h-10 text-ink-faint mx-auto mb-2" strokeWidth={1.5} />
-                      <p className="text-ink-muted text-sm">{search ? "No invoices match." : "No purchase invoices yet."}</p>
+                      <p className="text-ink-muted text-sm">{filtering ? "No invoice matches this search." : "No purchase invoices yet."}</p>
+                      {filtering && <button onClick={() => go({ status: "ALL", show: "ALL", q: "", from: "", to: "" })} className="btn btn-secondary btn-sm mt-3">Show all</button>}
                     </td></tr>
-                  ) : filtered.map((inv) => {
-                    const gstTotal = inv.cgst_amount + inv.sgst_amount + inv.igst_amount;
-                    const isOverdue = inv.due_date && new Date(inv.due_date) < new Date() && inv.outstanding_amount > 0;
+                  ) : invoices.map((inv) => {
                     return (
                       <tr key={inv.id} className="hover:bg-surface-subtle/50 transition-colors">
                         <td className="px-4 py-3 font-mono text-xs font-semibold text-leaf-700">{inv.invoice_number}</td>
                         <td className="px-4 py-3 text-xs text-ink-muted whitespace-nowrap">{formatDate(inv.invoice_date)}</td>
-                        <td className="px-4 py-3 font-medium text-ink">{inv.parties?.name ?? "—"}</td>
+                        <td className="px-4 py-3 font-medium text-ink">{inv.supplier ?? "—"}</td>
                         <td className="px-4 py-3 text-xs text-ink-muted">{inv.supplier_invoice_no ?? "—"}</td>
-                        <td className="px-4 py-3 text-xs text-ink-muted">{inv.locations?.name ?? "—"}</td>
+                        <td className="px-4 py-3 text-xs text-ink-muted">{inv.location ?? "—"}</td>
                         <td className="px-4 py-3 text-right text-xs">{formatCurrency(inv.taxable_amount)}</td>
-                        <td className="px-4 py-3 text-right text-xs text-ink-muted">{formatCurrency(gstTotal)}</td>
+                        <td className="px-4 py-3 text-right text-xs text-ink-muted">{formatCurrency(inv.gst_amount)}</td>
                         <td className="px-4 py-3 text-right font-semibold">{formatCurrency(inv.net_payable)}</td>
-                        <td className={`px-4 py-3 text-right font-semibold ${inv.outstanding_amount > 0 ? "text-danger-600" : "text-leaf-600"}`}>
-                          {formatCurrency(inv.outstanding_amount)}
+                        <td className={`px-4 py-3 text-right font-semibold ${inv.outstanding > 0 ? "text-danger-600" : "text-leaf-600"}`}>
+                          {formatCurrency(inv.outstanding)}
                         </td>
-                        <td className={`px-4 py-3 text-xs whitespace-nowrap ${isOverdue ? "text-danger-600 font-medium" : "text-ink-muted"}`}>
+                        <td className={`px-4 py-3 text-xs whitespace-nowrap ${inv.overdue ? "text-danger-600 font-medium" : "text-ink-muted"}`}>
                           {inv.due_date ? formatDate(inv.due_date) : "—"}
                         </td>
                         <td className="px-4 py-3"><span className={`${STATUS_BADGE[inv.status] ?? "badge"} text-xs`}>{inv.status}</span><EntryNote row={inv} /></td>
@@ -314,6 +278,7 @@ export default function PurchaseInvoicesClient({
                 </tbody>
               </table>
             </div>
+            <ListPager page={filters.page} size={VOUCHER_PAGE_SIZE} shown={invoices.length} total={list.total} noun="invoices" loading={loading} onPage={(page) => go({ page })} />
           </div>
         </>
       ) : (

@@ -3,6 +3,7 @@
 import { createClient } from "@/lib/supabase/server";
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
+import { selectInChunks } from "@/lib/in-chunks";
 import { calcMemoLine, isMemoError } from "@/lib/memo";
 import { amendEntry, type EditOf } from "@/lib/entries-server";
 import { getUserContext, writeAuditLog } from "./context";
@@ -158,7 +159,7 @@ export async function getMatchCandidates(supplierId: string): Promise<MatchInvoi
              lines:purchase_invoice_lines(id, line_no, product_id, received_qty, free_qty, landing_cost_per_unit, product:products(id, name))`)
     .eq("tenant_id", ctx.tenantId).eq("organisation_id", ctx.organisationId)
     .eq("supplier_id", supplierId).eq("status", "POSTED").gte("invoice_date", since)
-    .order("invoice_date", { ascending: false }).limit(200);
+    .order("invoice_date", { ascending: false });
   if (error) throw new Error(`Supplier invoices error: ${error.message}`);
 
   type Raw = { id: string; invoice_number: string; invoice_date: string; supplier_invoice_no: string | null;
@@ -168,10 +169,9 @@ export async function getMatchCandidates(supplierId: string): Promise<MatchInvoi
   const lineIds = invoices.flatMap((i) => i.lines.map((l) => l.id));
   const used = new Map<string, number>();
   if (lineIds.length) {
-    const { data: m, error: mErr } = await supabase.from("memo_settlement_lines").select("invoice_line_id, units")
-      .eq("tenant_id", ctx.tenantId).in("invoice_line_id", lineIds);
-    if (mErr) throw new Error(mErr.message);
-    for (const r of m ?? []) used.set(r.invoice_line_id, (used.get(r.invoice_line_id) ?? 0) + Number(r.units));
+    const m = await selectInChunks<{ invoice_line_id: string; units: number }>(lineIds, (part) => supabase.from("memo_settlement_lines")
+      .select("invoice_line_id, units").eq("tenant_id", ctx.tenantId).in("invoice_line_id", part));
+    for (const r of m) used.set(r.invoice_line_id, (used.get(r.invoice_line_id) ?? 0) + Number(r.units));
   }
   return invoices.map((i) => ({
     id: i.id, invoice_number: i.invoice_number, invoice_date: i.invoice_date, supplier_invoice_no: i.supplier_invoice_no,

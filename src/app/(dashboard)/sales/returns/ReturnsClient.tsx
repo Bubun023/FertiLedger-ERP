@@ -15,6 +15,7 @@ import EntryActions from "@/components/entries/EntryActions";
 import { useEntryEdit, correctedToast, EditBanner, EntryNote, type EntryEdit } from "@/components/entries/useEntryEdit";
 import type { EntryRight } from "@/lib/entries";
 import { postCreditNote } from "@/actions/credit-notes";
+import InvoicePicker from "@/components/forms/InvoicePicker";
 import { postSalesInvoice } from "@/actions/sales-invoices";
 import { creditOverText } from "@/lib/credit";
 import { ACTUAL_LABEL, ACTUAL_STATUSES, GOODS_BACK_STATUSES, IFMS_STATUSES, REASON_LABEL, RETURN_REASONS } from "@/lib/sales-returns";
@@ -297,13 +298,9 @@ function RequestForm({ invoices, edit, busy, start, onClose, onDone }: {
       <h2 className="text-sm font-semibold flex items-center gap-2"><Undo2 className="w-4 h-4" />{edit.entry ? "Correct return request" : "New return request"}</h2>
       <EditBanner edit={edit} effect="when goods, quantities, dates or answers change, both checks and the approval are done again" />
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-        <label className="text-xs text-ink-muted sm:col-span-2">Original (posted) invoice *
-          <select disabled={!!old} className="form-input w-full" value={invoiceId} onChange={(e) => pickInvoice(e.target.value)}>
-            <option value="">Choose…</option>
-            {old && !invoices.some((i) => i.id === invoiceId) && <option value={invoiceId}>Invoice of this request</option>}
-            {invoices.map((i) => <option key={i.id} value={i.id}>{i.invoice_number} · {formatDate(i.invoice_date)} · {i.customer_name ?? "—"}</option>)}
-          </select>
-        </label>
+        <div className="text-xs text-ink-muted sm:col-span-2">Original (posted) invoice *
+          <InvoicePicker initial={invoices} value={invoiceId} onChange={pickInvoice} disabled={!!old} heldLabel="Invoice of this request" />
+        </div>
         <label className="text-xs text-ink-muted">Request date *
           <input type="date" disabled={fixed} className="form-input w-full" value={h.requestDate} onChange={(e) => setH({ ...h, requestDate: e.target.value })} />
         </label>

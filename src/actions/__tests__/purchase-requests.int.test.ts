@@ -48,8 +48,9 @@ describe("purchase requests", () => {
     const po = await order(40, line);
     mustSucceed(await updatePOStatus(po, "SENT"), "send");
     expect(await get()).toMatchObject({ status: "APPROVED", decision_note: "Enough for now", lines: [{ approved_qty: 60, ordered_qty: 40, draft_qty: 0, remaining_qty: 20 }] });
-    const listed = (await getPurchaseOrders()).find((o) => o.id === po) as unknown as { purchase_order_lines: { purchase_request_lines: { purchase_requests: { request_number: string } } }[] };
-    expect(listed.purchase_order_lines[0].purchase_request_lines.purchase_requests.request_number).toMatch(/^PRQ\//);
+    const listed = (await getPurchaseOrders({ show: "open" })).rows.find((o) => o.id === po)!;
+    expect(listed).toMatchObject({ status: "SENT", requests: [expect.stringMatching(/^PRQ\//)] });
+    expect((await getPurchaseOrders({ q: listed.requests[0] })).rows.map((o) => o.id).sort()).toEqual([big, po].sort());        // found by its request
     expect((await updatePOStatus(big, "SENT")).error).toMatch(/cancelled/);
   });
   it("without a request only an admin sends it, with a reason", async () => {

@@ -8,11 +8,11 @@ export const QUOTATION_SHOWS = ["LAPSED"] as const;
 export type OrderStatus = (typeof ORDER_STATUSES)[number];
 export type QuotationStatus = (typeof QUOTATION_STATUSES)[number];
 
-type Filters<S extends string, W extends string> = Omit<VoucherFilters, "status"> & { status: "ALL" | S; show: "ALL" | W };
-export type OrderFilters = Filters<OrderStatus, (typeof ORDER_SHOWS)[number]>;
-export type QuotationFilters = Filters<QuotationStatus, (typeof QUOTATION_SHOWS)[number]>;
+export type ListFilters<S extends string, W extends string> = Omit<VoucherFilters, "status"> & { status: "ALL" | S; show: "ALL" | W };
+export type OrderFilters = ListFilters<OrderStatus, (typeof ORDER_SHOWS)[number]>;
+export type QuotationFilters = ListFilters<QuotationStatus, (typeof QUOTATION_SHOWS)[number]>;
 
-type Changed = { cancelled_at: string | null; cancelled_by_name: string | null; cancel_reason: string | null; corrected_at: string | null };
+export type Changed = { cancelled_at: string | null; cancelled_by_name: string | null; cancel_reason: string | null; corrected_at: string | null };
 export type OrderLine = {
   id: string; line_no: number; product: string | null; units_per_case: number | null; location: string | null;
   ordered_qty: number; invoiced_qty: number; pending_qty: number; reserved_qty: number; unit_of_measure: string; is_closed: boolean;
@@ -29,17 +29,17 @@ export type QuotationRow = Changed & {
   customer_id: string | null; customer: string | null; customer_phone: string | null; total_amount: number;
 };
 /** counts hold only what occurs; totals are over everything that matches, not only this page */
-type List<R, T, F> = { rows: R[]; total: number; counts: Record<string, number>; totals: T; filters: F };
-export type OrderList = List<OrderRow, { value: number; to_invoice: number }, OrderFilters>;
-export type QuotationList = List<QuotationRow, { value: number; waiting: number }, QuotationFilters>;
+export type PagedList<R, T, F> = { rows: R[]; total: number; counts: Record<string, number>; totals: T; filters: F };
+export type OrderList = PagedList<OrderRow, { value: number; to_invoice: number }, OrderFilters>;
+export type QuotationList = PagedList<QuotationRow, { value: number; waiting: number }, QuotationFilters>;
 
-const read = <S extends string, W extends string>(raw: RawFilters, statuses: readonly S[], shows: readonly W[]): Filters<S, W> =>
+export const readFilters = <S extends string, W extends string>(raw: RawFilters, statuses: readonly S[], shows: readonly W[]): ListFilters<S, W> =>
   ({ ...voucherFilters(raw), status: oneOf(raw, "status", statuses), show: oneOf(raw, "show", shows) });
-export const orderFilters = (raw: RawFilters = {}): OrderFilters => read(raw, ORDER_STATUSES, ORDER_SHOWS);
-export const quotationFilters = (raw: RawFilters = {}): QuotationFilters => read(raw, QUOTATION_STATUSES, QUOTATION_SHOWS);
+export const orderFilters = (raw: RawFilters = {}): OrderFilters => readFilters(raw, ORDER_STATUSES, ORDER_SHOWS);
+export const quotationFilters = (raw: RawFilters = {}): QuotationFilters => readFilters(raw, QUOTATION_STATUSES, QUOTATION_SHOWS);
 
-/** The address of either list with these filters. */
-export function orderQuery(f: Filters<string, string>): string {
+/** The address of a list with these filters. */
+export function orderQuery(f: ListFilters<string, string>): string {
   const p = new URLSearchParams(voucherQuery({ ...f, status: "ALL" }));
   if (f.status !== "ALL") p.set("status", f.status);
   if (f.show !== "ALL") p.set("show", f.show.toLowerCase());

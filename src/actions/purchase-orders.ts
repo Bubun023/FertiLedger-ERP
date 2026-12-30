@@ -5,6 +5,9 @@ import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import { getUserContext, writeAuditLog } from "./context";
 import { amendEntry, editOf } from "@/lib/entries-server";
+import { poFilters, type PoList } from "@/lib/purchase-list";
+import { readPage } from "@/lib/read-page";
+import type { RawFilters } from "@/lib/voucher-list";
 
 // ─── Zod Schemas ──────────────────────────────────────────────
 const POLineSchema = z.object({
@@ -208,46 +211,10 @@ export async function updatePOStatus(
 }
 
 // ─── Get Purchase Orders ──────────────────────────────────────
-export async function getPurchaseOrders(filters?: {
-  supplierId?: string;
-  status?: string;
-  fromDate?: string;
-  toDate?: string;
-}) {
-  try {
-    const supabase = createClient();
-    const ctx = await getUserContext();
-
-    let query = supabase
-      .from("purchase_orders")
-      .select(`
-        id, po_number, po_date, reference_no, status,
-        supplier_id, parties(name),
-        deliver_to_location, locations(name, code),
-        expected_delivery_date,
-        total_taxable_amount, total_gst_amount, total_amount,
-        payment_terms_days,
-        created_at, created_by, request_waived_reason, cancelled_at, cancelled_by_name, cancel_reason, corrected_at,
-        purchase_order_lines(purchase_request_lines(purchase_requests(request_number)))
-      `)
-      .eq("tenant_id", ctx.tenantId)
-      .eq("organisation_id", ctx.organisationId)
-      .eq("is_active", true)
-      .order("po_date", { ascending: false }).order("created_at", { ascending: false })
-      .limit(200);
-
-    if (filters?.supplierId) query = query.eq("supplier_id", filters.supplierId);
-    if (filters?.status)     query = query.eq("status", filters.status);
-    if (filters?.fromDate)   query = query.gte("po_date", filters.fromDate);
-    if (filters?.toDate)     query = query.lte("po_date", filters.toDate);
-
-    const { data, error } = await query;
-    if (error) throw new Error(error.message);
-    return data ?? [];
-  } catch (err) {
-    console.error("[purchase-orders] getPurchaseOrders:", err);
-    return [];
-  }
+/** One page of the purchase orders (rpt_purchase_orders). */
+export async function getPurchaseOrders(raw: RawFilters = {}): Promise<PoList> {
+  await getUserContext();
+  return readPage<PoList>("rpt_purchase_orders", poFilters(raw));
 }
 
 // ─── Get PO with Lines ────────────────────────────────────────

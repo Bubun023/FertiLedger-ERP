@@ -3,12 +3,19 @@
 import { useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
-import { Plus, X, Search, Trash2, Loader2, ShoppingCart } from "lucide-react";
+import { Plus, X, Trash2, Loader2, ShoppingCart } from "lucide-react";
 import { toast } from "sonner";
 import { createPurchaseOrder, updatePOStatus } from "@/actions/purchase-orders";
 import { sendPOWithoutRequest } from "@/actions/purchase-requests";
 import { isRequestBlock, type PurchaseRequest } from "@/lib/purchase-requests";
 import { istToday } from "@/lib/daily-work";
+import { orderQuery } from "@/lib/order-list";
+import { PO_STATUSES, type PoFilters, type PoList, type PoStatus } from "@/lib/purchase-list";
+import { VOUCHER_PAGE_SIZE } from "@/lib/voucher-list";
+import { useListFilters } from "@/components/lists/useListFilters";
+import ListFilterBar from "@/components/lists/ListFilterBar";
+import ListPager from "@/components/lists/ListPager";
+import ListTotals from "@/components/lists/ListTotals";
 import { formatDate, formatCurrency } from "@/lib/utils";
 import type { FormLookups } from "@/actions/lookups";
 import LookupSelect, { partyOptions, locationOptions, productOptions } from "@/components/forms/LookupSelect";
@@ -16,25 +23,6 @@ import EntryActions from "@/components/entries/EntryActions";
 import { useEntryEdit, correctedToast, EditBanner, EntryNote } from "@/components/entries/useEntryEdit";
 import type { EntryForEdit, EntryRight } from "@/lib/entries";
 import { useDraftsOnly } from "@/components/layout/StaffRole";
-
-type PO = {
-  id: string;
-  po_number: string;
-  po_date: string;
-  status: string;
-  reference_no: string | null;
-  parties: { name: string } | null;
-  locations: { name: string; code: string | null } | null;
-  expected_delivery_date: string | null;
-  total_taxable_amount: number;
-  total_gst_amount: number;
-  total_amount: number;
-  payment_terms_days: number;
-  request_waived_reason: string | null;
-  cancelled_at: string | null; cancelled_by_name: string | null; cancel_reason: string | null; corrected_at: string | null;
-  purchase_order_lines: { purchase_request_lines: { purchase_requests: { request_number: string } | null } | null }[];
-};
-const requestsOf = (po: PO) => Array.from(new Set(po.purchase_order_lines.map((l) => l.purchase_request_lines?.purchase_requests?.request_number).filter(Boolean)));
 
 type LineItem = {
   id: string; // temp client-side id
@@ -70,8 +58,10 @@ const STATUS_ACTIONS: Record<string, { label: string; next: "SENT" | "ACKNOWLEDG
   ACKNOWLEDGED: [{ label: "Close PO", next: "CLOSED" }],
 };
 
-export default function PurchaseOrdersClient({ initialOrders: orders, lookups, request, isAdmin, right }: {
-  initialOrders: PO[]; lookups: FormLookups;
+const PILLS = PO_STATUSES.map((s): [PoStatus, string] => [s, (s[0] + s.slice(1).toLowerCase()).replace(/_/g, " ")]);
+
+export default function PurchaseOrdersClient({ list, lookups, request, isAdmin, right }: {
+  list: PoList; lookups: FormLookups;
   /** approved request to make an order from (?request=<id>) */
   request?: PurchaseRequest; isAdmin: boolean;
   /** may this user edit / cancel / delete purchase orders (migration 084) */
@@ -79,8 +69,9 @@ export default function PurchaseOrdersClient({ initialOrders: orders, lookups, r
 }) {
   const draftsOnly = useDraftsOnly();
   const router = useRouter();
-  const [search, setSearch]           = useState("");
-  const [statusFilter, setStatus]     = useState("ALL");
+  const { rows: orders, filters } = list;
+  const { search, setSearch, loading, go } = useListFilters(filters, (f) => `/purchases/orders${orderQuery(f)}`);
+  const filtering = orderQuery({ ...filters, page: 1 }) !== "";
   const [isOpen, setIsOpen]           = useState(!!request);
   const [isPending, startTransition]  = useTransition();
 
@@ -124,15 +115,6 @@ export default function PurchaseOrdersClient({ initialOrders: orders, lookups, r
     const gst = taxable * l.gst_rate / 100;
     return { taxable: acc.taxable + taxable, gst: acc.gst + gst };
   }, { taxable: 0, gst: 0 });
-
-  const filteredOrders = orders.filter((o) => {
-    const q = search.toLowerCase();
-    const matchSearch = o.po_number.toLowerCase().includes(q)
-      || (o.parties?.name ?? "").toLowerCase().includes(q)
-      || (o.reference_no ?? "").toLowerCase().includes(q);
-    const matchStatus = statusFilter === "ALL" || o.status === statusFilter;
-    return matchSearch && matchStatus;
-  });
 
   const handleCreate = (formData: FormData) => {
     if (lines.length === 0) { toast.error("Add at least one product line."); return; }
@@ -194,29 +176,15 @@ export default function PurchaseOrdersClient({ initialOrders: orders, lookups, r
         </button>
       </div>
 
-      {/* Filters */}
-      <div className="flex items-center gap-4 flex-wrap">
-        <div className="relative flex-1 max-w-sm">
-          <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-ink-muted" />
-          <input type="text" value={search} onChange={(e) => setSearch(e.target.value)}
-            placeholder="Search PO no., supplier, reference…"
-            className="w-full pl-9 pr-4 py-2 bg-white border border-surface-border rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-navy-500/20 shadow-sm" />
-        </div>
-        <div className="flex gap-2 flex-wrap">
-          {["ALL","DRAFT","SENT","ACKNOWLEDGED","PARTIALLY_RECEIVED","FULLY_RECEIVED","CLOSED","CANCELLED"].map((s) => (
-            <button key={s} onClick={() => setStatus(s)}
-              className={`px-3 py-1.5 rounded-lg text-xs font-medium border transition-colors ${
-                statusFilter === s ? "bg-navy-950 text-white border-navy-950" : "border-surface-border text-ink-muted hover:bg-surface-subtle"
-              }`}>
-              {s === "ALL" ? "All" : s.replace(/_/g," ")}
-            </button>
-          ))}
-        </div>
-      </div>
+      <ListTotals items={[[filtering ? "Matching orders" : "Orders", list.total.toLocaleString("en-IN")], ["Order value", formatCurrency(list.totals.value)],
+        ["Sent, not finished", formatCurrency(list.totals.open)]]} />
+
+      <ListFilterBar<PoFilters> filters={filters} counts={list.counts} statuses={PILLS} shows={[["OPEN", "Open"], ["LATE", "Delivery late"]]}
+        placeholder="PO, supplier, reference, request no.…" search={search} setSearch={setSearch} go={go} />
 
       {/* Table */}
       <div className="card overflow-hidden">
-        <div className="overflow-x-auto">
+        <div className={`overflow-x-auto transition-opacity ${loading ? "opacity-50" : ""}`} aria-busy={loading}>
           <table className="w-full text-sm text-left">
             <thead className="bg-surface-subtle text-ink-muted font-medium border-b border-surface-border">
               <tr>
@@ -233,22 +201,23 @@ export default function PurchaseOrdersClient({ initialOrders: orders, lookups, r
               </tr>
             </thead>
             <tbody className="divide-y divide-surface-border text-ink">
-              {filteredOrders.length === 0 ? (
+              {orders.length === 0 ? (
                 <tr><td colSpan={10} className="px-4 py-12 text-center">
                   <ShoppingCart className="w-10 h-10 text-ink-faint mx-auto mb-2" strokeWidth={1.5} />
-                  <p className="text-ink-muted text-sm">{search ? "No POs match." : "No purchase orders yet."}</p>
-                  {!search && <button onClick={() => setIsOpen(true)} className="mt-3 text-sm text-leaf-600 hover:underline">Create your first PO →</button>}
+                  <p className="text-ink-muted text-sm">{filtering ? "No purchase order matches this search." : "No purchase orders yet."}</p>
+                  {filtering && <button onClick={() => go({ status: "ALL", show: "ALL", q: "", from: "", to: "" })} className="btn btn-secondary btn-sm mt-3">Show all</button>}
+                  {!filtering && <button onClick={() => setIsOpen(true)} className="mt-3 text-sm text-leaf-600 hover:underline">Create your first PO →</button>}
                 </td></tr>
-              ) : filteredOrders.map((po) => (
+              ) : orders.map((po) => (
                 <tr key={po.id} className="hover:bg-surface-subtle/50 transition-colors">
                   <td className="px-4 py-3 font-mono text-xs font-semibold text-leaf-700">{po.po_number}
-                    {requestsOf(po).map((r) => <span key={r} className="block font-normal text-ink-muted">{r}</span>)}
+                    {po.requests.map((r) => <span key={r} className="block font-normal text-ink-muted">{r}</span>)}
                     {po.request_waived_reason && <span className="block max-w-[180px] font-sans font-normal text-amber-700">No request: {po.request_waived_reason}</span>}
                   </td>
                   <td className="px-4 py-3 text-xs text-ink-muted whitespace-nowrap">{formatDate(po.po_date)}</td>
-                  <td className="px-4 py-3 font-medium text-ink">{po.parties?.name ?? "—"}</td>
+                  <td className="px-4 py-3 font-medium text-ink">{po.supplier ?? "—"}</td>
                   <td className="px-4 py-3 text-xs text-ink-muted">{po.reference_no ?? "—"}</td>
-                  <td className="px-4 py-3 text-xs text-ink-muted whitespace-nowrap">{po.expected_delivery_date ? formatDate(po.expected_delivery_date) : "—"}</td>
+                  <td className={`px-4 py-3 text-xs whitespace-nowrap ${po.late ? "font-medium text-danger-600" : "text-ink-muted"}`}>{po.expected_delivery_date ? formatDate(po.expected_delivery_date) : "—"}</td>
                   <td className="px-4 py-3 text-right text-xs">{formatCurrency(po.total_taxable_amount)}</td>
                   <td className="px-4 py-3 text-right text-xs text-ink-muted">{formatCurrency(po.total_gst_amount)}</td>
                   <td className="px-4 py-3 text-right font-semibold">{formatCurrency(po.total_amount)}</td>
@@ -268,6 +237,7 @@ export default function PurchaseOrdersClient({ initialOrders: orders, lookups, r
             </tbody>
           </table>
         </div>
+        <ListPager page={filters.page} size={VOUCHER_PAGE_SIZE} shown={orders.length} total={list.total} noun="orders" loading={loading} onPage={(page) => go({ page })} />
       </div>
 
       {/* Create PO Slide-over */}
