@@ -245,6 +245,26 @@ SELECT t_fails('not for a payment', format($q$SELECT link_receipt_order(%L, '000
 SELECT t_eq('day book: one row per voucher', (SELECT count(*) FROM vw_day_book), (SELECT count(*) FROM journal_vouchers WHERE status = 'POSTED'));
 SELECT pg_temp.is_true('day book shows the receipt number of a bounce', EXISTS (SELECT 1 FROM vw_day_book WHERE reference_type = 'CHEQUE_BOUNCED' AND ref_no = pg_temp.no_of(:'c2')));
 SELECT t_eq('trial balance tallies', (SELECT sum(l.debit_amount) - sum(l.credit_amount) FROM journal_voucher_lines l), 0);
+-- ── the list, page by page (migration 093): counts and totals agree with the entries themselves ──
+CREATE TEMP TABLE lst AS SELECT rpt_receipts() AS j;
+SELECT t_eq('list: every entry', (SELECT (j->>'total')::int FROM lst), (SELECT count(*) FROM payment_receipts));
+SELECT t_eq('list: posted ones', (SELECT (j->'counts'->>'POSTED')::int FROM lst), (SELECT count(*) FROM payment_receipts WHERE status = 'POSTED'));
+SELECT t_eq('list: received, without bounced and returned cheques', (SELECT (j->'totals'->>'received')::numeric FROM lst),
+  (SELECT sum(amount) FROM payment_receipts r WHERE status = 'POSTED' AND receipt_type = 'RECEIPT'
+     AND NOT EXISTS (SELECT 1 FROM cheque_diary c WHERE c.receipt_id = r.id AND c.status IN ('BOUNCED', 'GIVEN_BACK'))));
+SELECT t_eq('list: cheques not cleared', (SELECT (j->'totals'->>'uncleared')::numeric FROM lst), (SELECT COALESCE(sum(amount), 0) FROM cheque_diary WHERE status IN ('RECEIVED', 'DEPOSITED')));
+SELECT t_eq('list: paid', (SELECT (j->'totals'->>'paid')::numeric FROM lst), (SELECT COALESCE(sum(amount), 0) FROM payment_receipts WHERE status = 'POSTED' AND receipt_type = 'PAYMENT'));
+SELECT t_eq('list: a bounced cheque has nothing unused', (SELECT (x->>'unused')::numeric FROM lst, jsonb_array_elements(j->'rows') x WHERE x->>'id' = :'c2'), 0);
+SELECT t_eq('list: the identified money is all used', (SELECT (x->>'unused')::numeric FROM lst, jsonb_array_elements(j->'rows') x WHERE x->>'id' = :'u1'), 0);
+SELECT t_eq('list: the unused filter lists what its button counts', (SELECT (rpt_receipts(p_show => 'UNUSED')->>'total')::int), (SELECT (j->'counts'->>'UNUSED')::int FROM lst));
+SELECT t_eq('list: unused adds up', (SELECT sum((x->>'unused')::numeric) FROM lst, jsonb_array_elements(j->'rows') x),
+  (SELECT sum(r.amount - COALESCE((SELECT sum(allocated_amount) FROM receipt_allocations a WHERE a.receipt_id = r.id), 0)) FROM payment_receipts r
+    WHERE status = 'POSTED' AND party_id IS NOT NULL AND NOT EXISTS (SELECT 1 FROM cheque_diary c WHERE c.receipt_id = r.id AND c.status IN ('BOUNCED', 'GIVEN_BACK'))));
+SELECT t_eq('list: pages of two hold every entry once', (SELECT count(DISTINCT x->>'id') FROM lst, generate_series(1, ((j->>'total')::int + 1) / 2) g,
+  LATERAL jsonb_array_elements(rpt_receipts(p_page => g, p_size => 2)->'rows') x), (SELECT count(*) FROM payment_receipts));
+SELECT t_eq('list: a page too far is the last one', (rpt_receipts(p_page => 999, p_size => 2)->>'page')::int, (SELECT ((j->>'total')::int + 1) / 2 FROM lst));
+SELECT t_eq('list: a % is only a %', (rpt_receipts(p_q => '%')->>'total')::int, 0);
+
 SELECT t_fails('diary is not edited by hand', format($q$UPDATE cheque_diary SET status = 'CLEARED' WHERE id = %L$q$, :'q2'), 'permission denied');
 SELECT set_config('request.jwt.claim.sub', :VW, false);
 SELECT t_eq('viewer reads the diary', (SELECT count(*) FROM vw_cheque_diary), 3);

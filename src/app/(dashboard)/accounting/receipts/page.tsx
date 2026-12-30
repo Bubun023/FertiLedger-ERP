@@ -11,15 +11,16 @@ import ReceiptsClient from './ReceiptsClient';
 
 export const metadata: Metadata = { title: 'Payment Receipts — FertiLedger ERP' };
 
-const load = () => Promise.all([getPaymentReceipts(), getFormLookups(['parties', 'accounts']), getMyEntryRights()]);
+type Params = Record<string, string | string[] | undefined>;
+const load = (params: Params) => Promise.all([getPaymentReceipts(params), getFormLookups(['parties', 'accounts']), getMyEntryRights()]);
 
-export default async function ReceiptsPage({ searchParams }: { searchParams?: { show?: string } }) {
+export default async function ReceiptsPage({ searchParams }: { searchParams: Params }) {
   let role: string | null;
   try { role = (await getUserContext()).roleName; } catch { redirect('/login'); }
   let data: Awaited<ReturnType<typeof load>>;
-  try { data = await load(); }
+  try { data = await load(searchParams); }
   catch (e) { return <LoadError title="Receipts and Payments" message={dbErrorMessage(e, 'Please try again.')} />; }
-  const [receipts, lookups, rights] = data;
-  return <ReceiptsClient initialData={receipts as unknown as Parameters<typeof ReceiptsClient>[0]['initialData']} lookups={lookups}
-    today={istToday()} canWrite={role !== 'VIEWER'} right={rights.payment_receipts} initialShow={searchParams?.show === 'unidentified' ? 'UNIDENTIFIED' : 'ALL'} />;
+  const [list, lookups, rights] = data;
+  return <ReceiptsClient list={list} lookups={lookups}
+    today={istToday()} canWrite={role !== 'VIEWER'} right={rights.payment_receipts} />;
 }

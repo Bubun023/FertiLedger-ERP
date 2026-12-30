@@ -14,60 +14,33 @@ import LookupSelect, { partyOptions, accountOptions } from '@/components/forms/L
 import EntryActions from '@/components/entries/EntryActions';
 import { useEntryEdit, correctedToast, EditBanner, EntryNote, type EntryEdit } from '@/components/entries/useEntryEdit';
 import type { EntryRight } from '@/lib/entries';
-import { CHEQUE_LABEL, PURPOSES, isChequeMode, purposeLabel, unusedAmount, type ChequeStatus, type ReceiptPurpose } from '@/lib/receipts';
+import ListPager from '@/components/lists/ListPager';
+import { useListFilters } from '@/components/lists/useListFilters';
+import { VOUCHER_PAGE_SIZE, VOUCHER_STATUSES } from '@/lib/voucher-list';
+import { receiptQuery, type ReceiptList, type ReceiptRow, type ReceiptShow } from '@/lib/receipt-list';
+import { CHEQUE_LABEL, PURPOSES, isChequeMode, purposeLabel, type ReceiptPurpose } from '@/lib/receipts';
 import { useDraftsOnly } from '@/components/layout/StaffRole';
 
-type Allocation = { id: string; invoice_type: string; invoice_id: string; allocated_amount: number };
-
-type Receipt = {
-  id: string;
-  receipt_no: string;
-  receipt_date: string;
-  receipt_type: 'RECEIPT' | 'PAYMENT';
-  payment_mode: string;
-  amount: number;
-  status: 'DRAFT' | 'POSTED' | 'CANCELLED';
-  cheque_no: string | null;
-  utr_no: string | null;
-  narration: string | null;
-  created_at: string;
-  receipt_purpose: ReceiptPurpose;
-  mr_no: string | null;
-  bank_name: string | null;
-  identified_note: string | null;
-  party: { id: string; name: string; display_name: string | null; gstin: string | null; party_type: string } | null;
-  sales_order: { id: string; order_number: string } | null;
-  cheque: { status: ChequeStatus } | { status: ChequeStatus }[] | null;
-  bank_account: { id: string; account_code: string; account_name: string } | null;
-  allocations: Allocation[];
-  cancelled_at: string | null; cancelled_by_name: string | null; cancel_reason: string | null; corrected_at: string | null;
-};
-
 const PAYMENT_MODES = ['CASH', 'CHEQUE', 'NEFT', 'RTGS', 'IMPS', 'UPI', 'DD', 'OTHER'];
-const STATUS_FILTERS = ['ALL', 'DRAFT', 'POSTED', 'CANCELLED'] as const;
+const STATUS_FILTERS = ['ALL', ...VOUCHER_STATUSES] as const;
 
-const chequeOf = (r: Receipt): ChequeStatus | null => (Array.isArray(r.cheque) ? r.cheque[0] : r.cheque)?.status ?? null;
-const noMoney = (r: Receipt) => ['BOUNCED', 'GIVEN_BACK'].includes(chequeOf(r) ?? '');
-const unusedOf = (r: Receipt) => unusedAmount({ amount: Number(r.amount), status: r.status, party_id: r.party?.id ?? null, allocated: r.allocations.reduce((s, a) => s + Number(a.allocated_amount), 0), cheque_status: chequeOf(r) });
-const toIdentify = (r: Receipt) => r.receipt_purpose === 'UNIDENTIFIED' && r.status === 'POSTED' && !r.party;
+const noMoney = (r: ReceiptRow) => r.cheque_status === 'BOUNCED' || r.cheque_status === 'GIVEN_BACK';
 
-type Show = 'ALL' | 'UNIDENTIFIED' | 'UNUSED';
-
-export default function ReceiptsClient({ initialData: receipts, lookups, today, canWrite, right, initialShow }: { initialData: Receipt[]; lookups: FormLookups; today: string; canWrite: boolean; right: EntryRight; initialShow: Show }) {
+export default function ReceiptsClient({ list, lookups, today, canWrite, right }: { list: ReceiptList; lookups: FormLookups; today: string; canWrite: boolean; right: EntryRight }) {
   const draftsOnly = useDraftsOnly();
   const router = useRouter();
-  const [show, setShow] = useState<Show>(initialShow);
-  const [identifying, setIdentifying] = useState<Receipt | null>(null);
-  const [linking, setLinking] = useState<Receipt | null>(null);
-  const [statusFilter, setStatusFilter] = useState<typeof STATUS_FILTERS[number]>('ALL');
-  const [typeFilter, setTypeFilter] = useState<'ALL' | 'RECEIPT' | 'PAYMENT'>('ALL');
-  const [search, setSearch] = useState('');
+  const { rows: receipts, counts, filters } = list;
+  const { search, setSearch, loading, go } = useListFilters(filters, (f) => `/accounting/receipts${receiptQuery(f)}`);
+  const { received: totalIn, uncleared, paid: totalOut } = list.totals;
+  const filtering = receiptQuery({ ...filters, page: 1 }) !== '';
+  const [identifying, setIdentifying] = useState<ReceiptRow | null>(null);
+  const [linking, setLinking] = useState<ReceiptRow | null>(null);
   const [showSlide, setShowSlide] = useState(false);
   const edit = useEntryEdit('payment_receipts');
   const [postingId, setPostingId] = useState<string | null>(null);
   const [allocatingId, setAllocatingId] = useState<string | null>(null);
 
-  async function handlePost(r: Receipt) {
+  async function handlePost(r: ReceiptRow) {
     const what = r.receipt_purpose === 'UNIDENTIFIED' ? 'The money is kept aside until you find out who paid.'
       : r.receipt_purpose === 'ADVANCE' ? 'The money stays on the party\'s account until you set it against an invoice.'
       : 'It settles the invoices you allocated (or the oldest ones if you did not allocate).';
@@ -80,19 +53,6 @@ export default function ReceiptsClient({ initialData: receipts, lookups, today, 
     toast.success(`${r.receipt_no} posted.`);
     router.refresh();
   }
-
-  const filtered = receipts.filter((r) => {
-    const matchStatus = statusFilter === 'ALL' || r.status === statusFilter;
-    const matchType = typeFilter === 'ALL' || r.receipt_type === typeFilter;
-    const q = search.toLowerCase();
-    const matchSearch = !q || [r.receipt_no, r.mr_no, r.party?.name, r.party?.display_name, r.utr_no, r.cheque_no, r.sales_order?.order_number, r.narration].some((x) => x?.toLowerCase().includes(q));
-    const matchShow = show === 'ALL' || (show === 'UNIDENTIFIED' ? toIdentify(r) : unusedOf(r) > 0);
-    return matchStatus && matchType && matchSearch && matchShow;
-  });
-
-  const totalIn  = filtered.filter((r) => r.receipt_type === 'RECEIPT' && r.status === 'POSTED' && !noMoney(r)).reduce((s, r) => s + Number(r.amount), 0);
-  const uncleared = filtered.filter((r) => ['RECEIVED', 'DEPOSITED'].includes(chequeOf(r) ?? '')).reduce((s, r) => s + Number(r.amount), 0);
-  const totalOut = filtered.filter((r) => r.receipt_type === 'PAYMENT' && r.status === 'POSTED').reduce((s, r) => s + Number(r.amount), 0);
 
   return (
     <div className="space-y-6">
@@ -136,32 +96,37 @@ export default function ReceiptsClient({ initialData: receipts, lookups, today, 
       <div className="card p-4 flex flex-col sm:flex-row gap-3 items-start sm:items-center justify-between">
         <div className="flex gap-2 flex-wrap">
           {(['ALL', 'RECEIPT', 'PAYMENT'] as const).map((t) => (
-            <button key={t} onClick={() => setTypeFilter(t)} className={cn('px-3 py-1.5 rounded-full text-xs font-medium border transition-colors', typeFilter === t ? 'bg-navy-950 text-white border-navy-950' : 'bg-surface-subtle text-ink-muted border-surface-border hover:border-navy-700')}>
+            <button key={t} onClick={() => go({ type: t })} aria-pressed={filters.type === t} className={cn('px-3 py-1.5 rounded-full text-xs font-medium border transition-colors', filters.type === t ? 'bg-navy-950 text-white border-navy-950' : 'bg-surface-subtle text-ink-muted border-surface-border hover:border-navy-700')}>
               {t === 'ALL' ? 'All' : t === 'RECEIPT' ? '📥 Receipts' : '📤 Payments'}
             </button>
           ))}
           <span className="w-px bg-surface-border" />
           {STATUS_FILTERS.map((s) => (
-            <button key={s} onClick={() => setStatusFilter(s)} className={cn('px-3 py-1.5 rounded-full text-xs font-medium border transition-colors', statusFilter === s ? 'bg-leaf-600 text-white border-leaf-600' : 'bg-surface-subtle text-ink-muted border-surface-border hover:border-leaf-600')}>
-              {s.charAt(0) + s.slice(1).toLowerCase()}
+            <button key={s} onClick={() => go({ status: s })} aria-pressed={filters.status === s} className={cn('px-3 py-1.5 rounded-full text-xs font-medium border transition-colors', filters.status === s ? 'bg-leaf-600 text-white border-leaf-600' : 'bg-surface-subtle text-ink-muted border-surface-border hover:border-leaf-600')}>
+              {s.charAt(0) + s.slice(1).toLowerCase()}{s !== 'ALL' && ` (${counts[s].toLocaleString('en-IN')})`}
             </button>
           ))}
           <span className="w-px bg-surface-border" />
-          {([['UNIDENTIFIED', `Payer not known (${receipts.filter(toIdentify).length})`], ['UNUSED', `Not set against invoices (${receipts.filter((r) => unusedOf(r) > 0).length})`]] as [Show, string][]).map(([v, label]) => (
-            <button key={v} aria-pressed={show === v} onClick={() => setShow(show === v ? 'ALL' : v)} className={cn('px-3 py-1.5 rounded-full text-xs font-medium border transition-colors', show === v ? 'bg-amber-600 text-white border-amber-600' : 'bg-surface-subtle text-ink-muted border-surface-border hover:border-amber-600')}>
-              {label}
+          {([['UNIDENTIFIED', 'Payer not known'], ['UNUSED', 'Not set against invoices']] as [ReceiptShow, string][]).map(([v, label]) => (
+            <button key={v} aria-pressed={filters.show === v} onClick={() => go({ show: filters.show === v ? 'ALL' : v })} className={cn('px-3 py-1.5 rounded-full text-xs font-medium border transition-colors', filters.show === v ? 'bg-amber-600 text-white border-amber-600' : 'bg-surface-subtle text-ink-muted border-surface-border hover:border-amber-600')}>
+              {label} ({counts[v].toLocaleString('en-IN')})
             </button>
           ))}
         </div>
-        <input type="search" placeholder="Receipt, MR, party, UTR, cheque…" value={search} onChange={(e) => setSearch(e.target.value)} className="form-input w-full sm:w-64 text-sm" />
+        <div className="flex flex-wrap items-center gap-2">
+          <input type="date" value={filters.from} max={filters.to || undefined} onChange={(e) => go({ from: e.target.value })} className="form-input w-36 text-sm" aria-label="From date" title="From date" />
+          <span className="text-xs text-ink-muted">to</span>
+          <input type="date" value={filters.to} min={filters.from || undefined} onChange={(e) => go({ to: e.target.value })} className="form-input w-36 text-sm" aria-label="To date" title="To date" />
+          <input type="search" placeholder="Receipt, MR, party, UTR, cheque…" value={search} onChange={(e) => setSearch(e.target.value)} className="form-input w-full sm:w-64 text-sm" aria-label="Search receipts" />
+        </div>
       </div>
 
-      <div className="card overflow-x-auto">
-        {filtered.length === 0 ? (
+      <div className={cn('card overflow-x-auto transition-opacity', loading && 'opacity-50')} aria-busy={loading}>
+        {receipts.length === 0 ? (
           <div className="flex flex-col items-center justify-center py-20 text-center">
             <CreditCard className="w-12 h-12 text-ink-faint mb-4" />
-            <p className="text-ink-muted font-medium">No receipts / payments found</p>
-            {canWrite && <button onClick={() => setShowSlide(true)} className="btn-primary mt-4 flex items-center gap-2"><Plus className="w-4 h-4" />New Entry</button>}
+            <p className="text-ink-muted font-medium">{filtering ? 'No receipts or payments match your search' : 'No receipts or payments yet'}</p>
+            {filtering ? <button onClick={() => go({ type: 'ALL', status: 'ALL', show: 'ALL', q: '', from: '', to: '' })} className="btn-secondary mt-4">Show all</button> : canWrite && <button onClick={() => setShowSlide(true)} className="btn-primary mt-4 flex items-center gap-2"><Plus className="w-4 h-4" />New Entry</button>}
           </div>
         ) : (
           <table className="data-table">
@@ -172,7 +137,7 @@ export default function ReceiptsClient({ initialData: receipts, lookups, today, 
               </tr>
             </thead>
             <tbody>
-              {filtered.map((r) => (
+              {receipts.map((r) => (
                 <tr key={r.id}>
                   <td><span className="font-mono text-sm text-leaf-700">{r.receipt_no}</span>{r.mr_no && <div className="text-xs text-ink-muted">Paper MR: {r.mr_no}</div>}</td>
                   <td className="text-sm">{formatDate(r.receipt_date)}</td>
@@ -180,28 +145,28 @@ export default function ReceiptsClient({ initialData: receipts, lookups, today, 
                     <span className={cn('badge text-2xs', r.receipt_type === 'RECEIPT' ? 'badge-success' : 'badge-danger')}>
                       {r.receipt_type === 'RECEIPT' ? '📥 Receipt' : '📤 Payment'}
                     </span>
-                    {r.receipt_purpose !== 'INVOICE' && <div className="mt-0.5 text-xs text-ink-muted">{r.receipt_purpose === 'UNIDENTIFIED' && r.party ? 'Payer found later' : purposeLabel(r.receipt_purpose)}</div>}
+                    {r.receipt_purpose !== 'INVOICE' && <div className="mt-0.5 text-xs text-ink-muted">{r.receipt_purpose === 'UNIDENTIFIED' && r.party_id ? 'Payer found later' : purposeLabel(r.receipt_purpose)}</div>}
                   </td>
                   <td>
-                    <div className="text-sm font-medium">{r.party ? r.party.display_name ?? r.party.name : <span className="text-amber-700">Payer not known yet</span>}</div>
-                    {r.party?.gstin && <div className="font-mono text-xs text-ink-faint">{r.party.gstin}</div>}
-                    {r.sales_order && <div className="text-xs text-ink-muted">Order {r.sales_order.order_number}</div>}
+                    <div className="text-sm font-medium">{r.party_id ? r.party_name : <span className="text-amber-700">Payer not known yet</span>}</div>
+                    {r.gstin && <div className="font-mono text-xs text-ink-faint">{r.gstin}</div>}
+                    {r.order_number && <div className="text-xs text-ink-muted">Order {r.order_number}</div>}
                   </td>
                   <td><span className="badge badge-info text-2xs">{r.payment_mode}</span></td>
                   <td className="font-mono text-xs text-ink-muted">{r.cheque_no || r.utr_no || '—'}</td>
                   <td className={cn('text-right font-mono font-semibold', r.receipt_type === 'RECEIPT' ? 'text-leaf-700' : 'text-red-600')}>
                     {r.receipt_type === 'PAYMENT' ? '−' : '+'}{formatCurrency(r.amount)}
-                    {unusedOf(r) > 0 && <div className="text-xs font-normal text-amber-700">{formatCurrency(unusedOf(r))} not set against invoices</div>}
+                    {r.unused > 0 && <div className="text-xs font-normal text-amber-700">{formatCurrency(r.unused)} not set against invoices</div>}
                   </td>
                   <td><span className={cn('badge', r.status === 'POSTED' ? 'badge-success' : r.status === 'DRAFT' ? 'badge-warning' : 'badge-danger')}>{r.status.charAt(0) + r.status.slice(1).toLowerCase()}</span>
-                    {chequeOf(r) && <div className={cn('mt-0.5 text-xs', noMoney(r) ? 'font-medium text-red-700' : 'text-ink-muted')}>Cheque: {CHEQUE_LABEL[chequeOf(r)!].toLowerCase()}</div>}
+                    {r.cheque_status && <div className={cn('mt-0.5 text-xs', noMoney(r) ? 'font-medium text-red-700' : 'text-ink-muted')}>Cheque: {CHEQUE_LABEL[r.cheque_status].toLowerCase()}</div>}
                     <EntryNote row={r} /></td>
                   <td className="text-right whitespace-nowrap">{canWrite && (!draftsOnly || r.status === 'DRAFT') && <>
-                    {toIdentify(r) && <button onClick={() => setIdentifying(r)} className="btn-primary text-xs px-3 py-1">Identify</button>}
+                    {r.unidentified && <button onClick={() => setIdentifying(r)} className="btn-primary text-xs px-3 py-1">Identify</button>}
                     {r.receipt_type === 'RECEIPT' && r.receipt_purpose === 'ADVANCE' && r.status !== 'CANCELLED' && !noMoney(r) && (
-                      <button onClick={() => setLinking(r)} className="mr-2 rounded border border-slate-300 px-3 py-1 text-xs hover:bg-slate-50">{r.sales_order ? 'Change order' : 'Link order'}</button>
+                      <button onClick={() => setLinking(r)} className="mr-2 rounded border border-slate-300 px-3 py-1 text-xs hover:bg-slate-50">{r.sales_order_id ? 'Change order' : 'Link order'}</button>
                     )}
-                    {((r.status === 'DRAFT' && r.receipt_purpose === 'INVOICE') || unusedOf(r) > 0) && (
+                    {((r.status === 'DRAFT' && r.receipt_purpose === 'INVOICE') || r.unused > 0) && (
                       <button onClick={() => setAllocatingId(r.id)} className="mr-2 rounded border border-slate-300 px-3 py-1 text-xs hover:bg-slate-50">Allocate</button>
                     )}
                     {r.status === 'DRAFT' && !draftsOnly && (
@@ -217,6 +182,7 @@ export default function ReceiptsClient({ initialData: receipts, lookups, today, 
             </tbody>
           </table>
         )}
+        <ListPager page={filters.page} size={VOUCHER_PAGE_SIZE} shown={receipts.length} total={list.total} noun="entries" loading={loading} onPage={(page) => go({ page })} />
       </div>
 
       {allocatingId && (
@@ -395,7 +361,7 @@ function Dialog({ title, sub, onClose, children }: { title: string; sub: string;
   );
 }
 
-function IdentifyDialog({ receipt, lookups, today, onClose, onDone }: { receipt: Receipt; lookups: FormLookups; today: string; onClose: () => void; onDone: () => void }) {
+function IdentifyDialog({ receipt, lookups, today, onClose, onDone }: { receipt: ReceiptRow; lookups: FormLookups; today: string; onClose: () => void; onDone: () => void }) {
   const [party, setParty] = useState('');
   const [date, setDate] = useState(today);
   const [note, setNote] = useState('');
@@ -424,18 +390,18 @@ function IdentifyDialog({ receipt, lookups, today, onClose, onDone }: { receipt:
   );
 }
 
-function LinkOrderDialog({ receipt, onClose, onDone }: { receipt: Receipt; onClose: () => void; onDone: () => void }) {
+function LinkOrderDialog({ receipt, onClose, onDone }: { receipt: ReceiptRow; onClose: () => void; onDone: () => void }) {
   const [orders, setOrders] = useState<{ id: string; order_number: string; order_date: string }[] | null>(null);
-  const [order, setOrder] = useState(receipt.sales_order?.id ?? '');
+  const [order, setOrder] = useState(receipt.sales_order_id ?? '');
   const [error, setError] = useState('');
   const [busy, start] = useTransition();
-  const partyId = receipt.party?.id;
+  const partyId = receipt.party_id;
   useEffect(() => {
     if (!partyId) return;
     loadPartyOrders(partyId).then(setOrders).catch(() => { setOrders([]); setError('The orders could not be loaded.'); });
   }, [partyId]);
   return (
-    <Dialog title="Link the advance to a sales order" sub={`${receipt.receipt_no} · ${receipt.party?.display_name ?? receipt.party?.name ?? ''} · ${formatCurrency(receipt.amount)}`} onClose={onClose}>
+    <Dialog title="Link the advance to a sales order" sub={`${receipt.receipt_no} · ${receipt.party_name ?? ''} · ${formatCurrency(receipt.amount)}`} onClose={onClose}>
       <div className="space-y-3 p-5">
         {error && <div role="alert" className="rounded border border-red-200 bg-red-50 p-3 text-sm text-red-800">{error}</div>}
         {orders === null ? <p className="text-sm text-ink-muted">Loading…</p> : orders.length === 0

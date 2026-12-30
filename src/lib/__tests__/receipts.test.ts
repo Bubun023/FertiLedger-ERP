@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { chequeNote, isChequeMode, unusedAmount } from "@/lib/receipts";
+import { chequeNote, isChequeMode } from "@/lib/receipts";
 
 const c = { status: "RECEIVED" as const, cheque_date: "2026-12-01", valid_until: "2027-03-01", deposit_date: null };
 
@@ -18,11 +18,6 @@ describe("cheque diary notes", () => {
   });
 });
 
-describe("unused amount", () => {
-  const r = { amount: 100.1, status: "POSTED", party_id: "p", allocated: 30.05, cheque_status: null };
-  it("is what is left of a posted receipt", () => expect(unusedAmount(r)).toBe(70.05));
-  it("is nothing for drafts, unknown payers and bounced cheques", () => {
-    expect([unusedAmount({ ...r, status: "DRAFT" }), unusedAmount({ ...r, party_id: null }), unusedAmount({ ...r, cheque_status: "BOUNCED" })]).toEqual([0, 0, 0]);
-  });
-  it("knows cheque modes", () => expect([isChequeMode("DD"), isChequeMode("UPI")]).toEqual([true, false]));
+describe("cheque modes", () => {
+  it("are cheque and demand draft", () => expect([isChequeMode("DD"), isChequeMode("UPI")]).toEqual([true, false]));
 });

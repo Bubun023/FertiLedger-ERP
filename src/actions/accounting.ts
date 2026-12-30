@@ -6,6 +6,7 @@ import { createClient } from '@/lib/supabase/server';
 import { getUserContext, writeAuditLog } from '@/actions/context';
 import { dbErrorMessage } from '@/lib/db-error';
 import { isChequeMode } from '@/lib/receipts';
+import { receiptFilters, type ReceiptList } from '@/lib/receipt-list';
 import { containsAny, voucherFilters, VOUCHER_PAGE_SIZE, VOUCHER_STATUSES, type VoucherStatus } from '@/lib/voucher-list';
 import { amendEntry, type EditOf } from '@/lib/entries-server';
 
@@ -376,27 +377,18 @@ export async function postJournalVoucher(id: string) {
 // PAYMENT RECEIPTS
 // ============================================================================
 
-export async function getPaymentReceipts() {
+/** One page of receipts and payments, newest first; the counts and totals are over everything that matches. */
+export async function getPaymentReceipts(raw: Record<string, string | string[] | undefined> = {}): Promise<ReceiptList> {
+  const f = receiptFilters(raw);
   const supabase = createClient();
-  const ctx = await getUserContext();
-
-  const { data, error } = await supabase
-    .from('payment_receipts')
-    .select(`
-      *,
-      party:parties(id, name, display_name, gstin, party_type),
-      sales_order:sales_orders(id, order_number),
-      cheque:cheque_diary(status),
-      bank_account:chart_of_accounts!payment_receipts_bank_account_id_fkey(id, account_code, account_name),
-      allocations:receipt_allocations(id, invoice_type, invoice_id, allocated_amount)
-    `)
-    .eq('tenant_id', ctx.tenantId)
-    .eq('organisation_id', ctx.organisationId)
-    .order('receipt_date', { ascending: false })
-    .order('created_at', { ascending: false });
-
+  await getUserContext();
+  const { data, error } = await supabase.rpc('rpt_receipts', {
+    p_type: f.type === 'ALL' ? null : f.type, p_status: f.status === 'ALL' ? null : f.status, p_show: f.show === 'ALL' ? null : f.show,
+    p_q: f.q || null, p_from: f.from || null, p_to: f.to || null, p_page: f.page, p_size: VOUCHER_PAGE_SIZE,
+  });
   if (error) throw new Error(error.message);
-  return data ?? [];
+  const list = data as Omit<ReceiptList, 'filters'> & { page: number };
+  return { rows: list.rows, total: list.total, counts: list.counts, totals: list.totals, filters: { ...f, page: list.page } };
 }
 
 /** With `edit` the entry of that id is corrected instead (a posted one too: migration 084); number, type and purpose stay. */

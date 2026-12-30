@@ -13,8 +13,8 @@ const isAdmin = (role: string | null) => role === "SUPER_ADMIN" || role === "BRA
 async function probe(from: string): Promise<SystemCheckRow[]> {
   const supabase = createClient();
   return Promise.all(SCHEMA_PROBES.filter((p) => p.migration >= from).map(async (p) => {
-    const { error } = await supabase.from(p.table).select(p.column).limit(1);
-    return { migration: p.migration, what: p.what, object: `${p.table}.${p.column}`, status: probeStatus(error), detail: error?.message ?? null };
+    const { error } = p.rpc !== undefined ? await supabase.rpc(p.rpc) : await supabase.from(p.table).select(p.column).limit(1);
+    return { migration: p.migration, what: p.what, object: p.rpc !== undefined ? `${p.rpc}()` : `${p.table}.${p.column}`, status: probeStatus(error), detail: error?.message ?? null };
   }));
 }
 

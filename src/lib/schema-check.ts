@@ -1,6 +1,7 @@
 // One column (or table) that each recent migration added. System Check asks the live database for each of them, so a
 // migration that was run on a different project, or not at all, shows up by name.
-export type SchemaProbe = { migration: string; what: string; table: string; column: string };
+// A migration that adds only a read-only function: `rpc` = its name, callable without arguments.
+export type SchemaProbe = { migration: string; what: string } & ({ table: string; column: string; rpc?: undefined } | { rpc: string });
 
 export const SCHEMA_PROBES: SchemaProbe[] = [
   { migration: "061", what: "Sales returns and re-invoicing",            table: "sales_return_requests",      column: "id" },
@@ -36,14 +37,15 @@ export const SCHEMA_PROBES: SchemaProbe[] = [
   { migration: "089", what: "Staff roles (Manager, CO-1/2, DO-1/2)",   table: "roles",                      column: "drafts_only" },
   { migration: "090", what: "Wholesale and retail licence per party",   table: "licences",                   column: "loa_level" },
   { migration: "091", what: "Wholesale and retail FMS ID",             table: "parties",                    column: "mfms_id_retail" },
+  { migration: "093", what: "Receipts and payments in pages",          rpc: "rpt_receipts" },
 ];
 
 export type ProbeStatus = "OK" | "MISSING" | "ERROR";
 
-/** 42703 / 42P01: the database has no such column / table. PGRST204 / 205: the API does not know it. 42501: it exists. */
+/** 42703 / 42P01: the database has no such column / table. PGRST202 / 204 / 205: the API does not know it. 42501: it exists. */
 export function probeStatus(error: { code?: string } | null): ProbeStatus {
   if (!error || error.code === "42501") return "OK";
-  return ["42703", "42P01", "PGRST204", "PGRST205"].includes(error.code ?? "") ? "MISSING" : "ERROR";
+  return ["42703", "42P01", "PGRST202", "PGRST204", "PGRST205"].includes(error.code ?? "") ? "MISSING" : "ERROR";
 }
 
 /** "abcd" from https://abcd.supabase.co (the same id as in the Supabase dashboard's address bar). */

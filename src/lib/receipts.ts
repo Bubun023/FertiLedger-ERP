@@ -36,9 +36,3 @@ export function chequeNote(c: { status: ChequeStatus; cheque_date: string; valid
   }
   return { text: "", tone: "plain" };
 }
-
-/** Amount of a posted receipt not yet set against an invoice; a bounced cheque brought no money. */
-export function unusedAmount(r: { amount: number; status: string; party_id: string | null; allocated: number; cheque_status: ChequeStatus | null }): number {
-  if (r.status !== "POSTED" || !r.party_id || r.cheque_status === "BOUNCED" || r.cheque_status === "GIVEN_BACK") return 0;
-  return Math.max(0, Math.round((r.amount - r.allocated) * 100) / 100);
-}

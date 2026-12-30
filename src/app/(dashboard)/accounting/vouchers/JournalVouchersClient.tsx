@@ -1,17 +1,19 @@
 'use client';
 
-import { Fragment, useEffect, useRef, useState, useTransition } from 'react';
+import { Fragment, useState, useTransition } from 'react';
 import { useRouter } from 'next/navigation';
 import { toast } from 'sonner';
 import { cn } from '@/lib/utils';
 import { formatDate, formatCurrency } from '@/lib/utils';
-import { ScrollText, Plus, X, AlertCircle, ChevronDown, ChevronLeft, ChevronRight, CheckCircle } from 'lucide-react';
+import { ScrollText, Plus, X, AlertCircle, ChevronDown, CheckCircle } from 'lucide-react';
 import { createJournalVoucher, postJournalVoucher } from '@/actions/accounting';
 import type { FormLookups } from '@/actions/lookups';
 import LookupSelect, { accountOptions, partyOptions } from '@/components/forms/LookupSelect';
 import EntryActions from '@/components/entries/EntryActions';
 import { useEntryEdit, correctedToast, EditBanner, EntryNote, type EntryEdit } from '@/components/entries/useEntryEdit';
 import type { EntryRight } from '@/lib/entries';
+import ListPager from '@/components/lists/ListPager';
+import { useListFilters } from '@/components/lists/useListFilters';
 import { voucherQuery, VOUCHER_PAGE_SIZE, VOUCHER_STATUSES, type VoucherFilters, type VoucherStatus } from '@/lib/voucher-list';
 import { istToday } from '@/lib/daily-work';
 import { useDraftsOnly } from '@/components/layout/StaffRole';
@@ -52,35 +54,11 @@ export default function JournalVouchersClient({ list, lookups, right }: { list: 
   const router = useRouter();
   const edit = useEntryEdit('journal_vouchers');
   const { rows: vouchers, filters } = list;
-  const [search, setSearch] = useState(filters.q);
-  const [loading, startLoading] = useTransition();
   const [showSlide, setShowSlide] = useState(false);
   const [expandedId, setExpandedId] = useState<string | null>(null);
+  const { search, setSearch, loading, go } = useListFilters(filters, (f) => `/accounting/vouchers${voucherQuery(f)}`);
   const [isPending, startTransition] = useTransition();
 
-  // the filters are in the address, so refresh, Back and a shared link keep them; the database does the searching
-  const want = useRef(filters);      // what was asked for last, also while it is still loading
-  const go = (change: Partial<VoucherFilters>) => {
-    want.current = { ...want.current, q: search.trim(), page: 1, ...change };
-    startLoading(() => router.replace(`/accounting/vouchers${voucherQuery(want.current)}`, { scroll: change.page !== undefined }));
-    setExpandedId(null);
-  };
-  useEffect(() => {
-    if (search.trim() === want.current.q) return;
-    const t = setTimeout(() => { if (search.trim() !== want.current.q) go({}); }, 400);      // when the typing stops
-    return () => clearTimeout(t);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [search]);
-  // the address changed from outside (menu, a link): follow it
-  const { status, q, from, to, page } = filters;
-  useEffect(() => {
-    if (loading) return;
-    if (q !== want.current.q) setSearch(q);
-    want.current = { status, q, from, to, page };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [status, q, from, to, page]);
-  const pages = Math.max(1, Math.ceil(list.total / VOUCHER_PAGE_SIZE));
-  const first = (filters.page - 1) * VOUCHER_PAGE_SIZE;
   const filtering = filters.status !== 'ALL' || !!filters.q || !!filters.from || !!filters.to;
 
   function handlePost(id: string, voucherNo: string) {
@@ -131,7 +109,7 @@ export default function JournalVouchersClient({ list, lookups, right }: { list: 
             <ScrollText className="w-12 h-12 text-ink-faint mb-4" />
             <p className="text-ink-muted font-medium">{filtering ? 'No vouchers match your search' : 'No journal vouchers yet'}</p>
             {filtering
-              ? <button onClick={() => { setSearch(''); go({ status: 'ALL', q: '', from: '', to: '' }); }} className="btn-secondary mt-4">Show all vouchers</button>
+              ? <button onClick={() => go({ status: 'ALL', q: '', from: '', to: '' })} className="btn-secondary mt-4">Show all vouchers</button>
               : <button onClick={() => setShowSlide(true)} className="btn-primary mt-4 flex items-center gap-2"><Plus className="w-4 h-4" />New Voucher</button>}
           </div>
         ) : (
@@ -211,18 +189,7 @@ export default function JournalVouchersClient({ list, lookups, right }: { list: 
             </tbody>
           </table>
         )}
-        {list.total > 0 && (
-          <div className="flex flex-wrap items-center justify-between gap-2 border-t border-surface-border px-4 py-3 text-xs text-ink-muted">
-            <span>{(first + 1).toLocaleString('en-IN')} to {(first + vouchers.length).toLocaleString('en-IN')} of {list.total.toLocaleString('en-IN')} vouchers, newest first</span>
-            {pages > 1 && (
-              <span className="flex items-center gap-2">
-                <button onClick={() => go({ page: filters.page - 1 })} disabled={loading || filters.page <= 1} className="btn-sm btn-ghost flex items-center gap-1 disabled:opacity-40"><ChevronLeft className="h-3.5 w-3.5" />Newer</button>
-                Page {filters.page} of {pages.toLocaleString('en-IN')}
-                <button onClick={() => go({ page: filters.page + 1 })} disabled={loading || filters.page >= pages} className="btn-sm btn-ghost flex items-center gap-1 disabled:opacity-40">Older<ChevronRight className="h-3.5 w-3.5" /></button>
-              </span>
-            )}
-          </div>
-        )}
+        <ListPager page={filters.page} size={VOUCHER_PAGE_SIZE} shown={vouchers.length} total={list.total} noun="vouchers" loading={loading} onPage={(page) => go({ page })} />
       </div>
 
       {showSlide && (

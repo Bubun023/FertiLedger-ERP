@@ -44,7 +44,7 @@ describe("receipt numbers", () => {
   it("gives each kind its own series and keeps the paper MR number", async () => {
     const adv = await make({ receipt_purpose: "ADVANCE", mr_no: `m ${tag}` }, false);
     expect(adv.receipt_no).toMatch(/^AR-A\/\d\d-\d\d\/\d{5}$/);
-    expect((await getPaymentReceipts()).find((r) => r.id === adv.id)).toMatchObject({ mr_no: `M${tag}`, receipt_purpose: "ADVANCE" });
+    expect((await getPaymentReceipts({ q: `M${tag}` })).rows.find((r) => r.id === adv.id)).toMatchObject({ mr_no: `M${tag}`, receipt_purpose: "ADVANCE" });
     const again = await createPaymentReceipt({ receipt_date: today, receipt_type: "RECEIPT", party_id: null, receipt_purpose: "UNIDENTIFIED", payment_mode: "UPI", amount: 1, mr_no: `M${tag}` });
     expect(again.error ?? "").toMatch(/already used/);
     mustSucceed(await cancelEntry("payment_receipts", adv.id, "typed twice"), "cancel draft");
