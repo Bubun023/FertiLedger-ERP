@@ -4,6 +4,9 @@ import { createClient } from "@/lib/supabase/server";
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import { fmsIdText } from "@/lib/party-master";
+import { istToday } from "@/lib/daily-work";
+import { invoiceFilters, type InvoiceList } from "@/lib/invoice-list";
+import { VOUCHER_PAGE_SIZE } from "@/lib/voucher-list";
 import { getUserContext, writeAuditLog } from "./context";
 import type { CreditOver } from "@/lib/credit";
 import { dbErrorMessage } from "@/lib/db-error";
@@ -329,35 +332,44 @@ export async function recordSaleComplianceOverride(invoiceId: string, reason: st
 }
 
 // ─── Get Sales Invoices ───────────────────────────────────────
-export async function getSalesInvoices(filters?: {
-  status?: string; invoiceType?: string; fromDate?: string; toDate?: string; overdueOnly?: boolean;
-}) {
-  try {
-    const supabase = createClient();
-    const ctx = await getUserContext();
-    let q = supabase.from("sales_invoices")
-      .select(`id, invoice_number, invoice_date, invoice_type, sale_type, status,
-               customer_id, customer_name, customer_gstin, customer_phone,
-               parties!sales_invoices_customer_id_fkey(name),
-               from_location, locations(name, code),
-               is_interstate, is_reverse_charge, place_of_supply,
-               taxable_amount, cgst_amount, sgst_amount, igst_amount,
-               total_gst_amount, other_charges, net_receivable,
-               amount_received, outstanding_amount, payment_terms_days, due_date,
-               so_id, is_counter_memo, mfms_dd_number, mfms_receipt_ref, mfms_receipt_date,
-               cancelled_at, cancelled_by_name, cancel_reason, corrected_at,
-               created_at, posted_at`)
-      .eq("tenant_id", ctx.tenantId).eq("organisation_id", ctx.organisationId)
-      .eq("is_active", true).order("invoice_date", { ascending: false }).limit(300);
-    if (filters?.status)      q = q.eq("status", filters.status);
-    if (filters?.invoiceType) q = q.eq("invoice_type", filters.invoiceType);
-    if (filters?.fromDate)    q = q.gte("invoice_date", filters.fromDate);
-    if (filters?.toDate)      q = q.lte("invoice_date", filters.toDate);
-    if (filters?.overdueOnly) q = q.gt("outstanding_amount", 0).lt("due_date", new Date().toISOString().split("T")[0]);
-    const { data, error } = await q;
-    if (error) throw new Error(error.message);
-    return data ?? [];
-  } catch (err) { console.error("[sales-invoices]", err); return []; }
+/** One page of the invoices; search, dates, counts and totals are done by the database (rpt_sales_invoices). */
+export async function getSalesInvoices(raw: Record<string, string | string[] | undefined> = {}): Promise<InvoiceList> {
+  const f = invoiceFilters(raw);
+  const supabase = createClient();
+  await getUserContext();
+  const { data, error } = await supabase.rpc("rpt_sales_invoices", {
+    p_status: f.status === "ALL" ? null : f.status, p_type: f.type === "ALL" ? null : f.type, p_show: f.show === "ALL" ? null : f.show,
+    p_q: f.q || null, p_from: f.from || null, p_to: f.to || null, p_page: f.page, p_size: VOUCHER_PAGE_SIZE,
+  });
+  if (error) throw new Error(error.message);
+  const list = data as Omit<InvoiceList, "filters"> & { page: number };
+  return { rows: list.rows, total: list.total, counts: list.counts, totals: list.totals, filters: { ...f, page: list.page } };
+}
+
+export type InvoiceCustomer = { id: string; name: string; display_name: string | null; gstin: string | null; phone: string | null; address: string | null;
+  fert_authorization: string | null; state_code: string | null; credit_days: number | null };
+/** Customers for the invoice form. getParties() also runs the approval checks, which take seconds and are not needed here. */
+export async function getInvoiceCustomers(): Promise<InvoiceCustomer[]> {
+  const supabase = createClient();
+  const ctx = await getUserContext();
+  const { data, error } = await supabase.from("parties")
+    .select("id, name, display_name, gstin, phone, address, fert_authorization, state_code, credit_days")
+    .eq("tenant_id", ctx.tenantId).eq("is_active", true).or("is_customer.eq.true,party_type.in.(CUSTOMER,BOTH)").order("display_name", { ascending: true });
+  if (error) throw new Error(error.message);
+  return data ?? [];
+}
+
+export type CounterMemoRow = { id: string; invoice_number: string; invoice_date: string; customer_name: string | null; net_receivable: number; status: string };
+/** Today's counter memos, newest first. */
+export async function getCounterMemos(): Promise<CounterMemoRow[]> {
+  const supabase = createClient();
+  const ctx = await getUserContext();
+  const { data, error } = await supabase.from("sales_invoices")
+    .select("id, invoice_number, invoice_date, customer_name, net_receivable, status")
+    .eq("tenant_id", ctx.tenantId).eq("organisation_id", ctx.organisationId)
+    .eq("is_active", true).eq("is_counter_memo", true).eq("invoice_date", istToday()).order("created_at", { ascending: false });
+  if (error) throw new Error(error.message);
+  return data ?? [];
 }
 
 // ─── Get Customer Receivables ────────────────────────────────
@@ -441,7 +453,7 @@ export async function getOrdersToInvoice(): Promise<OrderToInvoice[]> {
              sales_order_lines(id, line_no, product_id, description, pending_qty, reserved_qty, unit_of_measure, unit_price,
                                discount_percent, gst_rate, location_id, is_closed)`)
     .eq("tenant_id", ctx.tenantId).eq("organisation_id", ctx.organisationId)
-    .in("status", ["CONFIRMED", "PARTIALLY_INVOICED"]).order("order_date", { ascending: true }).limit(300);
+    .in("status", ["CONFIRMED", "PARTIALLY_INVOICED"]).order("order_date", { ascending: true });
   if (error) throw new Error(`Orders to invoice: ${error.message}`);
   /* eslint-disable @typescript-eslint/no-explicit-any */
   return ((data ?? []) as any[]).map((o) => ({
@@ -487,7 +499,7 @@ async function pickBatchesFefo(orgId: string, productId: string, locationId: str
     ? await supabase.from("batch_register").select("id, batch_number, expiry_date, status").in("id", ids)
     : { data: [] as { id: string; batch_number: string; expiry_date: string | null; status: string }[], error: null };
   if (bErr) throw new Error(bErr.message);
-  const today = new Date().toISOString().slice(0, 10);
+  const today = istToday();
   const meta = new Map((bats ?? []).map((b) => [b.id, b]));
   const rows = (bal ?? [])
     .map((b) => ({ batch_id: b.batch_id as string | null, qty: Number(b.balance_qty), m: b.batch_id ? meta.get(b.batch_id) : undefined }))
@@ -541,7 +553,7 @@ export async function createCounterMemo(input: CounterMemoInput): Promise<SIForm
     // a walk-in buyer at our own counter: supply is within the state
     const companyState = await getCompanyStateCode();
     const header: InvHeader = {
-      invoice_date: new Date().toISOString().slice(0, 10), sale_type: "CASH", so_id: "",
+      invoice_date: istToday(), sale_type: "CASH", so_id: "",
       customer_id: "", customer_name: m.buyer_name || "Counter sale", customer_gstin: "", customer_phone: m.buyer_phone || "",
       customer_address: m.buyer_place || "", customer_state_code: "", from_location: m.location_id,
       ship_to_customer_id: "", ship_to_address: "", cf_delivery_order_ref: "", cf_withdrawal_req_no: "", eway_bill_number: "",

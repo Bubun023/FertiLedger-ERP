@@ -38,6 +38,7 @@ export const SCHEMA_PROBES: SchemaProbe[] = [
   { migration: "090", what: "Wholesale and retail licence per party",   table: "licences",                   column: "loa_level" },
   { migration: "091", what: "Wholesale and retail FMS ID",             table: "parties",                    column: "mfms_id_retail" },
   { migration: "093", what: "Receipts and payments in pages",          rpc: "rpt_receipts" },
+  { migration: "094", what: "Tax invoices in pages",                  rpc: "rpt_sales_invoices" },
 ];
 
 export type ProbeStatus = "OK" | "MISSING" | "ERROR";

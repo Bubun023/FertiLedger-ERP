@@ -215,6 +215,23 @@ UPDATE parties SET credit_cash_only = true WHERE id = :CUS;
 
 -- ── who may approve ──
 SELECT pg_temp.inv('CR-7', 5, 'CREDIT', :CUS) AS i7 \gset
+-- ── the invoice list, page by page (migration 094): counts and totals agree with the invoices themselves ──
+CREATE TEMP TABLE lst AS SELECT rpt_sales_invoices() AS j;
+SELECT t_eq('list: every invoice', (SELECT (j->>'total')::int FROM lst), (SELECT count(*) FROM sales_invoices WHERE is_active));
+SELECT t_eq('list: posted ones', (SELECT (j->'counts'->>'POSTED')::int FROM lst), (SELECT count(*) FROM sales_invoices WHERE is_active AND status = 'POSTED'));
+SELECT t_eq('list: posted value', (SELECT (j->'totals'->>'posted')::numeric FROM lst), (SELECT sum(net_receivable) FROM sales_invoices WHERE is_active AND status = 'POSTED'));
+SELECT t_eq('list: outstanding', (SELECT (j->'totals'->>'outstanding')::numeric FROM lst), (SELECT sum(outstanding_amount) FROM sales_invoices WHERE is_active AND status = 'POSTED'));
+SELECT t_eq('list: something is outstanding', ((SELECT (j->'totals'->>'outstanding')::numeric FROM lst) > 0)::int, 1);
+SELECT t_eq('list: overdue', (SELECT (j->'totals'->>'overdue')::numeric FROM lst),
+  (SELECT COALESCE(sum(outstanding_amount), 0) FROM sales_invoices WHERE is_active AND status = 'POSTED' AND due_date < ist_today()));
+SELECT t_eq('list: ' || s || ' lists what its button counts', (rpt_sales_invoices(p_show => s)->>'total')::int, (SELECT (j->'counts'->>s)::int FROM lst))
+  FROM unnest(ARRAY['UNPAID', 'OVERDUE', 'COUNTER']) s;
+SELECT t_eq('list: a draft owes nothing yet', (SELECT COALESCE(sum((x->>'outstanding')::numeric), 0) FROM jsonb_array_elements(rpt_sales_invoices(p_status => 'DRAFT')->'rows') x), 0);
+SELECT t_eq('list: pages of two hold every invoice once', (SELECT count(DISTINCT x->>'id') FROM lst, generate_series(1, ((j->>'total')::int + 1) / 2) g,
+  LATERAL jsonb_array_elements(rpt_sales_invoices(p_page => g, p_size => 2)->'rows') x), (SELECT count(*) FROM sales_invoices WHERE is_active));
+SELECT t_eq('list: a page too far is the last one', (rpt_sales_invoices(p_page => 999, p_size => 2)->>'page')::int, (SELECT ((j->>'total')::int + 1) / 2 FROM lst));
+SELECT t_eq('list: a % is only a %', (rpt_sales_invoices(p_q => '%')->>'total')::int, 0);
+
 SELECT set_config('request.jwt.claim.sub', :VW, false);
 SELECT t_fails('viewer cannot approve', format($q$SELECT approve_credit_override(%L, 'Owner agreed by phone')$q$, :'i7'), 'Only a Super Admin');
 SELECT t_eq('viewer sees the waiting list', (SELECT count(*) FROM rpt_credit_holds() WHERE invoice_id = :'i7'), 1);
@@ -223,6 +240,7 @@ RESET ROLE;
 SELECT set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000dead', false);
 SET ROLE authenticated;
 SELECT t_eq('stranger sees no positions', (SELECT count(*) FROM rpt_credit_positions(:CUS)), 0);
+SELECT t_eq('stranger sees no invoices', (rpt_sales_invoices()->>'total')::int, 0);
 SELECT t_eq('stranger sees no extra credit', (SELECT count(*) FROM rpt_credit_excess()) + (SELECT count(*) FROM rpt_credit_excess_sales('2000-01-01', '2100-01-01')), 0);
 RESET ROLE;
 DROP FUNCTION public.t_eq(text,numeric,numeric), public.t_fails(text,text,text), public.t_bal(text);

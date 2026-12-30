@@ -55,7 +55,7 @@ export const STANDARD_TASKS: { name: string; description: string; recurrence: Re
 
 /** Where each kind of draft is checked and posted (rpt_open_drafts). */
 export const DRAFT_KINDS: Record<string, { name: string; href: string }> = {
-  sales_invoices:    { name: "Sales invoice",     href: "/sales/invoices" },
+  sales_invoices:    { name: "Sales invoice",     href: "/sales/invoices?status=DRAFT" },
   sales_orders:      { name: "Sales order",       href: "/sales/orders" },
   sales_quotations:  { name: "Quotation",         href: "/sales/quotations" },
   farmer_sales:      { name: "Farmer sale",       href: "/sales/memo" },
@@ -85,7 +85,7 @@ export const CHECKLIST: { item: string; label: string; href: string; tab?: "draf
   { item: "ALLOCATIONS_TO_APPROVE", label: "Company allocations waiting for approval",         href: "/purchases/allocations?tab=approve", urgent: true },
   { item: "ALLOCATIONS_TO_LIFT", label: "Company allocations still to be lifted",              href: "/purchases/allocations?tab=lift" },
   { item: "COMPANY_DOCS",       label: "Lifted goods without the company's invoice or MFMS reference", href: "/purchases/allocations?tab=papers" },
-  { item: "DRAFT_SALES",        label: "Sales invoices from earlier days still in draft",      href: "/sales/invoices" },
+  { item: "DRAFT_SALES",        label: "Sales invoices from earlier days still in draft",      href: "/sales/invoices?status=DRAFT" },
   { item: "DRAFT_FARMER_SALES", label: "Farmer sales from earlier days still in draft",        href: "/sales/memo" },
   { item: "DRAFT_PURCHASES",    label: "Purchase invoices from earlier days still in draft",   href: "/purchases/invoices" },
   { item: "DRAFT_RECEIPTS",     label: "Receipts and payments from earlier days still in draft", href: "/accounting/receipts?status=DRAFT" },

@@ -56,7 +56,7 @@ describe("rights given by the admin", () => {
     mustSucceed(r, "correct");
     expect(r).toMatchObject({ corrected: true, invoiceNumber: number });
     expect(await stockOf({ batchId: stock.batch })).toBe(96);
-    expect((await getSalesInvoices()).find((i) => i.id === id)).toMatchObject({ status: "POSTED", net_receivable: 84, corrected_at: expect.any(String) });
+    expect((await getSalesInvoices({ q: number })).rows.find((i) => i.id === id)).toMatchObject({ status: "POSTED", net_receivable: 84, corrected_at: expect.any(String) });
     expect((await invoice(5, correcting(e, "Old screen"), e.lines[0].id)).error ?? "").toMatch(/changed|meanwhile|somebody/i);      // opened before the correction
     expect((await cancelEntry("sales_invoices", id, "not wanted")).success).toBe(false);                              // edit only
   });
@@ -65,7 +65,7 @@ describe("rights given by the admin", () => {
     actAs("admin");
     mustSucceed(await cancelEntry("sales_invoices", id, "Buyer refused"), "cancel");
     expect(await stockOf({ batchId: stock.batch })).toBe(100);
-    expect((await getSalesInvoices()).find((i) => i.id === id)).toMatchObject({ status: "CANCELLED", cancel_reason: "Buyer refused", cancelled_by_name: expect.any(String) });
+    expect((await getSalesInvoices({ q: number })).rows.find((i) => i.id === id)).toMatchObject({ status: "CANCELLED", cancel_reason: "Buyer refused", cancelled_by_name: expect.any(String) });
     expect((await deleteEntry("sales_invoices", id)).success).toBe(false);
   });
 });

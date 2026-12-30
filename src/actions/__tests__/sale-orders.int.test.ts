@@ -134,7 +134,7 @@ describe("MFMS DD number", () => {
     expect(await stage(ids.fromOrder)).toBeUndefined();
     expect((await setInvoiceMfmsReceipt(ids.fromOrder, `RC2-${tag}`, today)).success).toBe(false);       // a change needs a reason
     mustSucceed(await setInvoiceMfmsReceipt(ids.fromOrder, `RC2-${tag}`, today, "typing mistake"), "change receipt");
-    const listed = (await getSalesInvoices()).find((i: { id: string }) => i.id === ids.fromOrder);
+    const listed = (await getSalesInvoices({ q: `RC2-${tag}` })).rows.find((i) => i.id === ids.fromOrder);
     expect(listed).toMatchObject({ mfms_receipt_ref: `RC2-${tag}`, mfms_receipt_date: today });
     const exported = (await getSalesExport(today, today)).filter((r) => r.mfms_receipt_ref === `RC2-${tag}`);
     expect(exported).toHaveLength(1);

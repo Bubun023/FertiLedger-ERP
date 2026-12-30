@@ -23,6 +23,10 @@ import type { EntryForEdit, EntryRight } from "@/lib/entries";
 import { cannotInvoiceTogether, invoiceItems, type OpenChallan } from "@/lib/sale-challans";
 import { formatCurrency, formatDate, cn } from "@/lib/utils";
 import { istToday } from "@/lib/daily-work";
+import { INVOICE_TYPES, invoiceQuery, type InvoiceList, type InvoiceRow } from "@/lib/invoice-list";
+import { VOUCHER_PAGE_SIZE, VOUCHER_STATUSES } from "@/lib/voucher-list";
+import { useListFilters } from "@/components/lists/useListFilters";
+import ListPager from "@/components/lists/ListPager";
 import { resolvePlaceOfSupply, expectedInterstate, supplyTypeMismatch } from "@/lib/gst";
 import { useDraftsOnly } from "@/components/layout/StaffRole";
 
@@ -38,21 +42,6 @@ export type InvoiceFormOptions = {
 };
 type StockRow = { product_id: string; location_id: string; batch_id: string | null; balance_qty: number;
                   batch_register: { batch_number: string; expiry_date: string | null } | null };
-type Invoice = {
-  id: string; invoice_number: string; invoice_date: string;
-  invoice_type: string; sale_type: string; status: string;
-  customer_id: string | null; customer_name: string | null; customer_gstin: string | null;
-  parties: { name: string } | null;
-  locations: { name: string; code: string } | null;
-  is_interstate: boolean; place_of_supply: string | null;
-  taxable_amount: number; cgst_amount: number; sgst_amount: number;
-  igst_amount: number; total_gst_amount: number;
-  other_charges: number; net_receivable: number;
-  amount_received: number | null; outstanding_amount: number | null;
-  due_date: string | null; created_at: string; posted_at: string | null;
-  so_id: string | null; is_counter_memo: boolean | null; mfms_dd_number: string | null; mfms_receipt_ref: string | null; mfms_receipt_date: string | null;
-  cancelled_at: string | null; cancelled_by_name: string | null; cancel_reason: string | null; corrected_at: string | null;
-};
 type Receivable = {
   customer_id: string; customer_name: string; customer_gstin: string | null;
   invoice_count: number; total_invoiced: number; total_received: number;
@@ -88,9 +77,9 @@ function blankLine(id: number): LineItem {
 }
 
 export default function SalesInvoicesClient({
-  initialInvoices, customerReceivables, options, orders, mfmsPending, initialOrderId, challans, initialChallanIds, isAdmin, right,
+  list, customerReceivables, options, orders, mfmsPending, initialOrderId, challans, initialChallanIds, isAdmin, right,
 }: {
-  initialInvoices: Invoice[];
+  list: InvoiceList;
   customerReceivables: Receivable[];
   options: InvoiceFormOptions;
   orders: OrderToInvoice[];
@@ -105,16 +94,14 @@ export default function SalesInvoicesClient({
 }) {
   const draftsOnly = useDraftsOnly();
   const router = useRouter();
-  const [invoices, setInvoices] = useState(initialInvoices);
-  useEffect(() => setInvoices(initialInvoices), [initialInvoices]);
+  const { rows: invoices, counts, filters } = list;
+  const { search, setSearch, loading, go } = useListFilters(filters, (f) => `/sales/invoices${invoiceQuery(f)}`);
+  const filtering = invoiceQuery({ ...filters, page: 1 }) !== "";
   const [tab, setTab] = useState<"invoices"|"receivables"|"mfms">("invoices");
   const [soId, setSoId] = useState("");
   const [saleType, setSaleType] = useState<string>(SALE_TYPES[0]);
   const [terms, setTerms] = useState("0");
   const counter = options.locations.find((l) => l.isRetailCounter) ?? null;
-  const [statusFilter, setStatusFilter] = useState("ALL");
-  const [typeFilter, setTypeFilter] = useState("ALL");
-  const [search, setSearch] = useState("");
   const [showPanel, setShowPanel] = useState(false);
   const [isInterstate, setIsInterstate] = useState(false);
   const [lines, setLines] = useState<LineItem[]>([blankLine(1)]);
@@ -225,9 +212,12 @@ export default function SalesInvoicesClient({
   useEffect(() => {
     if (loadedInitial.current || (!initialOrderId && !initialChallanIds?.length)) return;
     loadedInitial.current = true;
-    if (initialChallanIds?.length) { if (loadChallans(initialChallanIds)) setShowPanel(true); return; }
-    if (initialOrderId && orders.some((o) => o.id === initialOrderId)) { setShowPanel(true); loadOrder(initialOrderId); }
-    else toast.error("That sales order has nothing left to invoice.");
+    // a moment later: a message sent before the page has finished mounting is never shown
+    setTimeout(() => {
+      if (initialChallanIds?.length) { if (loadChallans(initialChallanIds)) setShowPanel(true); return; }
+      if (initialOrderId && orders.some((o) => o.id === initialOrderId)) { setShowPanel(true); loadOrder(initialOrderId); }
+      else toast.error("That sales order has nothing left to invoice.");
+    }, 0);
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [initialOrderId]);
   function pickProduct(lineId: number, productId: string) {
@@ -245,27 +235,6 @@ export default function SalesInvoicesClient({
       ...l, batch_id: batchId, batch_number: s?.batch_register?.batch_number ?? "", expiry_date: s?.batch_register?.expiry_date ?? "",
     }));
   }
-
-  /* ── stats ── */
-  const postedInvoices = invoices.filter(i => i.status === "POSTED");
-  const totalOutstanding = postedInvoices.reduce((s, i) => s + (i.outstanding_amount ?? 0), 0);
-  const overdueCount = postedInvoices.filter(i =>
-    (i.outstanding_amount ?? 0) > 0 && i.due_date && i.due_date < new Date().toISOString().split("T")[0]
-  ).length;
-
-  /* ── filters ── */
-  const filtered = useMemo(() => invoices.filter(inv => {
-    if (statusFilter !== "ALL" && inv.status !== statusFilter) return false;
-    if (typeFilter !== "ALL" && inv.invoice_type !== typeFilter) return false;
-    if (search) {
-      const s = search.toLowerCase();
-      return (inv.invoice_number?.toLowerCase().includes(s) ||
-        (inv.customer_name ?? "").toLowerCase().includes(s) ||
-        (inv.parties?.name ?? "").toLowerCase().includes(s) ||
-        (inv.customer_gstin ?? "").toLowerCase().includes(s));
-    }
-    return true;
-  }), [invoices, statusFilter, typeFilter, search]);
 
   /* ── line totals ── */
   const totals = useMemo(() => {
@@ -329,7 +298,7 @@ export default function SalesInvoicesClient({
     });
   }
   /* A receipt is first entered on the Daily Work screen; here a wrong one is corrected. */
-  function handleMfmsReceipt(inv: Invoice) {
+  function handleMfmsReceipt(inv: InvoiceRow) {
     const ref = window.prompt(`Correct the MFMS receipt id of ${inv.invoice_number}:`, inv.mfms_receipt_ref ?? "")?.trim();
     if (!ref) return;
     const date = window.prompt("Receipt date (YYYY-MM-DD):", inv.mfms_receipt_date ?? "")?.trim();
@@ -360,7 +329,7 @@ export default function SalesInvoicesClient({
   }
   function handlePost(id: string, num: string) {
     const inv = invoices.find((i) => i.id === id);
-    const name = inv?.parties?.name ?? inv?.customer_name ?? "The customer";
+    const name = inv?.customer ?? "The customer";
     startTransition(async () => {
       const pos = inv?.customer_id && inv.sale_type !== "CASH" ? await loadCreditPosition(inv.customer_id) : null;
       const over = pos && !pos.cash_only && overBy(pos, inv!.net_receivable, inv!.sale_type) > 0
@@ -406,7 +375,6 @@ export default function SalesInvoicesClient({
       if (res.success) {
         toast.success(`Invoice ${num} posted. Stock updated.`);
         warnCredit(name, res.creditOver);
-        setInvoices(prev => prev.map(i => i.id === id ? { ...i, status: "POSTED" } : i));
         router.refresh();
       } else toast.error(res.error ?? "Failed to post.");
     });
@@ -456,6 +424,15 @@ export default function SalesInvoicesClient({
     });
   }
 
+  const chip = (key: string, label: string, on: boolean, onClick: () => void) => (
+    <button key={key} onClick={onClick} aria-pressed={on}
+      className={cn("px-3 py-1.5 text-xs font-medium rounded-lg border transition-colors", on
+        ? "bg-navy-950 text-white border-navy-950"
+        : "border-surface-border text-ink-muted hover:bg-surface-subtle")}>
+      {label}
+    </button>
+  );
+
   return (
     <div className="max-w-7xl mx-auto space-y-6">
       {/* Header */}
@@ -474,28 +451,19 @@ export default function SalesInvoicesClient({
         </div>
       </div>
 
-      {/* Stats */}
+      {/* Stats: over everything that matches the filters below, not only this page */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
-        <div className="card p-4">
-          <p className="text-xs text-ink-muted uppercase tracking-wide">Total Invoices</p>
-          <p className="text-2xl font-bold text-ink mt-1">{invoices.length}</p>
-        </div>
-        <div className="card p-4">
-          <p className="text-xs text-ink-muted uppercase tracking-wide">Posted</p>
-          <p className="text-2xl font-bold text-leaf-700 mt-1">{postedInvoices.length}</p>
-        </div>
-        <div className={cn("card p-4", totalOutstanding > 0 ? "border-red-300 bg-red-50" : "")}>
-          <p className="text-xs text-ink-muted uppercase tracking-wide">Total Outstanding</p>
-          <p className={cn("text-2xl font-bold mt-1", totalOutstanding > 0 ? "text-red-600" : "text-ink")}>
-            {formatCurrency(totalOutstanding)}
-          </p>
-        </div>
-        <div className={cn("card p-4", overdueCount > 0 ? "border-red-300 bg-red-50" : "")}>
-          <p className="text-xs text-ink-muted uppercase tracking-wide">Overdue</p>
-          <p className={cn("text-2xl font-bold mt-1", overdueCount > 0 ? "text-red-600" : "text-ink")}>
-            {overdueCount}
-          </p>
-        </div>
+        {([
+          [filtering ? "Matching invoices" : "Total invoices", list.total.toLocaleString("en-IN"), false],
+          ["Posted value", formatCurrency(list.totals.posted), false],
+          ["Outstanding", formatCurrency(list.totals.outstanding), list.totals.outstanding > 0],
+          ["Overdue", formatCurrency(list.totals.overdue), list.totals.overdue > 0],
+        ] as [string, string, boolean][]).map(([label, value, red]) => (
+          <div key={label} className={cn("card p-4", red && "border-red-300 bg-red-50")}>
+            <p className="text-xs text-ink-muted uppercase tracking-wide">{label}</p>
+            <p className={cn("text-2xl font-bold mt-1 break-words", red ? "text-red-600" : "text-ink")}>{value}</p>
+          </div>
+        ))}
       </div>
 
       {/* Tabs */}
@@ -505,7 +473,7 @@ export default function SalesInvoicesClient({
             className={cn("px-4 py-2 text-sm font-medium border-b-2 -mb-px transition-colors", tab === t
               ? "border-leaf-700 text-leaf-700"
               : "border-transparent text-ink-muted hover:text-ink")}>
-            {t === "invoices" ? `Invoices (${invoices.length})` : t === "receivables" ? `Receivables (${customerReceivables.length})`
+            {t === "invoices" ? `Invoices (${list.total.toLocaleString("en-IN")})` : t === "receivables" ? `Receivables (${customerReceivables.length})`
               : <span className={mfmsPending.length ? "text-amber-700" : ""}>MFMS DD pending ({mfmsPending.length})</span>}
           </button>
         ))}
@@ -515,38 +483,34 @@ export default function SalesInvoicesClient({
         <>
           {/* Filters */}
           <div className="flex flex-wrap gap-3 items-center">
-            <input value={search} onChange={e => setSearch(e.target.value)} placeholder="Search invoice, customer, GSTIN…"
-              className="border border-surface-border rounded-lg px-3 py-2 text-sm w-72 focus:outline-none focus:ring-2 focus:ring-leaf-600" />
+            <input type="search" value={search} onChange={e => setSearch(e.target.value)} placeholder="Invoice, customer, GSTIN, phone, DD no…" aria-label="Search invoices"
+              className="form-input w-full sm:w-72 text-sm" />
+            <span className="flex items-center gap-2 text-xs text-ink-muted">
+              <input type="date" value={filters.from} max={filters.to || undefined} onChange={e => go({ from: e.target.value })} className="form-input w-36 text-sm" aria-label="From date" title="From date" />
+              to
+              <input type="date" value={filters.to} min={filters.from || undefined} onChange={e => go({ to: e.target.value })} className="form-input w-36 text-sm" aria-label="To date" title="To date" />
+            </span>
             <div className="flex flex-wrap gap-1">
-              {["ALL","DRAFT","POSTED","CANCELLED"].map(s => (
-                <button key={s} onClick={() => setStatusFilter(s)}
-                  className={cn("px-3 py-1.5 text-xs font-medium rounded-lg border transition-colors", statusFilter === s
-                    ? "bg-navy-950 text-white border-navy-950"
-                    : "border-surface-border text-ink-muted hover:bg-surface-subtle")}>
-                  {s}
-                </button>
-              ))}
+              {(["ALL", ...VOUCHER_STATUSES] as const).map(s => chip(s, s === "ALL" ? "ALL" : `${s} (${counts[s]})`, filters.status === s, () => go({ status: s })))}
             </div>
             <div className="flex flex-wrap gap-1">
-              {["ALL","B2B","B2C_LARGE","B2C_SMALL","EXPORT"].map(t => (
-                <button key={t} onClick={() => setTypeFilter(t)}
-                  className={cn("px-3 py-1.5 text-xs font-medium rounded-lg border transition-colors", typeFilter === t
-                    ? "bg-navy-950 text-white border-navy-950"
-                    : "border-surface-border text-ink-muted hover:bg-surface-subtle")}>
-                  {t}
-                </button>
-              ))}
+              {([["UNPAID", "Unpaid"], ["OVERDUE", "Overdue"], ["COUNTER", "Counter memos"]] as const).map(([v, label]) =>
+                chip(v, `${label} (${counts[v]})`, filters.show === v, () => go({ show: filters.show === v ? "ALL" : v })))}
+            </div>
+            <div className="flex flex-wrap gap-1">
+              {(["ALL", ...INVOICE_TYPES] as const).map(t => chip(t, t === "ALL" ? "ALL TYPES" : t, filters.type === t, () => go({ type: t })))}
             </div>
           </div>
 
           {/* Table */}
-          {filtered.length === 0 ? (
+          {invoices.length === 0 ? (
             <div className="card p-12 flex flex-col items-center gap-4 text-center">
               <div className="p-4 rounded-2xl bg-surface-subtle"><ReceiptText className="w-8 h-8 text-ink-faint" strokeWidth={1.5} /></div>
-              <p className="text-sm text-ink-muted">No invoices found</p>
+              <p className="text-sm text-ink-muted">{filtering ? "No invoice matches this search." : "No invoices yet."}</p>
+              {filtering && <button onClick={() => go({ status: "ALL", type: "ALL", show: "ALL", q: "", from: "", to: "" })} className="btn btn-secondary btn-sm">Show all</button>}
             </div>
           ) : (
-            <div className="card overflow-x-auto">
+            <div className={cn("card overflow-x-auto transition-opacity", loading && "opacity-50")} aria-busy={loading}>
               <table className="data-table w-full text-sm">
                 <thead>
                   <tr>
@@ -556,12 +520,10 @@ export default function SalesInvoicesClient({
                   </tr>
                 </thead>
                 <tbody>
-                  {filtered.map(inv => {
+                  {invoices.map(inv => {
                     const gstDisplay = inv.is_interstate
                       ? `IGST ${formatCurrency(inv.igst_amount)}`
                       : `CGST ${formatCurrency(inv.cgst_amount)} / SGST ${formatCurrency(inv.sgst_amount)}`;
-                    const isOverdue = (inv.outstanding_amount ?? 0) > 0 &&
-                      inv.due_date && inv.due_date < new Date().toISOString().split("T")[0];
                     return (
                       <tr key={inv.id}>
                         <td className="font-mono text-leaf-700 text-xs whitespace-nowrap">
@@ -570,16 +532,16 @@ export default function SalesInvoicesClient({
                         </td>
                         <td>{formatDate(inv.invoice_date)}</td>
                         <td><span className={cn("badge text-xs", TYPE_CLASS[inv.invoice_type] ?? "badge")}>{inv.invoice_type}</span></td>
-                        <td className="max-w-[160px] truncate">{inv.parties?.name ?? inv.customer_name ?? "—"}</td>
+                        <td className="max-w-[160px] truncate" title={inv.customer ?? undefined}>{inv.customer ?? "—"}</td>
                         <td className="font-mono text-xs text-ink-muted">{inv.customer_gstin ?? "—"}</td>
-                        <td className="text-xs text-ink-muted">{inv.locations?.name ?? "—"}</td>
+                        <td className="text-xs text-ink-muted">{inv.location ?? "—"}</td>
                         <td className="text-right">{formatCurrency(inv.taxable_amount)}</td>
                         <td className="text-right text-xs text-ink-muted">{gstDisplay}</td>
                         <td className="text-right font-medium">{formatCurrency(inv.net_receivable)}</td>
-                        <td className={cn("text-right font-medium", (inv.outstanding_amount ?? 0) > 0 ? "text-red-600" : "text-ink-muted")}>
-                          {formatCurrency(inv.outstanding_amount ?? 0)}
+                        <td className={cn("text-right font-medium", inv.outstanding > 0 ? "text-red-600" : "text-ink-muted")}>
+                          {formatCurrency(inv.outstanding)}
                         </td>
-                        <td className={cn("text-xs", isOverdue ? "text-red-600 font-medium" : "text-ink-muted")}>
+                        <td className={cn("text-xs", inv.overdue ? "text-red-600 font-medium" : "text-ink-muted")}>
                           {inv.due_date ? formatDate(inv.due_date) : "—"}
                         </td>
                         <td className="text-xs">
@@ -618,6 +580,7 @@ export default function SalesInvoicesClient({
                   })}
                 </tbody>
               </table>
+              <ListPager page={filters.page} size={VOUCHER_PAGE_SIZE} shown={invoices.length} total={list.total} noun="invoices" loading={loading} onPage={(page) => go({ page })} />
             </div>
           )}
         </>
@@ -640,7 +603,7 @@ export default function SalesInvoicesClient({
               </thead>
               <tbody>
                 {customerReceivables.map(r => {
-                  const isOverdue = r.earliest_due_date && r.earliest_due_date < new Date().toISOString().split("T")[0];
+                  const isOverdue = r.earliest_due_date && r.earliest_due_date < istToday();
                   return (
                     <tr key={r.customer_id}>
                       <td className="font-medium">{r.customer_name}</td>

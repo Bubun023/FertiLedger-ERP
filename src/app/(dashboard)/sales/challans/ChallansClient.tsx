@@ -114,7 +114,7 @@ export default function ChallansClient({ open, drafts, latest, gaps, days, looku
                   <td>{c.lines.map((l) => <div key={l.id}>{n(l.pending_qty)} {l.unit_of_measure} {l.product_name}{l.pending_qty !== l.qty && <span className="text-xs text-ink-muted"> (of {n(l.qty)})</span>}</div>)}</td>
                   <td data-label="About" className="whitespace-nowrap">{formatCurrency(c.pending_value)}</td>
                   <td><div className="flex flex-wrap items-center gap-1">
-                    {c.draft_invoices && <span className="text-xs font-medium text-amber-800">Draft invoice {c.draft_invoices}: <Link href="/sales/invoices" className="underline">post it</Link></span>}
+                    {c.draft_invoices && <span className="text-xs font-medium text-amber-800">Draft invoice {c.draft_invoices}: <Link href="/sales/invoices?status=DRAFT" className="underline">post it</Link></span>}
                     {can.invoice && !c.draft_invoices && <Link href={`/sales/invoices?challans=${c.id}`} className="btn btn-secondary btn-sm inline-flex items-center gap-1"><ReceiptText className="h-3.5 w-3.5" /> Invoice</Link>}
                     {can.enter && can.post && <button onClick={() => setReturning(c)} className="btn btn-ghost btn-sm inline-flex items-center gap-1"><Undo2 className="h-3.5 w-3.5" /> Came back</button>}
                     {actions(c)}

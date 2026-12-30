@@ -180,7 +180,7 @@ export default function AnomaliesClient(p: Props) {
               {mrpRows.map((r) => (
                 <tr key={`${r.source}-${r.document_id}-${r.product_name}-${r.batch_number}-${r.price_incl_tax}`}>
                   <td>
-                    <Link className="text-navy-700 hover:underline" href={r.source === "FARMER_SALE" ? "/fms/ledger" : "/sales/invoices"}>{r.document_no}</Link>
+                    <Link className="text-navy-700 hover:underline" href={r.source === "FARMER_SALE" ? "/fms/ledger" : `/sales/invoices?q=${encodeURIComponent(r.document_no)}`}>{r.document_no}</Link>
                     <div className="text-xs text-ink-muted">{r.source === "FARMER_SALE" ? "Farmer sale" : "Tax invoice"}</div>
                   </td>
                   <td>{dt(r.document_date)}</td>
