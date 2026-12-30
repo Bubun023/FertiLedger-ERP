@@ -155,7 +155,7 @@ describe("purchase -> sale -> receipt -> credit note", () => {
     const { data } = await admin.from("vw_trial_balance").select("period_debit, period_credit").eq("tenant_id", ids.tenant);
     const dr = (data ?? []).reduce((a, r) => a + Number(r.period_debit), 0);
     const cr = (data ?? []).reduce((a, r) => a + Number(r.period_credit), 0);
-    expect(Math.round((dr - cr) * 100)).toBe(0);
+    expect(Math.abs(Math.round((dr - cr) * 100))).toBe(0);
     // debtors on the books == sum of what customers still owe on posted invoices
     const owed = await admin.from("sales_invoices").select("outstanding_amount").eq("tenant_id", ids.tenant).eq("status", "POSTED");
     // ...less customer receipts not yet allocated to an invoice (advances also reduce Debtors)

@@ -56,8 +56,8 @@ export const STANDARD_TASKS: { name: string; description: string; recurrence: Re
 /** Where each kind of draft is checked and posted (rpt_open_drafts). */
 export const DRAFT_KINDS: Record<string, { name: string; href: string }> = {
   sales_invoices:    { name: "Sales invoice",     href: "/sales/invoices?status=DRAFT" },
-  sales_orders:      { name: "Sales order",       href: "/sales/orders" },
-  sales_quotations:  { name: "Quotation",         href: "/sales/quotations" },
+  sales_orders:      { name: "Sales order",       href: "/sales/orders?status=DRAFT" },
+  sales_quotations:  { name: "Quotation",         href: "/sales/quotations?status=DRAFT" },
   farmer_sales:      { name: "Farmer sale",       href: "/sales/memo" },
   credit_notes:      { name: "Credit note",       href: "/sales/credit-notes" },
   sale_challans:     { name: "Challan",           href: "/sales/challans?tab=drafts" },

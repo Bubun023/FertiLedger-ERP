@@ -1,4 +1,4 @@
-import { voucherFilters, voucherQuery, type VoucherFilters, type VoucherStatus } from "./voucher-list";
+import { oneOf, voucherFilters, voucherQuery, type RawFilters, type VoucherFilters, type VoucherStatus } from "./voucher-list";
 
 /** Tax invoices and counter memos, one page at a time (rpt_sales_invoices); the filters live in the address. */
 export const INVOICE_TYPES = ["B2B", "B2C_LARGE", "B2C_SMALL", "EXPORT"] as const;
@@ -22,12 +22,8 @@ export type InvoiceList = {
   filters: InvoiceFilters;
 };
 
-export function invoiceFilters(raw: Record<string, string | string[] | undefined> = {}): InvoiceFilters {
-  const pick = <T extends string>(k: string, allowed: readonly T[]): T | "ALL" => {
-    const v = raw[k], s = (Array.isArray(v) ? v[0] : v ?? "").trim().toUpperCase();
-    return allowed.find((a) => a === s) ?? "ALL";
-  };
-  return { ...voucherFilters(raw), type: pick("type", INVOICE_TYPES), show: pick("show", INVOICE_SHOWS) };
+export function invoiceFilters(raw: RawFilters = {}): InvoiceFilters {
+  return { ...voucherFilters(raw), type: oneOf(raw, "type", INVOICE_TYPES), show: oneOf(raw, "show", INVOICE_SHOWS) };
 }
 
 export function invoiceQuery(f: InvoiceFilters): string {

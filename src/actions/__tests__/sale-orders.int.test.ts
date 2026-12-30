@@ -65,8 +65,9 @@ describe("sales order reservation", () => {
     ids.soLine = line.id;
     expect(Number(line.reserved_qty)).toBe(60);
     expect((await getOrdersToInvoice()).find((o) => o.id === ids.so)?.lines[0].pending_qty).toBe(60);
-    const listed = (await getSalesOrders()).find((o: { id: string }) => o.id === ids.so) as { sales_order_lines: unknown[] } | undefined;
-    expect(listed?.sales_order_lines).toHaveLength(1);
+    const listed = (await getSalesOrders({ status: "CONFIRMED", show: "open" })).rows.find((o) => o.id === ids.so);
+    expect(listed).toMatchObject({ is_open: true, pending: 60, reserved: 60 });
+    expect(listed?.lines).toHaveLength(1);
   });
 
   it("a viewer cannot confirm or reserve", async () => {

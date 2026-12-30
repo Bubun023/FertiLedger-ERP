@@ -239,7 +239,7 @@ function OrderRow({ r, today, canWrite }: { r: OrderDue; today: string; canWrite
         <td>{r.carried_times > 0 ? <>{r.carried_times}×<span className="block text-xs text-ink-muted">{r.last_remark}</span></> : "—"}</td>
         <td className="whitespace-nowrap text-right space-x-3">
           {canWrite && (r.status === "DRAFT"
-            ? <Link href="/sales/orders" className="text-leaf-700 hover:underline">Confirm</Link>
+            ? <Link href={`/sales/orders?order=${r.id}`} className="text-leaf-700 hover:underline">Confirm</Link>
             : <Link href={`/sales/invoices?order=${r.id}`} className="text-leaf-700 hover:underline">Invoice</Link>)}
           {canWrite && <button type="button" onClick={() => setOpen(!open)} aria-expanded={open} className="text-leaf-700 hover:underline">Carry over</button>}
         </td>

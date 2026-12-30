@@ -2,7 +2,7 @@
 
 import { useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
-import { Plus, Search, X, Trash2, FileText } from "lucide-react";
+import { Plus, X, Trash2, FileText } from "lucide-react";
 import { formatDate, formatCurrency } from "@/lib/utils";
 import { toast } from "sonner";
 import { createQuotation } from "@/actions/sales-orders";
@@ -12,34 +12,14 @@ import EntryActions from "@/components/entries/EntryActions";
 import { useEntryEdit, correctedToast, EditBanner, EntryNote } from "@/components/entries/useEntryEdit";
 import type { EntryForEdit, EntryRight } from "@/lib/entries";
 import { istToday } from "@/lib/daily-work";
+import { orderQuery, QUOTATION_STATUSES, type QuotationFilters, type QuotationList, type QuotationStatus } from "@/lib/order-list";
+import { VOUCHER_PAGE_SIZE } from "@/lib/voucher-list";
+import { useListFilters } from "@/components/lists/useListFilters";
+import ListFilterBar from "@/components/lists/ListFilterBar";
+import ListPager from "@/components/lists/ListPager";
+import ListTotals from "@/components/lists/ListTotals";
 
 // ─── Types ────────────────────────────────────────────────────────────────────
-
-type QuotationStatus =
-  | "DRAFT"
-  | "SENT"
-  | "ACCEPTED"
-  | "REJECTED"
-  | "EXPIRED"
-  | "CONVERTED"
-  | "CANCELLED";
-
-interface Quotation {
-  id: string;
-  quotation_number: string;
-  quotation_date: string;
-  valid_until: string | null;
-  status: QuotationStatus;
-  customer_id: string;
-  customer_name: string;
-  customer_phone: string | null;
-  parties: { name: string } | null;
-  total_taxable_amount: number;
-  total_gst_amount: number;
-  total_amount: number;
-  created_at: string;
-  cancelled_at: string | null; cancelled_by_name: string | null; cancel_reason: string | null; corrected_at: string | null;
-}
 
 interface LineItem {
   /** the stored item this row corrects */
@@ -95,16 +75,7 @@ const statusBadgeClass = (status: QuotationStatus): string => {
   }
 };
 
-const FILTER_PILLS: { label: string; value: QuotationStatus | "ALL" }[] = [
-  { label: "All", value: "ALL" },
-  { label: "Draft", value: "DRAFT" },
-  { label: "Sent", value: "SENT" },
-  { label: "Accepted", value: "ACCEPTED" },
-  { label: "Rejected", value: "REJECTED" },
-  { label: "Expired", value: "EXPIRED" },
-  { label: "Converted", value: "CONVERTED" },
-  { label: "Cancelled", value: "CANCELLED" },
-];
+const PILLS = QUOTATION_STATUSES.map((s): [QuotationStatus, string] => [s, STATUS_LABELS[s]]);
 
 // ─── Validity helpers ──────────────────────────────────────────────────────────
 
@@ -112,9 +83,7 @@ function validUntilClass(valid_until: string | null, status: QuotationStatus): s
   if (!valid_until || status === "EXPIRED" || status === "REJECTED" || status === "CONVERTED" || status === "CANCELLED") {
     return "text-ink-faint";
   }
-  const today = new Date();
-  const expiry = new Date(valid_until);
-  const diffDays = Math.ceil((expiry.getTime() - today.getTime()) / (1000 * 60 * 60 * 24));
+  const diffDays = (Date.parse(valid_until) - Date.parse(istToday())) / (1000 * 60 * 60 * 24);
   if (diffDays < 0) return "text-red-600 font-medium";
   if (diffDays <= 7) return "text-amber-600 font-medium";
   return "text-ink-muted";
@@ -148,18 +117,19 @@ function calcTotals(lines: LineItem[]) {
 // ─── Main Component ───────────────────────────────────────────────────────────
 
 export default function QuotationsClient({
-  initialQuotations: quotations,
+  list,
   lookups,
   right,
 }: {
-  initialQuotations: Quotation[];
+  list: QuotationList;
   lookups: FormLookups;
   /** may this user edit / cancel / delete quotations (migration 084) */
   right: EntryRight;
 }) {
   const router = useRouter();
-  const [activeFilter, setActiveFilter] = useState<QuotationStatus | "ALL">("ALL");
-  const [search, setSearch] = useState("");
+  const { rows: quotations, filters } = list;
+  const { search, setSearch, loading, go } = useListFilters(filters, (f) => `/sales/quotations${orderQuery(f)}`);
+  const filtering = orderQuery({ ...filters, page: 1 }) !== "";
   const [slideOpen, setSlideOpen] = useState(false);
   const [isPending, startTransition] = useTransition();
 
@@ -175,17 +145,6 @@ export default function QuotationsClient({
   const [narration, setNarration] = useState("");
   const [lines, setLines] = useState<LineItem[]>([{ ...EMPTY_LINE }]);
   const edit = useEntryEdit("sales_quotations");
-
-  // ── Filter & search ──
-  const filtered = quotations.filter((q) => {
-    const matchStatus = activeFilter === "ALL" || q.status === activeFilter;
-    const query = search.toLowerCase();
-    const matchSearch =
-      !query ||
-      q.quotation_number.toLowerCase().includes(query) ||
-      (q.customer_name ?? "").toLowerCase().includes(query);
-    return matchStatus && matchSearch;
-  });
 
   // ── Line item helpers ──
   const updateLine = (idx: number, patch: Partial<LineItem>) => {
@@ -284,44 +243,23 @@ export default function QuotationsClient({
         </button>
       </div>
 
-      {/* Filter pills */}
-      <div className="flex flex-wrap gap-2">
-        {FILTER_PILLS.map((pill) => (
-          <button
-            key={pill.value}
-            onClick={() => setActiveFilter(pill.value)}
-            className={`rounded-full px-3 py-1 text-xs font-medium border transition-colors ${
-              activeFilter === pill.value
-                ? "bg-navy-950 text-white border-navy-950"
-                : "border-surface-border text-ink-muted hover:bg-surface-subtle"
-            }`}
-          >
-            {pill.label}
-          </button>
-        ))}
-      </div>
+      <ListTotals items={[[filtering ? "Matching quotations" : "Quotations", list.total.toLocaleString("en-IN")],
+        ["Quoted value", formatCurrency(list.totals.value)], ["Still valid, not answered", formatCurrency(list.totals.waiting)]]} />
 
-      {/* Search */}
-      <div className="relative w-full max-w-sm">
-        <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-ink-faint" />
-        <input
-          type="text"
-          placeholder="Search quotation no. or customer…"
-          value={search}
-          onChange={(e) => setSearch(e.target.value)}
-          className="w-full rounded-lg border border-surface-border bg-white py-2 pl-9 pr-4 text-sm text-ink-muted placeholder:text-ink-faint focus:outline-none focus:ring-2 focus:ring-navy-950/20"
-        />
-      </div>
+      <ListFilterBar<QuotationFilters> filters={filters} counts={list.counts} statuses={PILLS} shows={[["LAPSED", "Validity over"]]}
+        placeholder="Quotation, customer, GSTIN, phone, reference…" search={search} setSearch={setSearch} go={go} />
 
       {/* Table */}
       <div className="card overflow-hidden p-0">
-        {filtered.length === 0 ? (
+        {quotations.length === 0 ? (
           <div className="flex flex-col items-center justify-center gap-3 py-20 text-ink-faint">
             <FileText className="h-10 w-10 opacity-40" />
-            <p className="text-sm">No quotations found</p>
+            <p className="text-sm">{filtering ? "No quotation matches this search." : "No quotations yet."}</p>
+            {filtering && <button onClick={() => go({ status: "ALL", show: "ALL", q: "", from: "", to: "" })} className="btn btn-secondary btn-sm">Show all</button>}
           </div>
         ) : (
-          <div className="overflow-x-auto">
+          <>
+          <div className={`overflow-x-auto transition-opacity ${loading ? "opacity-50" : ""}`} aria-busy={loading}>
             <table className="w-full text-sm">
               <thead>
                 <tr className="border-b border-surface-border bg-surface-subtle">
@@ -335,7 +273,7 @@ export default function QuotationsClient({
                 </tr>
               </thead>
               <tbody className="divide-y divide-surface-border">
-                {filtered.map((q) => (
+                {quotations.map((q) => (
                   <tr key={q.id} className="hover:bg-surface-subtle transition-colors">
                     <td className="px-4 py-3 font-mono text-xs text-leaf-700">
                       {q.quotation_number}
@@ -345,7 +283,7 @@ export default function QuotationsClient({
                       {q.valid_until ? formatDate(q.valid_until) : "—"}
                     </td>
                     <td className="px-4 py-3">
-                      <div className="font-medium text-ink-muted">{q.customer_name}</div>
+                      <div className="font-medium text-ink-muted">{q.customer ?? "—"}</div>
                       {q.customer_phone && (
                         <div className="text-xs text-ink-faint">{q.customer_phone}</div>
                       )}
@@ -368,6 +306,8 @@ export default function QuotationsClient({
               </tbody>
             </table>
           </div>
+          <ListPager page={filters.page} size={VOUCHER_PAGE_SIZE} shown={quotations.length} total={list.total} noun="quotations" loading={loading} onPage={(page) => go({ page })} />
+          </>
         )}
       </div>
 

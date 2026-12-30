@@ -77,7 +77,7 @@ describe("the other forms correct their entries", () => {
   it("quotation: create, correct, delete", async () => {
     const f = { customer_id: customer, customer_name: "Entry Buyer", quotation_date: today };
     mustSucceed(await createQuotation({}, form(f, qline(5))), "create");
-    const mine = async () => (await getQuotations()).filter((q) => q.customer_id === customer);
+    const mine = async () => (await getQuotations()).rows.filter((q) => q.customer_id === customer);
     const q = (await mine())[0];
     const e = await load("sales_quotations", q.id);
     mustSucceed(await createQuotation({}, form({ ...f, ...correcting(e, "") }, qline(8, e.lines[0].id))), "correct");

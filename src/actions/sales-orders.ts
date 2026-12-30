@@ -4,6 +4,8 @@ import { createClient } from "@/lib/supabase/server";
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import { getUserContext, writeAuditLog } from "./context";
+import { orderFilters, quotationFilters, type OrderList, type QuotationList } from "@/lib/order-list";
+import { VOUCHER_PAGE_SIZE, type RawFilters } from "@/lib/voucher-list";
 import { amendEntry, editOf } from "@/lib/entries-server";
 
 // ─── Schemas ──────────────────────────────────────────────────
@@ -211,29 +213,30 @@ export async function closeSalesOrder(soId: string): Promise<SOFormState> {
 }
 
 // ─── Get Sales Orders ─────────────────────────────────────────
-export async function getSalesOrders(filters?: { status?: string; fromDate?: string; toDate?: string }) {
-  try {
-    const supabase = createClient();
-    const ctx = await getUserContext();
-    let q = supabase.from("sales_orders")
-      .select(`id, order_number, order_date, delivery_date, status, reference_no,
-               customer_id, customer_name, customer_gstin, customer_phone,
-               parties!sales_orders_customer_id_fkey(name, display_name), from_location,
-               is_credit_sale, advance_received, payment_terms_days,
-               total_taxable_amount, total_gst_amount, total_amount, created_at,
-               cancelled_at, cancelled_by_name, cancel_reason, corrected_at,
-               sales_order_lines(id, line_no, product_id, description, ordered_qty, invoiced_qty, cancelled_qty, pending_qty,
-                                 reserved_qty, unit_of_measure, unit_price, discount_percent, gst_rate, location_id, is_closed,
-                                 products(name, hsn_code, units_per_case), locations(name))`)
-      .eq("tenant_id", ctx.tenantId).eq("organisation_id", ctx.organisationId)
-      .eq("is_active", true).order("order_date", { ascending: false }).limit(300);
-    if (filters?.status) q = q.eq("status", filters.status);
-    if (filters?.fromDate) q = q.gte("order_date", filters.fromDate);
-    if (filters?.toDate)   q = q.lte("order_date", filters.toDate);
-    const { data, error } = await q;
-    if (error) throw new Error(error.message);
-    return data ?? [];
-  } catch (err) { console.error("[sales-orders]", err); return []; }
+/** One page of the orders with their items; search, dates, counts and totals are done by the database (rpt_sales_orders). */
+export async function getSalesOrders(raw: RawFilters = {}): Promise<OrderList> {
+  return readList<OrderList>("rpt_sales_orders", orderFilters(raw));
+}
+
+async function readList<L extends OrderList | QuotationList>(fn: "rpt_sales_orders" | "rpt_sales_quotations", f: L["filters"]): Promise<L> {
+  const supabase = createClient();
+  await getUserContext();
+  const { data, error } = await supabase.rpc(fn, {
+    p_status: f.status === "ALL" ? null : f.status, p_show: f.show === "ALL" ? null : f.show,
+    p_q: f.q || null, p_from: f.from || null, p_to: f.to || null, p_page: f.page, p_size: VOUCHER_PAGE_SIZE,
+  });
+  if (error) throw new Error(error.message);
+  const { page, ...list } = data as Omit<L, "filters"> & { page: number };
+  return { ...list, filters: { ...f, page } } as unknown as L;
+}
+
+/** The number of one order, for links that open it (?order=<id>); null when there is none. */
+export async function getOrderNumber(id: string): Promise<string | null> {
+  if (!z.string().uuid().safeParse(id).success) return null;
+  const supabase = createClient();
+  const ctx = await getUserContext();
+  const { data } = await supabase.from("sales_orders").select("order_number").eq("tenant_id", ctx.tenantId).eq("id", id).maybeSingle();
+  return data?.order_number ?? null;
 }
 
 // ─── Create Quotation ─────────────────────────────────────────
@@ -311,18 +314,7 @@ export async function createQuotation(_prev: SOFormState, formData: FormData): P
 }
 
 // ─── Get Quotations ───────────────────────────────────────────
-export async function getQuotations() {
-  try {
-    const supabase = createClient();
-    const ctx = await getUserContext();
-    const { data, error } = await supabase.from("sales_quotations")
-      .select(`id, quotation_number, quotation_date, valid_until, status,
-               customer_id, customer_name, customer_phone, parties(name),
-               total_taxable_amount, total_gst_amount, total_amount, created_at,
-               cancelled_at, cancelled_by_name, cancel_reason, corrected_at`)
-      .eq("tenant_id", ctx.tenantId).eq("organisation_id", ctx.organisationId)
-      .eq("is_active", true).order("quotation_date", { ascending: false }).limit(200);
-    if (error) throw new Error(error.message);
-    return data ?? [];
-  } catch (err) { console.error("[sales-orders] getQuotations:", err); return []; }
+/** One page of the quotations (rpt_sales_quotations). */
+export async function getQuotations(raw: RawFilters = {}): Promise<QuotationList> {
+  return readList<QuotationList>("rpt_sales_quotations", quotationFilters(raw));
 }

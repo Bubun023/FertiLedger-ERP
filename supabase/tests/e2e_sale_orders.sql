@@ -276,6 +276,30 @@ SELECT t_fails('a DD number belongs to one invoice',
 UPDATE sales_invoices SET mfms_dd_number = 'DD-9' WHERE id = current_setting('t.f1')::uuid;   -- RLS: posted rows are not updatable
 SELECT t_txt('posted invoice still cannot be edited directly', (SELECT mfms_dd_number FROM sales_invoices WHERE id = current_setting('t.f1')::uuid), 'DD-111111');
 
+-- ── the list, page by page (migration 095): counts and totals agree with the orders themselves ──
+CREATE TEMP TABLE lst AS SELECT rpt_sales_orders() AS j;
+SELECT t_eq('list: every order', (SELECT (j->>'total')::int FROM lst), (SELECT count(*) FROM sales_orders WHERE is_active));
+SELECT t_eq('list: ' || s.status || ' orders', (SELECT (j->'counts'->>s.status)::int FROM lst), s.n) FROM (SELECT status::text, count(*) AS n FROM sales_orders WHERE is_active GROUP BY 1) s;
+SELECT t_eq('list: value', (SELECT (j->'totals'->>'value')::numeric FROM lst), (SELECT sum(total_amount) FROM sales_orders WHERE is_active AND status <> 'CANCELLED'));
+SELECT t_eq('list: still to invoice', (SELECT (j->'totals'->>'to_invoice')::numeric FROM lst),
+  (SELECT COALESCE(sum(round(l.pending_qty * l.unit_price * (1 - l.discount_percent / 100) * (1 + l.gst_rate / 100), 2)), 0) FROM sales_order_lines l
+     JOIN sales_orders o ON o.id = l.so_id AND o.is_active AND o.status IN ('CONFIRMED', 'PARTIALLY_INVOICED') WHERE NOT l.is_closed));
+SELECT t_eq('list: ' || s || ' lists what its button counts', (rpt_sales_orders(p_show => s)->>'total')::int, (SELECT (j->'counts'->>s)::int FROM lst)) FROM unnest(ARRAY['OPEN', 'SHORT']) s;
+SELECT t_eq('list: the items travel along', (SELECT sum(jsonb_array_length(x->'lines')) FROM lst, jsonb_array_elements(j->'rows') x),
+  (SELECT count(*) FROM sales_order_lines l JOIN sales_orders o ON o.id = l.so_id AND o.is_active));
+SELECT t_eq('list: pages of two hold every order once', (SELECT count(DISTINCT x->>'id') FROM lst, generate_series(1, ((j->>'total')::int + 1) / 2) g,
+  LATERAL jsonb_array_elements(rpt_sales_orders(p_page => g, p_size => 2)->'rows') x), (SELECT count(*) FROM sales_orders WHERE is_active));
+SELECT t_eq('list: a % is only a %', (rpt_sales_orders(p_q => '%')->>'total')::int, 0);
+INSERT INTO sales_quotations(tenant_id, organisation_id, quotation_number, customer_name, quotation_date, valid_until, status, total_amount)
+  SELECT :T, :O, 'SQ-L' || g, 'Quote Buyer', ist_today() - 5, CASE g WHEN 1 THEN ist_today() - 1 WHEN 2 THEN ist_today() END, CASE g WHEN 4 THEN 'ACCEPTED' ELSE 'DRAFT' END::quotation_status, 100 * g
+    FROM generate_series(1, 4) g;
+SELECT t_txt('quotations: total, lapsed, value, still valid', (SELECT concat_ws(' ', j->>'total', j->'counts'->>'LAPSED', j->'counts'->>'DRAFT', j->'totals'->>'value', j->'totals'->>'waiting')
+  FROM (SELECT rpt_sales_quotations(p_q => 'quote buyer') AS j) q), '4 1 3 1000.00 500.00');
+SELECT t_txt('quotations: the lapsed one', (SELECT rpt_sales_quotations(p_show => 'LAPSED')->'rows'->0->>'quotation_number'), 'SQ-L1');
+SELECT t_eq('quotations: one on each page', (SELECT count(DISTINCT x->>'id') FROM generate_series(1, 4) g, LATERAL jsonb_array_elements(rpt_sales_quotations(p_q => 'sq-l', p_page => g, p_size => 1)->'rows') x), 4);
+SELECT set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-0000000000ff', false);
+SELECT t_eq('a stranger sees nothing', (rpt_sales_orders()->>'total')::int + (rpt_sales_quotations()->>'total')::int, 0);
+
 -- ── 6. viewer ──
 SELECT set_config('request.jwt.claim.sub', :UV, false);
 SELECT t_fails('viewer cannot reserve', format('SELECT reserve_sales_order(%L)', :S3), 'permission');

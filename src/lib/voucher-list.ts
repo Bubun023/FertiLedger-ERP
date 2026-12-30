@@ -7,6 +7,13 @@ export type VoucherFilters = { status: VoucherStatus | "ALL"; q: string; from: s
 
 const isDate = (v: string) => /^\d{4}-\d{2}-\d{2}$/.test(v) && !Number.isNaN(Date.parse(v)) && new Date(v).toISOString().slice(0, 10) === v;
 
+export type RawFilters = Record<string, string | string[] | undefined>;
+/** One of the allowed values, in any case; anything else is "ALL". */
+export function oneOf<T extends string>(raw: RawFilters, key: string, allowed: readonly T[]): T | "ALL" {
+  const v = raw[key], s = (Array.isArray(v) ? v[0] : v ?? "").trim().toUpperCase();
+  return allowed.find((a) => a === s) ?? "ALL";
+}
+
 /** Reads the filters from an address; anything that makes no sense is left out. */
 export function voucherFilters(raw: Record<string, string | string[] | undefined> = {}): VoucherFilters {
   const s = (k: string) => { const v = raw[k]; return (Array.isArray(v) ? v[0] : v ?? "").trim(); };

@@ -4,12 +4,20 @@ import { getUserContext } from "@/actions/context";
 import { getQuotations } from "@/actions/sales-orders";
 import { getMyEntryRights } from "@/actions/entries";
 import { getFormLookups } from "@/actions/lookups";
+import { dbErrorMessage } from "@/lib/db-error";
+import LoadError from "@/components/LoadError";
 import QuotationsClient from "./QuotationsClient";
 
 export const metadata: Metadata = { title: "Quotations — Sales" };
 
-export default async function QuotationsPage() {
+type Params = Record<string, string | string[] | undefined>;
+const load = (params: Params) => Promise.all([getQuotations(params), getFormLookups(["parties", "products"]), getMyEntryRights()]);
+
+export default async function QuotationsPage({ searchParams = {} }: { searchParams?: Params }) {
   try { await getUserContext(); } catch { redirect("/login"); }
-  const [quotations, lookups, rights] = await Promise.all([getQuotations(), getFormLookups(["parties", "products"]), getMyEntryRights()]);
-  return <QuotationsClient initialQuotations={quotations as unknown as Parameters<typeof QuotationsClient>[0]["initialQuotations"]} lookups={lookups} right={rights.sales_quotations} />;
+  let data: Awaited<ReturnType<typeof load>>;
+  try { data = await load(searchParams); }
+  catch (e) { return <LoadError title="Quotations" message={dbErrorMessage(e, "Please try again.")} />; }
+  const [list, lookups, rights] = data;
+  return <QuotationsClient list={list} lookups={lookups} right={rights.sales_quotations} />;
 }

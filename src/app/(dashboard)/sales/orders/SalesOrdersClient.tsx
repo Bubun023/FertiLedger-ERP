@@ -1,11 +1,10 @@
 "use client";
 
-import { Fragment, useEffect, useState, useTransition } from "react";
+import { Fragment, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
 import {
   Plus,
-  Search,
   X,
   Trash2,
   CheckCircle,
@@ -28,6 +27,12 @@ import EntryActions from "@/components/entries/EntryActions";
 import { useEntryEdit, correctedToast, EditBanner, EntryNote } from "@/components/entries/useEntryEdit";
 import type { EntryForEdit, EntryRight } from "@/lib/entries";
 import { istToday } from "@/lib/daily-work";
+import { orderQuery, type OrderFilters, type OrderList, type OrderRow, type OrderStatus } from "@/lib/order-list";
+import { VOUCHER_PAGE_SIZE } from "@/lib/voucher-list";
+import { useListFilters } from "@/components/lists/useListFilters";
+import ListFilterBar from "@/components/lists/ListFilterBar";
+import ListPager from "@/components/lists/ListPager";
+import ListTotals from "@/components/lists/ListTotals";
 import { toast } from "sonner";
 import {
   createSalesOrder,
@@ -42,46 +47,8 @@ import { useDraftsOnly } from "@/components/layout/StaffRole";
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
-type SOStatus =
-  | "DRAFT"
-  | "CONFIRMED"
-  | "PARTIALLY_INVOICED"
-  | "FULLY_INVOICED"
-  | "PARTIALLY_DELIVERED"
-  | "FULLY_DELIVERED"
-  | "CLOSED"
-  | "CANCELLED";
-
-interface SO {
-  id: string;
-  order_number: string;
-  order_date: string;
-  delivery_date: string | null;
-  status: SOStatus;
-  customer_id: string;
-  customer_name: string;
-  customer_gstin: string | null;
-  customer_phone: string | null;
-  parties: { name: string; display_name: string | null } | null;
-  from_location: string | null;
-  sales_order_lines: SOLine[] | null;
-  is_credit_sale: boolean;
-  advance_received: number;
-  payment_terms_days: number | null;
-  total_taxable_amount: number;
-  total_gst_amount: number;
-  total_amount: number;
-  created_at: string;
-  cancelled_at: string | null; cancelled_by_name: string | null; cancel_reason: string | null; corrected_at: string | null;
-}
-
-interface SOLine {
-  id: string; line_no: number; product_id: string; description: string | null;
-  ordered_qty: number; invoiced_qty: number; pending_qty: number; reserved_qty: number;
-  unit_of_measure: string; location_id: string | null; is_closed: boolean;
-  products: { name: string; units_per_case: number | null } | null;
-  locations: { name: string } | null;
-}
+type SOStatus = OrderStatus;
+type SO = OrderRow;
 
 interface LineItem {
   /** the stored item this row corrects */
@@ -143,15 +110,8 @@ const statusBadgeClass = (status: SOStatus): string => {
   }
 };
 
-const FILTER_PILLS: { label: string; value: SOStatus | "ALL" }[] = [
-  { label: "All", value: "ALL" },
-  { label: "Draft", value: "DRAFT" },
-  { label: "Confirmed", value: "CONFIRMED" },
-  { label: "Partially Invoiced", value: "PARTIALLY_INVOICED" },
-  { label: "Fully Invoiced", value: "FULLY_INVOICED" },
-  { label: "Closed", value: "CLOSED" },
-  { label: "Cancelled", value: "CANCELLED" },
-];
+const PILLS = (["DRAFT", "CONFIRMED", "PARTIALLY_INVOICED", "FULLY_INVOICED", "CLOSED", "CANCELLED"] as const)
+  .map((s): [SOStatus, string] => [s, STATUS_LABELS[s]]);
 
 // ─── Line item math ────────────────────────────────────────────────────────────
 
@@ -181,7 +141,7 @@ function calcTotals(lines: LineItem[]) {
 // ─── Main Component ───────────────────────────────────────────────────────────
 
 export default function SalesOrdersClient({
-  initialOrders,
+  list,
   lookups,
   openTasks,
   people,
@@ -189,7 +149,7 @@ export default function SalesOrdersClient({
   initialOrderId,
   right,
 }: {
-  initialOrders: SO[];
+  list: OrderList;
   lookups: FormLookups;
   openTasks: { so_id: string; late: boolean }[];
   people: { id: string; name: string }[];
@@ -201,13 +161,12 @@ export default function SalesOrdersClient({
 }) {
   const draftsOnly = useDraftsOnly();
   const router = useRouter();
-  const [orders, setOrders] = useState<SO[]>(initialOrders);
-  useEffect(() => setOrders(initialOrders), [initialOrders]);
+  const { rows: orders, filters } = list;
+  const { search, setSearch, loading, go } = useListFilters(filters, (f) => `/sales/orders${orderQuery(f)}`);
+  const filtering = orderQuery({ ...filters, page: 1 }) !== "";
   const [expanded, setExpanded] = useState<string | null>(initialOrderId ?? null);
   const [lastResult, setLastResult] = useState<ReservationResult | null>(null);
   const counter = lookups.locations.find((l) => l.isRetailCounter) ?? null;
-  const [activeFilter, setActiveFilter] = useState<SOStatus | "ALL">("ALL");
-  const [search, setSearch] = useState(initialOrders.find((o) => o.id === initialOrderId)?.order_number ?? "");
   const [slideOpen, setSlideOpen] = useState(false);
   const [isPending, startTransition] = useTransition();
 
@@ -228,17 +187,6 @@ export default function SalesOrdersClient({
   const [narration, setNarration] = useState("");
   const [lines, setLines] = useState<LineItem[]>([{ ...EMPTY_LINE }]);
   const edit = useEntryEdit("sales_orders");
-
-  // ── Filter & search ──
-  const filtered = orders.filter((o) => {
-    const matchStatus = activeFilter === "ALL" || o.status === activeFilter;
-    const q = search.toLowerCase();
-    const matchSearch =
-      !q ||
-      o.order_number.toLowerCase().includes(q) ||
-      (o.parties?.display_name ?? o.customer_name ?? "").toLowerCase().includes(q);
-    return matchStatus && matchSearch;
-  });
 
   // ── Line item helpers ──
   const updateLine = (idx: number, patch: Partial<LineItem>) => {
@@ -393,44 +341,23 @@ export default function SalesOrdersClient({
         </button>
       </div>
 
-      {/* Filter pills */}
-      <div className="flex flex-wrap gap-2">
-        {FILTER_PILLS.map((pill) => (
-          <button
-            key={pill.value}
-            onClick={() => setActiveFilter(pill.value)}
-            className={`rounded-full px-3 py-1 text-xs font-medium border transition-colors ${
-              activeFilter === pill.value
-                ? "bg-navy-950 text-white border-navy-950"
-                : "border-surface-border text-ink-muted hover:bg-surface-subtle"
-            }`}
-          >
-            {pill.label}
-          </button>
-        ))}
-      </div>
+      <ListTotals items={[[filtering ? "Matching orders" : "Orders", list.total.toLocaleString("en-IN")],
+        ["Order value", formatCurrency(list.totals.value)], ["Still to invoice", formatCurrency(list.totals.to_invoice)]]} />
 
-      {/* Search */}
-      <div className="relative w-full max-w-sm">
-        <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-ink-faint" />
-        <input
-          type="text"
-          placeholder="Search order no. or customer…"
-          value={search}
-          onChange={(e) => setSearch(e.target.value)}
-          className="w-full rounded-lg border border-surface-border bg-white py-2 pl-9 pr-4 text-sm text-ink-muted placeholder:text-ink-faint focus:outline-none focus:ring-2 focus:ring-navy-950/20"
-        />
-      </div>
+      <ListFilterBar<OrderFilters> filters={filters} counts={list.counts} statuses={PILLS} shows={[["OPEN", "To invoice"], ["SHORT", "Short of stock"]]}
+        placeholder="Order, customer, GSTIN, phone, reference…" search={search} setSearch={setSearch} go={go} />
 
       {/* Table */}
       <div className="card overflow-hidden p-0">
-        {filtered.length === 0 ? (
+        {orders.length === 0 ? (
           <div className="flex flex-col items-center justify-center gap-3 py-20 text-ink-faint">
             <ShoppingCart className="h-10 w-10 opacity-40" />
-            <p className="text-sm">No sales orders found</p>
+            <p className="text-sm">{filtering ? "No sales order matches this search." : "No sales orders yet."}</p>
+            {filtering && <button onClick={() => go({ status: "ALL", show: "ALL", q: "", from: "", to: "" })} className="btn btn-secondary btn-sm">Show all</button>}
           </div>
         ) : (
-          <div className="overflow-x-auto">
+          <>
+          <div className={`overflow-x-auto transition-opacity ${loading ? "opacity-50" : ""}`} aria-busy={loading}>
             <table className="w-full text-sm">
               <thead>
                 <tr className="border-b border-surface-border bg-surface-subtle">
@@ -446,11 +373,8 @@ export default function SalesOrdersClient({
                 </tr>
               </thead>
               <tbody className="divide-y divide-surface-border">
-                {filtered.map((order) => {
-                  const sol = [...(order.sales_order_lines ?? [])].sort((a, b) => a.line_no - b.line_no);
-                  const reserved = sol.reduce((t, l) => t + Number(l.reserved_qty), 0);
-                  const pending = sol.filter((l) => !l.is_closed).reduce((t, l) => t + Number(l.pending_qty), 0);
-                  const open = order.status === "CONFIRMED" || order.status === "PARTIALLY_INVOICED";
+                {orders.map((order) => {
+                  const { lines: sol, reserved, pending, is_open: open } = order;
                   const isOpen = expanded === order.id;
                   const tasks = openTasks.filter((t) => t.so_id === order.id);
                   const result = lastResult && lastResult.order_number === order.order_number ? lastResult : null;
@@ -474,7 +398,7 @@ export default function SalesOrdersClient({
                       {order.delivery_date ? formatDate(order.delivery_date) : "—"}
                     </td>
                     <td className="px-4 py-3">
-                      <div className="font-medium text-ink-muted">{order.parties?.display_name ?? order.customer_name}</div>
+                      <div className="font-medium text-ink-muted">{order.customer ?? "—"}</div>
                       {order.customer_phone && (
                         <div className="text-xs text-ink-faint">{order.customer_phone}</div>
                       )}
@@ -570,16 +494,15 @@ export default function SalesOrdersClient({
                           <tbody>
                             {sol.map((l) => {
                               const short = open && !l.is_closed ? Math.max(0, Number(l.pending_qty) - Number(l.reserved_qty)) : 0;
-                              const loc = l.locations?.name ?? lookups.locations.find((x) => x.id === order.from_location)?.name ?? "—";
                               return (
                                 <tr key={l.id} className="border-t border-surface-border">
                                   <td className="py-1">{l.line_no}</td>
-                                  <td className="py-1">{l.products?.name ?? l.description}
-                                    {l.products?.units_per_case && (
-                                      <span className="ml-1 text-ink-faint">({describeSplit(Number(l.ordered_qty), l.products.units_per_case)})</span>
+                                  <td className="py-1">{l.product}
+                                    {l.units_per_case && (
+                                      <span className="ml-1 text-ink-faint">({describeSplit(Number(l.ordered_qty), l.units_per_case)})</span>
                                     )}
                                   </td>
-                                  <td className="py-1">{loc}</td>
+                                  <td className="py-1">{l.location ?? order.location ?? "—"}</td>
                                   <td className="py-1 text-right tabular-nums">{Number(l.ordered_qty).toLocaleString("en-IN")} {l.unit_of_measure}</td>
                                   <td className="py-1 text-right tabular-nums">{Number(l.invoiced_qty).toLocaleString("en-IN")}</td>
                                   <td className="py-1 text-right tabular-nums">{Number(l.pending_qty).toLocaleString("en-IN")}</td>
@@ -608,6 +531,8 @@ export default function SalesOrdersClient({
               </tbody>
             </table>
           </div>
+          <ListPager page={filters.page} size={VOUCHER_PAGE_SIZE} shown={orders.length} total={list.total} noun="orders" loading={loading} onPage={(page) => go({ page })} />
+          </>
         )}
       </div>
 
