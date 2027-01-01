@@ -1,3 +1,4 @@
+import { istToday, monthStart } from "@/lib/ist";
 import type { Metadata } from "next";
 import { getFertLedger, type FertLedgerRow } from "@/actions/agri";
 import FertLedgerClient from "./FertLedgerClient";
@@ -5,13 +6,11 @@ import FertLedgerClient from "./FertLedgerClient";
 export const metadata: Metadata = { title: "Statutory Fertilizer Ledger — FertiLedger ERP" };
 export const dynamic = "force-dynamic";
 
-const iso = (d: Date) => d.toISOString().slice(0, 10);
 const valid = (s?: string) => (s && /^\d{4}-\d{2}-\d{2}$/.test(s) ? s : undefined);
 
 export default async function FertLedgerPage({ searchParams }: { searchParams: { from?: string; to?: string; all?: string } }) {
-  const now = new Date();
-  const from = valid(searchParams.from) ?? iso(new Date(now.getFullYear(), now.getMonth(), 1));
-  const to = valid(searchParams.to) ?? iso(now);
+  const from = valid(searchParams.from) ?? monthStart();
+  const to = valid(searchParams.to) ?? istToday();
   const all = searchParams.all === "1";
 
   let rows: FertLedgerRow[] = [];

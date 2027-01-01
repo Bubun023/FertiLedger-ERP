@@ -1,14 +1,11 @@
 // Shared by the Daily Work screen and its actions (migration 075).
+export { istToday } from "./ist";
 export const DAILY_TABS = ["checklist", "drafts", "mfms", "orders", "tasks", "export"] as const;
 export type DailyTab = (typeof DAILY_TABS)[number];
 export type Recurrence = "DAILY" | "WEEKLY" | "MONTHLY" | "QUARTERLY" | "ONCE";
 export type TaskPriority = "CRITICAL" | "HIGH" | "MEDIUM" | "LOW";
 export type TaskTag = "INVENTORY" | "COMPLIANCE" | "FINANCIAL" | "SALES" | "OTHER";
 
-/** Today in India, whatever the server's clock zone. */
-export function istToday(now: Date = new Date()): string {
-  return new Date(now.getTime() + 5.5 * 3600_000).toISOString().slice(0, 10);
-}
 const shift = (iso: string, days: number) => new Date(Date.parse(`${iso}T00:00:00Z`) + days * 864e5).toISOString().slice(0, 10);
 
 /** Suggestions for a task on a sales order (any text can be typed). */

@@ -1,5 +1,6 @@
 "use server";
 
+import { addDays, istToday } from "@/lib/ist";
 import { createClient } from "@/lib/supabase/server";
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
@@ -238,17 +239,15 @@ export async function getExpiringLicences(days = 60) {
     const supabase = createClient();
     const ctx = await getUserContext();
 
-    const futureDate = new Date();
-    futureDate.setDate(futureDate.getDate() + days);
-
+    const today = istToday();
     const { data, error } = await supabase
       .from("licences")
       .select("id,licence_number,licence_type,entity_type,valid_to,status,renewal_reminder_days")
       .eq("tenant_id", ctx.tenantId)
       .eq("is_active", true)
       .neq("status", "CANCELLED")
-      .lte("valid_to", futureDate.toISOString().split("T")[0])
-      .gte("valid_to", new Date().toISOString().split("T")[0])
+      .lte("valid_to", addDays(today, days))
+      .gte("valid_to", today)
       .order("valid_to", { ascending: true });
 
     if (error) throw new Error(error.message);

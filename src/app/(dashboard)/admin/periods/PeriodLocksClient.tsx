@@ -1,5 +1,6 @@
 'use client';
 
+import { istToday } from "@/lib/ist";
 import { useState, useTransition } from 'react';
 import { lockPeriod, unlockPeriod } from '@/actions/admin';
 import type { PeriodLock } from '@/actions/admin';
@@ -12,9 +13,9 @@ const MONTH_NAMES = ['', 'January', 'February', 'March', 'April', 'May', 'June',
 // Build last 24 periods (current month going back)
 function buildPeriodList() {
   const periods: { year: number; month: number; label: string }[] = [];
-  const now = new Date();
+  const [year, month] = istToday().split("-").map(Number);
   for (let i = 0; i < 24; i++) {
-    const d = new Date(now.getFullYear(), now.getMonth() - i, 1);
+    const d = new Date(year, month - 1 - i, 1);
     periods.push({ year: d.getFullYear(), month: d.getMonth() + 1, label: `${MONTH_NAMES[d.getMonth() + 1]} ${d.getFullYear()}` });
   }
   return periods;

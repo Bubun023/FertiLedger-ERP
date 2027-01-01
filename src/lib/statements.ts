@@ -1,3 +1,4 @@
+import { fyStart, istToday } from "./ist";
 /** Pure helpers for the statement reports (balance sheet shaping, CSV export). Unit tested. */
 
 export type AccountBalance = {
@@ -55,6 +56,5 @@ export function toCsv(columns: { key: string; label: string }[], rows: Record<st
 }
 
 export function fyStartOf(d: Date = new Date()): string {
-  const y = d.getMonth() >= 3 ? d.getFullYear() : d.getFullYear() - 1;
-  return `${y}-04-01`;
+  return fyStart(istToday(d));
 }

@@ -1,5 +1,6 @@
 'use client';
 
+import { istToday } from "@/lib/ist";
 import { Fragment, useState, useTransition } from 'react';
 import { useRouter } from 'next/navigation';
 import { toast } from 'sonner';
@@ -541,7 +542,7 @@ function NewChallanSlideOver({
                     name="challan_date"
                     type="date"
                     className="form-input"
-                    defaultValue={text('challan_date') || new Date().toISOString().split('T')[0]}
+                    defaultValue={text('challan_date') || istToday()}
                     required
                   />
                 </div>

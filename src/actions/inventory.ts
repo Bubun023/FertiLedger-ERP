@@ -1,5 +1,6 @@
 'use server';
 
+import { addDays, istToday } from "@/lib/ist";
 import { createClient } from '@/lib/supabase/server';
 import { getUserContext, writeAuditLog } from '@/actions/context';
 import { amendEntry, type EditOf } from '@/lib/entries-server';
@@ -162,9 +163,7 @@ export async function getBatchRegister(filters?: {
 
   // Client-side filter for expiring within N days
   if (filters?.expiringWithinDays) {
-    const cutoff = new Date();
-    cutoff.setDate(cutoff.getDate() + filters.expiringWithinDays);
-    const cutoffStr = cutoff.toISOString().split('T')[0];
+    const cutoffStr = addDays(istToday(), filters.expiringWithinDays);
     rows = rows.filter(r => r.expiry_date && r.expiry_date <= cutoffStr);
   }
 

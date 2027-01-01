@@ -1,3 +1,4 @@
+import { istToday } from "@/lib/ist";
 import { getAccountOptions } from "@/actions/statements";
 import { fyStartOf } from "@/lib/statements";
 import LedgerReportClient from "../LedgerReportClient";
@@ -14,7 +15,7 @@ export default async function AccountLedgerPage() {
         <p className="text-sm text-slate-500 mt-1">Every posted entry on one account for a period, with the brought-forward balance and a running total.</p>
       </div>
       <LedgerReportClient mode="account" options={accounts.map((a) => ({ id: a.id, label: `${a.code} · ${a.name}` }))}
-        defaultFrom={fyStartOf()} today={new Date().toISOString().slice(0, 10)} />
+        defaultFrom={fyStartOf()} today={istToday()} />
     </div>
   );
 }

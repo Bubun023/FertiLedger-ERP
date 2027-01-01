@@ -23,7 +23,7 @@ type Props = {
 
 const qty = (n: number | null) => (n === null || n === undefined ? "–" : Number(n).toLocaleString("en-IN", { maximumFractionDigits: 3 }));
 const inr = (n: number) => "₹" + Number(n).toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-const dt = (s: string) => new Date(s + "T00:00:00").toLocaleDateString("en-IN", { day: "2-digit", month: "short", year: "numeric" });
+const dt = (s: string) => new Date(s).toLocaleDateString("en-IN", { timeZone: "Asia/Kolkata", day: "2-digit", month: "short", year: "numeric" });
 
 export default function AnomaliesClient(p: Props) {
   const router = useRouter();

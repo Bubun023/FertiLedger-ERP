@@ -1,5 +1,6 @@
 "use server";
 
+import { addDays, istToday, monthStart as monthStartOf } from "@/lib/ist";
 import { createClient } from "@/lib/supabase/server";
 import { getUserContext } from "./context";
 
@@ -25,17 +26,14 @@ export interface DashboardStats {
   failed: string[];
 }
 
-const iso = (d: Date) => d.toISOString().slice(0, 10);
-
 export async function getDashboardStats(): Promise<DashboardStats> {
   const supabase = createClient();
   const ctx = await getUserContext();
   const org = ctx.organisationId;
 
-  const now = new Date();
-  const today = iso(now);
-  const monthStart = iso(new Date(now.getFullYear(), now.getMonth(), 1));
-  const plus = (days: number) => iso(new Date(now.getTime() + days * 86400000));
+  const today = istToday();
+  const monthStart = monthStartOf(today);
+  const plus = (days: number) => addDays(today, days);
   const failed: string[] = [];
 
   // Runs one query; on error records the name and returns the fallback (never throws).
@@ -105,7 +103,7 @@ export async function getDashboardStats(): Promise<DashboardStats> {
     fmsPending: fms.length,
     unmatchedBankLines: sum(bank, (r) => r.unmatched_count),
     draftInvoices: drafts.length,
-    currentPeriod: now.toLocaleString("en-IN", { month: "long", year: "numeric" }),
+    currentPeriod: new Date(today).toLocaleString("en-IN", { month: "long", year: "numeric", timeZone: "UTC" }),
     currentPeriodLocked: locks.length > 0,
     failed,
   };

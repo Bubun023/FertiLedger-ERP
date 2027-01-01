@@ -1,5 +1,6 @@
 "use client";
 
+import { istToday, monthStart } from "@/lib/ist";
 import { useState, useTransition } from "react";
 import { toast } from "sonner";
 import { Upload, FileSpreadsheet, AlertCircle, CheckCircle2, X } from "lucide-react";
@@ -17,8 +18,7 @@ const STATUS_LABEL: Record<string, string> = {
   INVALID: "Invalid line",
 };
 
-const monthStart = () => { const d = new Date(); return new Date(d.getFullYear(), d.getMonth(), 1).toISOString().slice(0, 10); };
-const today = () => new Date().toISOString().slice(0, 10);
+const today = istToday;
 const q = (n: number | null) => (n === null || n === undefined ? "—" : Number(n).toLocaleString("en-IN", { maximumFractionDigits: 3 }));
 
 type Parsed = { filename: string; lines: ParsedLine[]; errors: { row: number; message: string }[]; missing: IfmsField[]; mapped: IfmsField[]; headers: string[] };

@@ -1,5 +1,6 @@
 'use server';
 
+import { istToday } from "@/lib/ist";
 import { z } from 'zod';
 import { revalidatePath } from 'next/cache';
 import { createClient } from '@/lib/supabase/server';
@@ -615,7 +616,7 @@ function toAgeingRow(
 export async function getReceivablesAgeing(): Promise<AgeingInvoiceRow[]> {
   const supabase = createClient();
   const ctx = await getUserContext();
-  const today = new Date().toISOString().split('T')[0];
+  const today = istToday();
 
   const { data, error } = await supabase
     .from('sales_invoices')
@@ -635,7 +636,7 @@ export async function getReceivablesAgeing(): Promise<AgeingInvoiceRow[]> {
 export async function getPayablesAgeing(): Promise<AgeingInvoiceRow[]> {
   const supabase = createClient();
   const ctx = await getUserContext();
-  const today = new Date().toISOString().split('T')[0];
+  const today = istToday();
 
   const { data, error } = await supabase
     .from('purchase_invoices')

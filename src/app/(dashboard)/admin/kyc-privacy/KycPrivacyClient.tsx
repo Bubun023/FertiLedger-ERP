@@ -1,5 +1,6 @@
 "use client";
 
+import { istToday } from "@/lib/ist";
 import { useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { toast } from "sonner";
@@ -48,7 +49,7 @@ export default function KycPrivacyClient({ rights, log }: { rights: KycRights; l
     });
   }
   function exportLog() {
-    downloadCsv(`kyc-access-log-${new Date().toISOString().slice(0, 10)}.csv`, ["When", "User", "Action", "Farmer", "Purpose", "Rows"],
+    downloadCsv(`kyc-access-log-${istToday()}.csv`, ["When", "User", "Action", "Farmer", "Purpose", "Rows"],
       shown.map((r) => [r.created_at, r.user_name ?? r.user_id, ACTION_LABEL[r.action] ?? r.action,
         r.farmers ? `${r.farmers.farmer_code ?? ""} ${r.farmers.first_name} ${r.farmers.last_name ?? ""}`.trim() : r.parties?.display_name ?? "", r.purpose, r.row_count]));
   }

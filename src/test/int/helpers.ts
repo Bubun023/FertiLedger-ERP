@@ -1,8 +1,9 @@
+import { istToday } from "@/lib/ist";
 import { adminClient } from "./session";
 
 export const admin = adminClient();
 export const tag = Date.now().toString(36).toUpperCase();
-export const today = new Date().toISOString().slice(0, 10);
+export const today = istToday();
 
 /** FormData with simple string fields plus a JSON "lines" field - the shape the older form-based actions expect. */
 export function form(fields: Record<string, string | number | boolean>, lines?: unknown[]) {

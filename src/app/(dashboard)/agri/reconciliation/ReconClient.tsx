@@ -1,5 +1,6 @@
 "use client";
 
+import { istToday, monthStart } from "@/lib/ist";
 import { useEffect, useMemo, useState, useTransition } from "react";
 import { toast } from "sonner";
 import { RefreshCcw, Download, CheckCircle2, AlertTriangle } from "lucide-react";
@@ -46,8 +47,7 @@ const TYPE_LABEL: Record<string, string> = {
 };
 const SOURCE_LABEL: Record<string, string> = { STOCK: "Stock", PHYSICAL: "Physical", ACCOUNTS: "Accounts", GST: "GST", IFMS: "iFMS", POS: "PoS" };
 
-const monthStart = () => { const d = new Date(); return new Date(d.getFullYear(), d.getMonth(), 1).toISOString().slice(0, 10); };
-const today = () => new Date().toISOString().slice(0, 10);
+const today = istToday;
 const q = (n: number | null | undefined) => (n === null || n === undefined ? "—" : Number(n).toLocaleString("en-IN", { maximumFractionDigits: 3 }));
 const differs = (a: number | null | undefined, b: number | null | undefined) =>
   a !== null && a !== undefined && b !== null && b !== undefined && Math.abs(Number(a) - Number(b)) > 0.001;

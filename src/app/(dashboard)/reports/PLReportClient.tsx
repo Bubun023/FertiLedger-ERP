@@ -1,5 +1,6 @@
 'use client';
 
+import { fyStart, istToday } from "@/lib/ist";
 import { useState, useTransition } from 'react';
 import type { PLRow } from '@/actions/reports';
 
@@ -12,17 +13,10 @@ function fmt(n: number) {
   }).format(n);
 }
 
-const currentYear  = new Date().getFullYear();
-const currentMonth = new Date().getMonth() + 1;
-
-function toYYYYMM(year: number, month: number) {
-  return `${year}-${String(month).padStart(2, '0')}`;
-}
-
 export default function PLReportClient({ initialRows }: Props) {
   const [rows, setRows]         = useState<PLRow[]>(initialRows);
-  const [fromMonth, setFromMonth] = useState(toYYYYMM(currentYear, 4));  // Apr = FY start
-  const [toMonth, setToMonth]   = useState(toYYYYMM(currentYear, currentMonth));
+  const [fromMonth, setFromMonth] = useState(() => fyStart().slice(0, 7));
+  const [toMonth, setToMonth]   = useState(() => istToday().slice(0, 7));
   const [isPending, startTransition] = useTransition();
 
   function loadReport() {

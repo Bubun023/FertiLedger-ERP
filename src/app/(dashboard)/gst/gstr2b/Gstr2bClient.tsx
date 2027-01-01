@@ -159,7 +159,7 @@ export default function Gstr2bClient({ initialImports }: Props) {
                 <tr key={i.id} className={selectedImport === i.id ? "bg-leaf-50" : ""}>
                   <td className="font-medium text-sm">{periodLabel(i.return_period)}</td>
                   <td className="font-mono text-xs text-ink-muted">{i.gstin}</td>
-                  <td className="text-sm text-ink-muted">{new Date(i.imported_at).toLocaleDateString("en-IN")}</td>
+                  <td className="text-sm text-ink-muted">{new Date(i.imported_at).toLocaleDateString("en-IN", { timeZone: "Asia/Kolkata" })}</td>
                   <td className="text-right text-sm">{i.total_invoices}</td>
                   <td className="text-right text-sm">₹{INR(i.total_itc_igst)}</td>
                   <td className="text-right text-sm">₹{INR(i.total_itc_cgst + i.total_itc_sgst)}</td>

@@ -274,7 +274,7 @@ function ConsentsPanel({ farmer, canEdit, onClose }: { farmer: Farmer; canEdit: 
   const router = useRouter();
   const [busy, start] = useTransition();
   const [rows, setRows] = useState<FarmerConsent[] | null>(null);
-  const [f, setF] = useState({ purpose: "SUBSIDY_POS", mode: "WRITTEN", date: new Date().toISOString().slice(0, 10), noticeVersion: "", documentRef: "" });
+  const [f, setF] = useState({ purpose: "SUBSIDY_POS", mode: "WRITTEN", date: istToday(), noticeVersion: "", documentRef: "" });
 
   const load = useCallback(() => {
     getFarmerConsents(farmer.id).then(setRows).catch((x) => toast.error(x instanceof Error ? x.message : "Could not load consents"));
@@ -396,7 +396,7 @@ export default function FarmersClient({ initialData, rights, retailers, right, a
     start(async () => {
       const res = await authoriseFarmerExport(filtered.length, purpose);
       if (!res.success) { toast.error(res.error); return; }
-      downloadCsv(`farmers-${new Date().toISOString().slice(0, 10)}.csv`,
+      downloadCsv(`farmers-${istToday()}.csv`,
         ["Code", "First name", "Last name", "Father / spouse", "Mobile", "Village", "PO", "PS", "Gram Panchayat", "Block", "District", "State", "PIN",
          "Land category", "Area (acres)", "Crop", "Season", "Registration no", "Aadhaar (masked)", "PAN (masked)", "KYC status"],
         filtered.map((f) => [f.farmer_code, f.first_name, f.last_name, f.father_spouse_name, f.phone, f.village, f.post_office, f.police_station, f.gram_panchayat, f.block_name,

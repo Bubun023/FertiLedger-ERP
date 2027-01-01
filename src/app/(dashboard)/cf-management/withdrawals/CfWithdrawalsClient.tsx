@@ -1,5 +1,6 @@
 "use client";
 
+import { istToday } from "@/lib/ist";
 import { useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { toast } from "sonner";
@@ -26,7 +27,7 @@ const STATUS_BADGE: Record<Withdrawal["status"], string> = {
 const STATUS_LABEL: Record<Withdrawal["status"], string> = {
   DRAFT: "Awaiting approval", APPROVED: "Approved", IN_TRANSIT: "In transit", RECEIVED: "Received", CANCELLED: "Cancelled",
 };
-const today = () => new Date().toISOString().slice(0, 10);
+const today = istToday;
 
 type Props = { withdrawals: Withdrawal[]; stock: CfStockRow[]; ownLocations: { id: string; name: string }[] };
 
@@ -48,7 +49,7 @@ export default function CfWithdrawalsClient({ withdrawals, stock, ownLocations }
   const agentId = srcRows[0]?.cf_agent_id ?? null;
 
   function begin() {
-    setF({ no: `WD-${new Date().getFullYear()}-${Date.now().toString(36).toUpperCase().slice(-5)}`, date: today(), src: "", dst: "", req: "", dno: "", remarks: "" });
+    setF({ no: `WD-${istToday().slice(0, 4)}-${Date.now().toString(36).toUpperCase().slice(-5)}`, date: today(), src: "", dst: "", req: "", dno: "", remarks: "" });
     setLines([{ key: "", qty: "" }]);
     setOpen(true);
   }

@@ -1,5 +1,6 @@
 "use client";
 
+import { istToday, monthStart } from "@/lib/ist";
 import { useState, useTransition } from "react";
 import { toast } from "sonner";
 import { Plus, X, RefreshCcw } from "lucide-react";
@@ -14,11 +15,7 @@ const STATUS_BADGE: Record<string, string> = {
   PENDING: "badge-warning",
 };
 
-const monthStart = () => {
-  const d = new Date();
-  return new Date(d.getFullYear(), d.getMonth(), 1).toISOString().slice(0, 10);
-};
-const today = () => new Date().toISOString().slice(0, 10);
+const today = istToday;
 
 const EMPTY = { period_from: monthStart(), period_to: today(), dealer_id: "", product_code: "", fms_qty: "", fms_txns: "", fms_subsidy: "", remarks: "" };
 

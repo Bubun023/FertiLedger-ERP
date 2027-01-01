@@ -1,5 +1,6 @@
 "use client";
 
+import { istToday } from "@/lib/ist";
 import { useMemo, useState } from "react";
 import { Download } from "lucide-react";
 import { cn, formatCurrency, formatDate } from "@/lib/utils";
@@ -37,7 +38,7 @@ export default function CustodyClient({ rows }: { rows: CustodyRow[] }) {
   };
 
   function exportCsv() {
-    downloadCsv(`stock-custody-${new Date().toISOString().slice(0, 10)}.csv`,
+    downloadCsv(`stock-custody-${istToday()}.csv`,
       ["Position", "Owner", "Location", "Location type", "Custody", "Custodian", "Product", "Grade", "Subsidised", "Batch", "Expiry",
        "Qty", "UOM", "Reserved", "Requested", "Available for sale", "Value at cost", "Transfer"],
       shown.map((r) => [r.stock_position, r.owner_name, r.location_name, r.location_type, r.custody_type, r.custodian_name,

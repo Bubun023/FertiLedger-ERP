@@ -1,5 +1,6 @@
 "use client";
 
+import { istToday } from "@/lib/ist";
 import { useMemo, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { toast } from "sonner";
@@ -7,7 +8,7 @@ import { PackageCheck } from "lucide-react";
 import { cn, formatDate } from "@/lib/utils";
 import { acknowledgeCfReceipt, type PendingCfReceipt, type CfReceiptAck } from "@/actions/cf-dispatch";
 
-const today = () => new Date().toISOString().slice(0, 10);
+const today = istToday;
 const q = (n: number | null | undefined) => Number(n ?? 0).toLocaleString("en-IN", { maximumFractionDigits: 3 });
 
 type LineInput = { selected: boolean; received: string; damaged: string };

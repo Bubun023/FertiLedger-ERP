@@ -1,5 +1,6 @@
 'use client';
 
+import { istToday } from "@/lib/ist";
 import { useState, useTransition } from 'react';
 import { createBankAccount } from '@/actions/bank';
 import type { BankAccount } from '@/actions/bank';
@@ -7,8 +8,6 @@ import type { BankAccount } from '@/actions/bank';
 type Props = { initialAccounts: BankAccount[] };
 
 const ACCOUNT_TYPES = ['CURRENT', 'SAVINGS', 'CASH_CREDIT', 'OVERDRAFT', 'FIXED_DEPOSIT'];
-
-const today = new Date().toISOString().split('T')[0];
 
 function fmt(n: number | undefined) {
   if (n === undefined || n === null) return '—';
@@ -30,7 +29,7 @@ export default function BankAccountsClient({ initialAccounts }: Props) {
     ifsc_code:       '',
     account_type:    'CURRENT',
     opening_balance: '0',
-    opening_date:    today,
+    opening_date:    istToday(),
     notes:           '',
   });
 
@@ -62,7 +61,7 @@ export default function BankAccountsClient({ initialAccounts }: Props) {
       } else {
         setSuccess(`Bank account "${form.account_name}" created successfully.`);
         setShowForm(false);
-        setForm({ account_name: '', account_no: '', bank_name: '', branch_name: '', ifsc_code: '', account_type: 'CURRENT', opening_balance: '0', opening_date: today, notes: '' });
+        setForm({ account_name: '', account_no: '', bank_name: '', branch_name: '', ifsc_code: '', account_type: 'CURRENT', opening_balance: '0', opening_date: istToday(), notes: '' });
         // Refresh: add new account optimistically
         if (result.data) setAccounts(prev => [...prev, result.data as BankAccount]);
       }

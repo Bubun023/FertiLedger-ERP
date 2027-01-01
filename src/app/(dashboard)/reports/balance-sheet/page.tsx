@@ -1,3 +1,4 @@
+import { istToday } from "@/lib/ist";
 import { getBalanceSheet } from "@/actions/statements";
 import BalanceSheetClient from "./BalanceSheetClient";
 
@@ -5,7 +6,7 @@ export const metadata = { title: "Balance Sheet | FertiLedger ERP" };
 export const dynamic = "force-dynamic";
 
 export default async function BalanceSheetPage() {
-  const today = new Date().toISOString().slice(0, 10);
+  const today = istToday();
   const first = await getBalanceSheet(today);
   return (
     <div className="p-6 space-y-6">

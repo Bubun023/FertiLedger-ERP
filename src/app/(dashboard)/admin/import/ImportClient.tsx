@@ -1,5 +1,6 @@
 "use client";
 
+import { istToday } from "@/lib/ist";
 import { useState, useTransition } from "react";
 import { toast } from "sonner";
 import RegisterPanel from "./RegisterPanel";
@@ -128,7 +129,7 @@ function MasterPanel({ entity }: { entity: ImportEntity }) {
 type Sheet = { name: string; parsed: ParsedImport } | null;
 
 function OpeningPanel() {
-  const today = new Date().toISOString().slice(0, 10);
+  const today = istToday();
   const [asOf, setAsOf] = useState(today);
   const [sheets, setSheets] = useState<Record<string, Sheet>>({});
   const [result, setResult] = useState<OpeningResult | null>(null);

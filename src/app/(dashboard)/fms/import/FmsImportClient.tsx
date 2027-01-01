@@ -1,5 +1,6 @@
 "use client";
 
+import { istToday, monthStart } from "@/lib/ist";
 import { useState, useTransition } from "react";
 import { toast } from "sonner";
 import { Upload, FileSpreadsheet, AlertCircle, CheckCircle2, X } from "lucide-react";
@@ -32,8 +33,7 @@ const STATUS_BADGE: Record<string, string> = {
   MISSING_IN_PORTAL: "badge-danger",
 };
 
-const monthStart = () => { const d = new Date(); return new Date(d.getFullYear(), d.getMonth(), 1).toISOString().slice(0, 10); };
-const today = () => new Date().toISOString().slice(0, 10);
+const today = istToday;
 
 type Parsed = {
   filename: string;

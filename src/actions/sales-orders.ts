@@ -1,5 +1,6 @@
 "use server";
 
+import { istToday } from "@/lib/ist";
 import { createClient } from "@/lib/supabase/server";
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
@@ -251,7 +252,7 @@ export async function createQuotation(_prev: SOFormState, formData: FormData): P
     }
 
     const values = {
-      quotation_date:   (formData.get("quotation_date") as string) || new Date().toISOString().split("T")[0],
+      quotation_date:   (formData.get("quotation_date") as string) || istToday(),
       valid_until:      (formData.get("valid_until") as string) || null,
       customer_id:      (formData.get("customer_id") as string) || null,
       customer_name:    (formData.get("customer_name") as string) || null,

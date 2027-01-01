@@ -1,5 +1,6 @@
 "use client";
 
+import { lastMonth } from "@/lib/ist";
 import { useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { toast } from "sonner";
@@ -12,12 +13,7 @@ import {
 
 type Props = { closures: SubsidyPeriodClosure[]; adjustments: SubsidyLateAdjustment[]; isAdmin: boolean };
 
-const dt = (s: string) => new Date(s.length === 10 ? s + "T00:00:00" : s).toLocaleDateString("en-IN", { day: "2-digit", month: "short", year: "numeric" });
-const iso = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
-const lastMonth = () => {
-  const n = new Date();
-  return { from: iso(new Date(n.getFullYear(), n.getMonth() - 1, 1)), to: iso(new Date(n.getFullYear(), n.getMonth(), 0)) };
-};
+const dt = (s: string) => new Date(s).toLocaleDateString("en-IN", { timeZone: "Asia/Kolkata", day: "2-digit", month: "short", year: "numeric" });
 
 export default function SubsidyPeriodLock({ closures, adjustments, isAdmin }: Props) {
   const router = useRouter();

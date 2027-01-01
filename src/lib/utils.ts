@@ -1,3 +1,4 @@
+import { daysBetween, istToday } from "./ist";
 import { type ClassValue, clsx } from "clsx";
 import { twMerge } from "tailwind-merge";
 
@@ -28,6 +29,7 @@ export function formatDate(date: Date | string | null | undefined): string {
     day: "2-digit",
     month: "2-digit",
     year: "numeric",
+    timeZone: "Asia/Kolkata",
   });
 }
 
@@ -41,9 +43,10 @@ export function formatDateTime(date: Date | string | null | undefined): string {
       day: "2-digit",
       month: "2-digit",
       year: "numeric",
+      timeZone: "Asia/Kolkata",
     }) +
     " " +
-    d.toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit", hour12: false })
+    d.toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit", hour12: false, timeZone: "Asia/Kolkata" })
   );
 }
 
@@ -72,17 +75,13 @@ export function clamp(value: number, min: number, max: number): number {
   return Math.min(Math.max(value, min), max);
 }
 
-/** Check if a date is in the past */
+/** Check if a date is over (a licence valid until today is still valid today) */
 export function isExpired(date: Date | string | null | undefined): boolean {
-  if (!date) return false;
-  const d = typeof date === "string" ? new Date(date) : date;
-  return d < new Date();
+  return (daysUntil(date) ?? 0) < 0;
 }
 
 /** Days remaining until a date */
 export function daysUntil(date: Date | string | null | undefined): number | null {
   if (!date) return null;
-  const d = typeof date === "string" ? new Date(date) : date;
-  const diff = d.getTime() - Date.now();
-  return Math.ceil(diff / (1000 * 60 * 60 * 24));
+  return daysBetween(istToday(), istToday(new Date(date)));
 }

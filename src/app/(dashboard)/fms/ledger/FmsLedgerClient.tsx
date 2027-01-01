@@ -1,5 +1,6 @@
 "use client";
 
+import { istToday } from "@/lib/ist";
 import { useMemo, useState } from "react";
 import { Download, AlertCircle, ScrollText } from "lucide-react";
 import { cn, formatCurrency, formatDate } from "@/lib/utils";
@@ -50,7 +51,7 @@ function downloadCsv(rows: FmsLedgerRow[]) {
   const url = URL.createObjectURL(blob);
   const a = document.createElement("a");
   a.href = url;
-  a.download = `fms-ledger-${new Date().toISOString().slice(0, 10)}.csv`;
+  a.download = `fms-ledger-${istToday()}.csv`;
   a.click();
   URL.revokeObjectURL(url);
 }

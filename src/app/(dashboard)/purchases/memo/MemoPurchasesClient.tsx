@@ -1,5 +1,6 @@
 "use client";
 
+import { istToday } from "@/lib/ist";
 import { Fragment, useEffect, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { toast } from "sonner";
@@ -19,7 +20,7 @@ import type { EntryRight } from "@/lib/entries";
 import { useDraftsOnly } from "@/components/layout/StaffRole";
 
 const AGE_ALERT_DAYS = 30;
-const today = () => new Date().toISOString().slice(0, 10);
+const today = istToday;
 
 type Party = { id: string; name: string; party_type: string };
 type Product = { id: string; name: string; product_code: string | null; unit_of_measure: string };

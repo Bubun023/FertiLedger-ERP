@@ -1,5 +1,6 @@
 "use client";
 
+import { istToday } from "@/lib/ist";
 import { useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { toast } from "sonner";
@@ -8,7 +9,7 @@ import { cn, formatCurrency, formatDate } from "@/lib/utils";
 import { downloadCsv } from "@/lib/csv-export";
 import { confirmDelivery, type DispatchRow } from "@/actions/cf-dispatch";
 
-const today = () => new Date().toISOString().slice(0, 10);
+const today = istToday;
 const STATUS_CLASS: Record<string, string> = {
   PENDING: "badge-warning", DELIVERED: "badge-success", PARTLY_DELIVERED: "badge-info", REFUSED: "badge-danger",
 };

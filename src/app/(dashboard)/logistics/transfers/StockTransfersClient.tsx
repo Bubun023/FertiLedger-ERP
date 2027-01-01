@@ -1,5 +1,6 @@
 'use client';
 
+import { istToday } from "@/lib/ist";
 import { Fragment, useState, useTransition } from 'react';
 import { useRouter } from 'next/navigation';
 import { toast } from 'sonner';
@@ -560,7 +561,7 @@ function NewTransferSlideOver({
                 </div>
                 <div>
                   <label className="form-label">Transfer Date *</label>
-                  <input name="transfer_date" type="date" className="form-input" defaultValue={text('transfer_date') || new Date().toISOString().split('T')[0]} required />
+                  <input name="transfer_date" type="date" className="form-input" defaultValue={text('transfer_date') || istToday()} required />
                 </div>
                 <div className="col-span-2">
                   <label className="form-label">Transfer Type *</label>

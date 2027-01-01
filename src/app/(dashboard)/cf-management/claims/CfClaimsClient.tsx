@@ -1,5 +1,6 @@
 "use client";
 
+import { istToday } from "@/lib/ist";
 import { useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { toast } from "sonner";
@@ -96,9 +97,9 @@ export default function CfClaimsClient({
   }
 
   function exportCsv() {
-    downloadCsv(`cf-claims-${new Date().toISOString().slice(0, 10)}.csv`,
+    downloadCsv(`cf-claims-${istToday()}.csv`,
       ["Claim no", "Date", "Type", "Location", "Against", "Product", "Batch", "Qty", "Claim value", "Status", "Reference", "Settled", "Description", "Note"],
-      shown.map((c) => [c.claim_no, c.created_at.slice(0, 10), c.claim_type, c.locations?.name, c.parties?.name, c.products?.name,
+      shown.map((c) => [c.claim_no, istToday(new Date(c.created_at)), c.claim_type, c.locations?.name, c.parties?.name, c.products?.name,
                         c.batch_register?.batch_number, c.qty, c.claim_value, c.status, c.settlement_ref, c.settled_amount,
                         c.description, c.settlement_note]));
   }

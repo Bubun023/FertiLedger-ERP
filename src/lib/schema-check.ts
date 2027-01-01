@@ -45,6 +45,7 @@ export const SCHEMA_PROBES: SchemaProbe[] = [
   { migration: "098", what: "Purchase analytics; supplier is a company or a wholesaler", table: "parties", column: "supplier_kind" },
   { migration: "099", what: "Farmer sales and credit notes, page by page", rpc: "rpt_farmer_sales" },
   { migration: "100", what: "Cancel & reissue and sales returns, page by page", rpc: "rpt_return_requests" },
+  { migration: "101", what: "Dates follow the Indian clock", rpc: "use_ist_dates" },   // users may not call it: "permission denied" = it is there
 ];
 
 export type ProbeStatus = "OK" | "MISSING" | "ERROR";

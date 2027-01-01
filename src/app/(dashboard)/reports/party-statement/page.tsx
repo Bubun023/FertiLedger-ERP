@@ -1,3 +1,4 @@
+import { istToday } from "@/lib/ist";
 import { getPartyOptions } from "@/actions/statements";
 import { fyStartOf } from "@/lib/statements";
 import LedgerReportClient from "../LedgerReportClient";
@@ -15,7 +16,7 @@ export default async function PartyStatementPage() {
       </div>
       <LedgerReportClient mode="party" options={parties.map((p) => ({ id: p.id, label: p.code ? `${p.name} (${p.code})` : p.name,
         sub: p.gstName ? `GST name: ${p.gstName}` : undefined }))}
-        defaultFrom={fyStartOf()} today={new Date().toISOString().slice(0, 10)} />
+        defaultFrom={fyStartOf()} today={istToday()} />
     </div>
   );
 }

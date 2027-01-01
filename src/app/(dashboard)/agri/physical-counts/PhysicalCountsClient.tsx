@@ -1,5 +1,6 @@
 "use client";
 
+import { istToday } from "@/lib/ist";
 import { useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { toast } from "sonner";
@@ -7,7 +8,7 @@ import { ClipboardList } from "lucide-react";
 import { cn, formatDate, formatDateTime } from "@/lib/utils";
 import { recordPhysicalCount, type PhysicalCount } from "@/actions/agri";
 
-const today = () => new Date().toISOString().slice(0, 10);
+const today = istToday;
 const q = (n: number) => Number(n).toLocaleString("en-IN", { maximumFractionDigits: 3 });
 
 export default function PhysicalCountsClient({

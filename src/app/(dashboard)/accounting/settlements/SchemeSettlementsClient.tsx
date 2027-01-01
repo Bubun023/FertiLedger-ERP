@@ -1,5 +1,6 @@
 "use client";
 
+import { istToday } from "@/lib/ist";
 import { useMemo, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { toast } from "sonner";
@@ -16,7 +17,7 @@ import {
 } from "@/lib/company-schemes";
 import type { SchemeBasis, SchemeType, SettlementMode } from "@/lib/company-schemes";
 
-const today = () => new Date().toISOString().slice(0, 10);
+const today = istToday;
 const num = (s: string) => (s.trim() === "" ? 0 : Number(s));
 
 type Props = {

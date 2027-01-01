@@ -1,3 +1,4 @@
+import { istToday, monthStart } from "./ist";
 // Shared constants/types for the agri dashboard and anomaly reports (Phase F, migration 063).
 // Kept out of the "use server" action file, which may only export async functions.
 
@@ -24,10 +25,10 @@ export const DUPLICATE_MATCH_LABEL: Record<string, string> = {
 
 export interface AnomalySettings { qty_per_acre: number; high_qty: number; frequent_count: number; frequent_days: number }
 
-/** First day of the current month and today, as ISO dates (local time). */
+/** First day of the current month and today (Indian date). */
 export function defaultPeriod(now = new Date()): { from: string; to: string } {
-  const iso = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
-  return { from: iso(new Date(now.getFullYear(), now.getMonth(), 1)), to: iso(now) };
+  const to = istToday(now);
+  return { from: monthStart(to), to };
 }
 
 export const isIsoDate = (s: unknown): s is string => typeof s === "string" && /^\d{4}-\d{2}-\d{2}$/.test(s) && !Number.isNaN(Date.parse(s));

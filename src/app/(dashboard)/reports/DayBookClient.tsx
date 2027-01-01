@@ -1,5 +1,6 @@
 'use client';
 
+import { istToday } from "@/lib/ist";
 import { useState, useTransition } from 'react';
 import type { DayBookRow } from '@/actions/reports';
 
@@ -35,12 +36,10 @@ function fmt(n: number) {
     : '—';
 }
 
-const today = new Date().toISOString().split('T')[0];
-
 export default function DayBookClient({ initialRows }: Props) {
   const [rows, setRows]         = useState<DayBookRow[]>(initialRows);
-  const [fromDate, setFromDate] = useState(today);
-  const [toDate, setToDate]     = useState(today);
+  const [fromDate, setFromDate] = useState(() => istToday());
+  const [toDate, setToDate]     = useState(() => istToday());
   const [docType, setDocType]   = useState('');
   const [isPending, startTransition] = useTransition();
 

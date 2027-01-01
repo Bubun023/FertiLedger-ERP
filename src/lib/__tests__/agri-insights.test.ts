@@ -4,8 +4,8 @@ import { csvCell } from "@/lib/csv-export";
 
 describe("agri insights helpers", () => {
   it("defaults to the first of the month until today, in local time", () => {
-    expect(defaultPeriod(new Date(2026, 11, 20, 23, 30))).toEqual({ from: "2026-12-01", to: "2026-12-20" });
-    expect(defaultPeriod(new Date(2027, 0, 1, 0, 5))).toEqual({ from: "2027-01-01", to: "2027-01-01" });
+    expect(defaultPeriod(new Date("2026-12-20T18:00:00Z"))).toEqual({ from: "2026-12-01", to: "2026-12-20" });
+    expect(defaultPeriod(new Date("2026-12-31T18:35:00Z"))).toEqual({ from: "2027-01-01", to: "2027-01-01" });
   });
 
   it("accepts only real ISO dates", () => {

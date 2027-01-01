@@ -1,5 +1,6 @@
 'use server';
 
+import { istToday } from "@/lib/ist";
 import { revalidatePath } from 'next/cache';
 import { createClient } from '@/lib/supabase/server';
 import { getUserContext, writeAuditLog } from '@/actions/context';
@@ -377,7 +378,7 @@ export async function importGstr2bJson(
         supplier_gstin:    sgstin,
         supplier_name:     sname,
         invoice_number:    inv.inum ?? '',
-        invoice_date:      inv.dt   ?? new Date().toISOString().slice(0,10),
+        invoice_date:      inv.dt   ?? istToday(),
         invoice_type:      'B2B',
         place_of_supply:   inv.pos  ?? '',
         irn:               inv.irn  ?? null,

@@ -1,5 +1,6 @@
 "use client";
 
+import { istToday, lastMonth } from "@/lib/ist";
 import { Fragment, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { toast } from "sonner";
@@ -12,13 +13,6 @@ import {
 } from "@/actions/cf-dispatch";
 
 const q = (n: number | null | undefined) => (n === null || n === undefined ? "—" : Number(n).toLocaleString("en-IN", { maximumFractionDigits: 3 }));
-const iso = (d: Date) => d.toISOString().slice(0, 10);
-function lastMonth() {
-  const now = new Date();
-  const from = new Date(Date.UTC(now.getFullYear(), now.getMonth() - 1, 1));
-  const to = new Date(Date.UTC(now.getFullYear(), now.getMonth(), 0));
-  return { from: iso(from), to: iso(to) };
-}
 type Draft = { productId: string; productName: string; uom: string; batchId: string | null; batchNumber: string | null; book: number; cf: string };
 
 export default function CfMonthlyClient({ statements, locations }: { statements: CfMonthlyStatement[]; locations: CfLocation[] }) {
@@ -119,7 +113,7 @@ export default function CfMonthlyClient({ statements, locations }: { statements:
             <input type="date" className="form-input w-full" value={periodFrom} onChange={(e) => setPeriodFrom(e.target.value)} />
           </label>
           <label className="text-xs text-ink-muted">Period to *
-            <input type="date" className="form-input w-full" value={periodTo} max={iso(new Date())} onChange={(e) => setPeriodTo(e.target.value)} />
+            <input type="date" className="form-input w-full" value={periodTo} max={istToday()} onChange={(e) => setPeriodTo(e.target.value)} />
           </label>
           <label className="text-xs text-ink-muted">Agent&apos;s statement ref *
             <input className="form-input w-full" maxLength={100} value={ref} onChange={(e) => setRef(e.target.value)} />

@@ -1,5 +1,6 @@
 "use server";
 
+import { addDays, istToday } from "@/lib/ist";
 import { createClient } from "@/lib/supabase/server";
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
@@ -152,7 +153,7 @@ export async function getPendingBySupplier(): Promise<PendingSupplier[]> {
 export async function getMatchCandidates(supplierId: string): Promise<MatchInvoice[]> {
   const supabase = createClient();
   const ctx = await getUserContext();
-  const since = new Date(Date.now() - 365 * 86400000).toISOString().slice(0, 10);
+  const since = addDays(istToday(), -365);
   const { data, error } = await supabase
     .from("purchase_invoices")
     .select(`id, invoice_number, invoice_date, supplier_invoice_no,

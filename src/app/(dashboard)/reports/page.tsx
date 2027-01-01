@@ -1,3 +1,4 @@
+import { fyStart, istToday } from "@/lib/ist";
 import { Suspense } from 'react';
 import ReportsTabShell from './ReportsTabShell';
 import {
@@ -11,17 +12,10 @@ import {
 export const metadata = { title: 'Reports | FertiLedger ERP' };
 export const dynamic = 'force-dynamic';
 
-const today      = new Date().toISOString().split('T')[0];
-const fyStart    = (() => {
-  const d = new Date();
-  const yr = d.getMonth() >= 3 ? d.getFullYear() : d.getFullYear() - 1;
-  return `${yr}-04`;
-})();
-const thisMonth  = today.slice(0, 7);
-
 export default async function ReportsPage() {
+  const today = istToday();
   const [plRows, arRows, apRows, stockRows, dayBookRows] = await Promise.all([
-    getPLReport({ fromMonth: fyStart, toMonth: thisMonth }),
+    getPLReport({ fromMonth: fyStart(today).slice(0, 7), toMonth: today.slice(0, 7) }),
     getAgeingReceivables(),
     getAgeingPayables(),
     getStockSummaryReport(),

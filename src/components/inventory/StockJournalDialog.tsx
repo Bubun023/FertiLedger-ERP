@@ -1,5 +1,6 @@
 "use client";
 
+import { istToday } from "@/lib/ist";
 import { useMemo, useState, useTransition } from "react";
 import { toast } from "sonner";
 import { X, Plus, Trash2, ArrowRightLeft } from "lucide-react";
@@ -24,7 +25,7 @@ export type JournalPrefill = {
   purchaseInvoiceId?: string;
 };
 
-const today = () => new Date().toISOString().slice(0, 10);
+const today = istToday;
 
 /**
  * Value-preserving stock journal: stock OUT of existing batches, stock IN of other products. The value that goes

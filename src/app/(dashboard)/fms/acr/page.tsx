@@ -1,3 +1,4 @@
+import { istToday } from "@/lib/ist";
 import type { Metadata } from "next";
 import { redirect } from "next/navigation";
 import { getUserContext } from "@/actions/context";
@@ -11,7 +12,7 @@ export default async function AcrPage({ searchParams }: { searchParams?: { seaso
   try { await getUserContext(); } catch { redirect("/login"); }
   const [seasons, limits, lookups] = await Promise.all([getAgriSeasons(), getAcrLimits(), getFormLookups(["products", "parties"])]);
   // default: the active season containing today, else the latest one
-  const today = new Date().toISOString().slice(0, 10);
+  const today = istToday();
   const current = seasons.find((s) => s.is_active && s.start_date <= today && s.end_date >= today) ?? seasons[0];
   const seasonId = seasons.some((s) => s.id === searchParams?.season) ? searchParams!.season! : current?.id;
   const retailerId = searchParams?.retailer ?? "";

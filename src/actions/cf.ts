@@ -1,5 +1,6 @@
 "use server";
 
+import { istToday } from "@/lib/ist";
 import { createClient } from "@/lib/supabase/server";
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
@@ -73,7 +74,7 @@ export async function recordCfConfirmation(input: CfConfirmInput) {
     p_confirmed_qty:    d.confirmedQty,
     p_confirmation_ref: d.reference || null,
     p_remarks:          d.remarks || null,
-    p_confirmed_on:     d.confirmedOn ?? new Date().toISOString().slice(0, 10),
+    p_confirmed_on:     d.confirmedOn ?? istToday(),
   });
   if (error) return { success: false as const, error: error.message };
 

@@ -1,5 +1,6 @@
 "use client";
 
+import { istToday } from "@/lib/ist";
 import { useMemo, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
@@ -30,7 +31,7 @@ export default function CounterSaleClient({ lookups, recent }: { lookups: FormLo
   // fertilizer goes to farmers through Farmer Sales (PoS), never on a counter memo
   const products = useMemo(() => lookups.products.filter((p) => p.category !== "FERTILIZER"), [lookups.products]);
   const onHand = (productId: string) => lookups.batches
-    .filter((b) => b.productId === productId && b.locationId === locationId && (!b.expiry || b.expiry >= new Date().toISOString().slice(0, 10)))
+    .filter((b) => b.productId === productId && b.locationId === locationId && (!b.expiry || b.expiry >= istToday()))
     .reduce((t, b) => t + b.qty, 0);
 
   const totals = useMemo(() => {

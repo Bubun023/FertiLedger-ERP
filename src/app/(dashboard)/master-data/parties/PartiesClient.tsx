@@ -3,6 +3,7 @@
 // Slide-over add/edit panel (what the party is, name, licences, address, phone, GST, credit; the rest under More details),
 // list with display names, LOA badges and area filters.
 
+import { istToday } from "@/lib/ist";
 import { useState, useEffect, useCallback, useMemo, useRef, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { useFormState, useFormStatus } from "react-dom";
@@ -51,7 +52,7 @@ function GstBadge({ status }: { status: string }) {
 }
 
 function LoaBadge({ loa }: { loa: PartyLoa }) {
-  const expired = loa.status === "EXPIRED" || (loa.valid_to != null && loa.valid_to < new Date().toISOString().slice(0, 10));
+  const expired = loa.status === "EXPIRED" || (loa.valid_to != null && loa.valid_to < istToday());
   const cls = expired ? "badge badge-red" : loa.verification_status === "VERIFIED" ? "badge badge-green" : "badge badge-gold";
   const title = `${LOA_LABEL[loa.licence_type] ?? loa.licence_type} licence, ${expired ? "expired" : (loa.verification_status ?? "UNVERIFIED").toLowerCase()}` +
     (loa.valid_to ? `, valid to ${loa.valid_to}` : "");

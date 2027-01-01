@@ -1,5 +1,6 @@
 "use client";
 
+import { istToday, monthStart } from "@/lib/ist";
 import { useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { toast } from "sonner";
@@ -15,8 +16,7 @@ const STATUS_BADGE: Record<ClaimStatus, string> = {
   FULLY_RECEIVED: "badge-success", REJECTED: "badge-danger", CANCELLED: "badge-gray",
 };
 const TYPE_LABEL: Record<string, string> = { NEEM_COATED_UREA: "Neem-coated urea", NBS_FERTILIZER: "NBS fertiliser", STATE_SUBSIDY: "State subsidy" };
-const today = () => new Date().toISOString().slice(0, 10);
-const monthStart = () => { const d = new Date(); return new Date(d.getFullYear(), d.getMonth(), 1).toISOString().slice(0, 10); };
+const today = istToday;
 
 type Props = { overview: SubsidyOverview; claims: SubsidyClaim[]; banks: BankAccountOption[] };
 
