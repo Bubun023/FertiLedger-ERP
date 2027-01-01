@@ -9,6 +9,8 @@ import { createFarmerSale, postFarmerSale } from "@/actions/farmer-sales";
 import { approveAcrOverride, checkAcr, type AcrStatus } from "@/actions/acr";
 import { formatCurrency, formatDate, cn } from "@/lib/utils";
 import type { FormLookups } from "@/actions/lookups";
+import type { FoundFarmer } from "@/actions/farmers";
+import FarmerPicker from "@/components/forms/FarmerPicker";
 import LookupSelect, { locationOptions, productOptions } from "@/components/forms/LookupSelect";
 import { useDraftsOnly } from "@/components/layout/StaffRole";
 import { EntryNote } from "@/components/entries/useEntryEdit";
@@ -50,7 +52,8 @@ export default function FarmerSalesClient({ list, lookups }: { list: FarmerSaleL
   const [subsidyPerUnit, setSubsidyPerUnit] = useState("0");
   const [gstRate, setGstRate] = useState("0");
   const [hsn, setHsn] = useState("");
-  const [farmerId, setFarmerId] = useState("");
+  const [farmer, setFarmer] = useState<FoundFarmer | null>(null);
+  const farmerId = farmer?.id;
   const [productId, setProductId] = useState("");
   const [saleDate, setSaleDate] = useState(istToday());
   const [acr, setAcr] = useState<AcrStatus | null>(null);
@@ -63,8 +66,6 @@ export default function FarmerSalesClient({ list, lookups }: { list: FarmerSaleL
     }, 300);
     return () => { live = false; clearTimeout(t); };
   }, [farmerId, productId, saleDate, qty]);
-  const farmerOpts = useMemo(() => lookups.farmers.map((f) => ({ value: f.id, label: f.name,
-    hint: [f.code, f.village, f.phone ? `…${f.phone.slice(-4)}` : null].filter(Boolean).join(" · ") })), [lookups.farmers]);
   const pickProduct = (id: string) => {
     setProductId(id);
     const p = lookups.products.find((x) => x.id === id);
@@ -123,7 +124,7 @@ export default function FarmerSalesClient({ list, lookups }: { list: FarmerSaleL
         toast.success(`Farmer sale ${res.saleNumber} recorded.`);
         setShowPanel(false);
         setQty(""); setSellingPrice(""); setSubsidyPerUnit("0"); setGstRate("0"); setHsn(""); setCashReceived("0");
-        setFarmerId(""); setProductId(""); setAcr(null);
+        setFarmer(null); setProductId(""); setAcr(null);
         router.refresh();
       } else toast.error(res.error ?? Object.values(res.fieldErrors ?? {}).flat()[0] ?? "Failed to record sale.");
     });
@@ -235,9 +236,9 @@ export default function FarmerSalesClient({ list, lookups }: { list: FarmerSaleL
               </div>
 
               <div className="grid grid-cols-2 gap-4">
-                <div>
+                <div className="col-span-2">
                   <label className="form-label">Farmer *</label>
-                  <LookupSelect name="farmer_id" required value={farmerId} onChange={setFarmerId} options={farmerOpts} placeholder="Choose farmer…" />
+                  <FarmerPicker name="farmer_id" required value={farmer} onChange={setFarmer} />
                 </div>
                 <div>
                   <label className="form-label">Product *</label>

@@ -10,7 +10,7 @@ import FarmerSalesClient from "./FarmerSalesClient";
 
 export const metadata: Metadata = { title: "Farmer Sales — Sales" };
 
-const load = (params: RawFilters) => Promise.all([getFarmerSales(params), getFormLookups(["farmers", "locations", "products"])]);
+const load = (params: RawFilters) => Promise.all([getFarmerSales(params), getFormLookups(["locations", "products"])]);
 
 export default async function FarmerSalesPage({ searchParams = {} }: { searchParams?: RawFilters }) {
   try { await getUserContext(); } catch { redirect("/login"); }

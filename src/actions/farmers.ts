@@ -318,6 +318,16 @@ export async function getFarmerList(raw: RawFilters = {}): Promise<FarmerList> {
   return readFarmers(farmerFilters(raw), VOUCHER_PAGE_SIZE);
 }
 
+/** What the farmer box shows; `phone` = the last 4 digits. */
+export interface FoundFarmer { id: string; name: string; code: string | null; father: string | null; village: string | null; phone: string | null }
+/** Active farmers for the search box of a form: the first 20 that match, and how many there are. */
+export async function findFarmers(search = ""): Promise<{ rows: FoundFarmer[]; total: number }> {
+  await getUserContext();
+  const { rows, total } = await readFarmers(farmerFilters({ q: search }), 20);
+  return { total, rows: rows.map((f) => ({ id: f.id, name: [f.first_name, f.last_name].filter(Boolean).join(" "), code: f.farmer_code, father: f.father_spouse_name,
+                                           village: f.village, phone: f.phone?.slice(-4) ?? null })) };
+}
+
 /** Every farmer. For a screen use getFarmerList. */
 export async function getFarmers(includeArchived = false) {
   try {

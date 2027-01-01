@@ -2,7 +2,7 @@
 import { beforeAll, describe, expect, it } from "vitest";
 import { signInAs, actAs } from "@/test/int/session";
 import { admin, tag, tenantId } from "@/test/int/helpers";
-import { exportFarmers, getFarmerList, getFarmers, getKycRights, setKycSettings } from "@/actions/farmers";
+import { exportFarmers, findFarmers, getFarmerList, getFarmers, getKycRights, setKycSettings } from "@/actions/farmers";
 
 const N = 53;
 const first = `Pager${tag}%_`;
@@ -38,6 +38,13 @@ describe("farmers, page by page", () => {
     const r = await getFarmerList({ q: `linkshop ${tag}` });
     expect(r.rows).toMatchObject([{ last_name: "01", linked_retailer_ok: true }]);
     expect(r.rows[0].linked_retailer_name).toContain(`Linkshop ${tag}`);
+  });
+  it("the search box of a form: 20 at a time, active farmers only, last 4 digits of the phone", async () => {
+    const r = await findFarmers(first);
+    expect([r.total, r.rows.length]).toEqual([52, 20]);
+    expect((await findFarmers(`${first} 51`)).rows).toMatchObject([{ name: `${first} 51`, village: "Seaside", phone: null }]);
+    expect((await findFarmers(`PG${tag}-52`)).total).toBe(0);
+    expect((await findFarmers()).rows.every((f) => !f.phone || f.phone.length === 4)).toBe(true);
   });
   it("a row is the same as in the full list", async () => {
     const full = new Map(((await getFarmers()) as unknown as { id: string }[]).map((f) => [f.id, f]));
