@@ -187,9 +187,20 @@ SELECT t_txt('the active farmer keeps theirs', reveal_farmer_kyc(:F2, 'AADHAAR',
 SELECT set_config('request.jwt.claim.sub', :US, false);
 SELECT t_fails('sales cannot run retention', 'SELECT * FROM run_kyc_retention(true)', 'Super Admin or Branch Admin');
 
+-- ── 7b. the list, page by page (104) ──
+SELECT t_eq('the list has the company''s active farmers', (rpt_farmers()->>'total')::numeric, (SELECT count(*) FROM farmers WHERE is_active));
+SELECT t_txt('words in any order, any field', rpt_farmers(p_q => ' shirur  PATIL 90000 ')->'rows'->0->>'id', :F1);
+SELECT t_eq('every word must be found', (rpt_farmers(p_q => 'patil jadhav')->>'total')::numeric, 0);
+SELECT t_eq('a page after the last one is the last one', (rpt_farmers(p_page => 99, p_size => 1)->>'page')::numeric, (rpt_farmers()->>'total')::numeric);
+SELECT t_eq('counts stay while one KYC status is chosen', (SELECT sum(v::int) FROM jsonb_each_text(rpt_farmers(p_kyc => 'VERIFIED')->'counts') c(k, v)), (rpt_farmers()->>'total')::numeric);
+SELECT t_eq('no encrypted number or fingerprint in the rows', (SELECT count(*) FROM jsonb_array_elements(rpt_farmers()->'rows') r, jsonb_object_keys(r) k
+  WHERE k ~ 'encrypted|hash' OR k = 'aadhaar_number'), 0);
+SELECT t_eq('nothing archived', (rpt_farmers(p_archived => true)->>'total')::numeric, 0);
+
 -- ── 8. another company ──
 SELECT set_config('request.jwt.claim.sub', :U2, false);
 SELECT t_eq('other tenant sees no farmers', (SELECT count(*) FROM farmers), 0);
+SELECT t_eq('nor in the list', (rpt_farmers()->>'all')::numeric, 0);
 SELECT t_eq('other tenant sees no consents', (SELECT count(*) FROM farmer_consents), 0);
 SELECT t_eq('other tenant sees no access log', (SELECT count(*) FROM kyc_access_log), 0);
 SELECT t_fails('other tenant cannot reveal', format('SELECT reveal_farmer_kyc(%L, ''AADHAAR'', ''Subsidy claim query'')', :F2), 'Farmer not found');

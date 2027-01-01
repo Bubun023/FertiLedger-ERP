@@ -8,6 +8,8 @@
 import { createClient } from "@/lib/supabase/server";
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
+import { farmerFilters, type FarmerFilters, type FarmerList, type FarmerRecord } from "@/lib/farmer-list";
+import { VOUCHER_PAGE_SIZE, type RawFilters } from "@/lib/voucher-list";
 import { dbErrorMessage } from "@/lib/db-error";
 import { istToday } from "@/lib/daily-work";
 import { getUserContext, writeAuditLog } from "./context";
@@ -301,6 +303,22 @@ const FARMER_COLUMNS = [
   "is_active", "created_at",
 ].join(",");
 
+async function readFarmers(f: FarmerFilters, size: number): Promise<FarmerList> {
+  const { data, error } = await createClient().rpc("rpt_farmers", {
+    p_archived: f.archived, p_kyc: f.kyc === "ALL" ? null : f.kyc, p_district: f.district || null, p_q: f.q || null, p_page: f.page, p_size: size,
+  });
+  if (error) throw new Error(dbErrorMessage(error, "Could not load the farmers."));
+  const { page, ...list } = data as Omit<FarmerList, "filters"> & { page: number };
+  return { ...list, filters: { ...f, page } };
+}
+
+/** One page of the Farmers list (migration 104). */
+export async function getFarmerList(raw: RawFilters = {}): Promise<FarmerList> {
+  await getUserContext();
+  return readFarmers(farmerFilters(raw), VOUCHER_PAGE_SIZE);
+}
+
+/** Every farmer. For a screen use getFarmerList. */
 export async function getFarmers(includeArchived = false) {
   try {
     const supabase = createClient();
@@ -422,13 +440,17 @@ export async function withdrawFarmerConsent(consentId: string, reason: string): 
 }
 
 // ─── Export (gated + logged) ──────────────────────────────────
-export async function authoriseFarmerExport(rows: number, purpose: string): Promise<Result> {
+/** Every farmer that matches the filters, identity numbers masked. Refused unless bulk export is switched on; logged with the purpose. */
+export async function exportFarmers(raw: RawFilters, purpose: string): Promise<Result<{ rows: FarmerRecord[] }>> {
   try {
     await getUserContext();
-    const supabase = createClient();
-    const { error } = await supabase.rpc("log_kyc_export", { p_rows: rows, p_purpose: purpose });
+    const f = farmerFilters(raw), size = 1000;
+    const first = await readFarmers({ ...f, page: 1 }, size);
+    const { error } = await createClient().rpc("log_kyc_export", { p_rows: first.total, p_purpose: purpose });
     if (error) throw new Error(error.message);
-    return { success: true };
+    const rows = [...first.rows];
+    for (let page = 2; rows.length < first.total && page <= Math.ceil(first.total / size); page++) rows.push(...(await readFarmers({ ...f, page }, size)).rows);
+    return { success: true, rows };
   } catch (e) { return fail(e, "Export refused."); }
 }
 

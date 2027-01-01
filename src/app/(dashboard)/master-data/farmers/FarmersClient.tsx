@@ -11,33 +11,25 @@ import { istToday } from "@/lib/daily-work";
 import { Plus, Search, X, Sprout, Eye, ShieldCheck, Lock, Download, FileText } from "lucide-react";
 import {
   addFarmer, updateFarmer,  revealFarmerKyc, getFarmerConsents, recordFarmerConsent, withdrawFarmerConsent,
-  authoriseFarmerExport, type FarmerConsent, type FarmerFormState, type KycRights,
+  exportFarmers, type FarmerConsent, type FarmerFormState, type KycRights,
 } from "@/actions/farmers";
 import { maskAadhaar, formatDate } from "@/lib/utils";
 import { downloadCsv } from "@/lib/csv-export";
+import { FARMER_KYC, farmerQuery, type FarmerFilters, type FarmerList, type FarmerRecord } from "@/lib/farmer-list";
+import { VOUCHER_PAGE_SIZE } from "@/lib/voucher-list";
+import { useListFilters } from "@/components/lists/useListFilters";
+import ListPager from "@/components/lists/ListPager";
 import FarmerDocumentsPanel from "./FarmerDocumentsPanel";
 import { MasterActions } from "@/components/entries/EntryActions";
 import ArchivedToggle from "@/components/entries/ArchivedToggle";
 import type { EntryRight } from "@/lib/entries";
 
 // ─── Types ─────────────────────────────────────────────────────
-export type Farmer = {
-  id: string; farmer_code: string; first_name: string; last_name: string | null; father_spouse_name: string | null;
-  phone: string | null; alt_phone: string | null; village: string | null; gram_panchayat: string | null; block_name: string | null;
-  district: string | null; state: string | null; pin: string | null; farmer_registration_no: string | null; land_category: string;
-  cultivated_area_acres: number | null; primary_crop: string | null; primary_season: string | null; land_record_ref: string | null;
-  kisan_credit_card_ref: string | null; fpo_membership_no: string | null; preferred_retailer_id: string | null;
-  post_office: string | null; police_station: string | null; farmer_type: "INDEPENDENT" | "LINKED"; linked_retailer_id: string | null;
-  aadhaar_last4: string | null; aadhaar_ref: string | null; has_full_aadhaar: boolean; pan_masked: string | null; has_full_pan: boolean;
-  kyc_status: string; consent_date: string | null; consent_mode: string | null; kyc_purged_at: string | null;
-  is_active: boolean; created_at: string;
-};
+type Farmer = FarmerRecord;
 
 interface Props {
   right: EntryRight;
-  /** the list shows what was archived */
-  archived: boolean;
-  initialData: Farmer[];
+  list: FarmerList;
   rights: KycRights;
   /** active customers without an LOA: the only parties a farmer can be linked to */
   retailers: { id: string; name: string }[];
@@ -48,10 +40,11 @@ const CONSENT_PURPOSE: Record<string, string> = {
 };
 const MODE_LABEL: Record<string, string> = { WRITTEN: "Written", DIGITAL: "Digital (eSign / OTP)", THUMB_IMPRESSION: "Thumb impression", VERBAL: "Verbal" };
 
+const KYC_LABEL: Record<string, string> = { NOT_COLLECTED: "Not Collected", PARTIAL: "Partial", COMPLETE: "Complete", VERIFIED: "Verified" };
+
 function KycBadge({ status }: { status: string }) {
   const map: Record<string, string> = { NOT_COLLECTED: "badge badge-red", PARTIAL: "badge badge-gold", COMPLETE: "badge badge-memo", VERIFIED: "badge badge-green" };
-  const labels: Record<string, string> = { NOT_COLLECTED: "Not Collected", PARTIAL: "Partial", COMPLETE: "Complete", VERIFIED: "Verified" };
-  return <span className={map[status] ?? "badge badge-gray"}>{labels[status] ?? status}</span>;
+  return <span className={map[status] ?? "badge badge-gray"}>{KYC_LABEL[status] ?? status}</span>;
 }
 
 function LandBadge({ cat }: { cat: string }) {
@@ -351,8 +344,10 @@ function ConsentsPanel({ farmer, canEdit, onClose }: { farmer: Farmer; canEdit: 
 }
 
 // ─── Main Client Component ─────────────────────────────────────
-export default function FarmersClient({ initialData, rights, retailers, right, archived }: Props) {
-  const [search, setSearch] = useState("");
+export default function FarmersClient({ list, rights, retailers, right }: Props) {
+  const f = list.filters;
+  const { search, setSearch, loading, go } = useListFilters<FarmerFilters>(f, (x) => `/master-data/farmers${farmerQuery(x)}`);
+  const filtering = !!(f.q || f.district || f.kyc !== "ALL");
   const [isOpen, setIsOpen] = useState(false);
   const [editItem, setEditItem] = useState<Farmer | null>(null);
   const [consentsFor, setConsentsFor] = useState<Farmer | null>(null);
@@ -381,25 +376,16 @@ export default function FarmersClient({ initialData, rights, retailers, right, a
     });
   }
 
-  const retailerName = new Map(retailers.map((r) => [r.id, r.name]));
-  const filtered = initialData.filter(
-    (f) =>
-      `${f.first_name} ${f.last_name ?? ""}`.toLowerCase().includes(search.toLowerCase()) ||
-      f.farmer_code.toLowerCase().includes(search.toLowerCase()) ||
-      (f.phone ?? "").includes(search) ||
-      (f.village ?? "").toLowerCase().includes(search.toLowerCase())
-  );
-
   function exportCsv() {
-    const purpose = window.prompt(`Export ${filtered.length} farmer records (identity numbers stay masked). This is logged.\nPurpose (at least 10 characters):`);
+    const purpose = window.prompt(`Export ${list.total.toLocaleString("en-IN")} farmer records (identity numbers stay masked). This is logged.\nPurpose (at least 10 characters):`);
     if (!purpose) return;
     start(async () => {
-      const res = await authoriseFarmerExport(filtered.length, purpose);
+      const res = await exportFarmers(Object.fromEntries(new URLSearchParams(farmerQuery(f))), purpose);
       if (!res.success) { toast.error(res.error); return; }
       downloadCsv(`farmers-${istToday()}.csv`,
         ["Code", "First name", "Last name", "Father / spouse", "Mobile", "Village", "PO", "PS", "Gram Panchayat", "Block", "District", "State", "PIN",
          "Land category", "Area (acres)", "Crop", "Season", "Registration no", "Aadhaar (masked)", "PAN (masked)", "KYC status"],
-        filtered.map((f) => [f.farmer_code, f.first_name, f.last_name, f.father_spouse_name, f.phone, f.village, f.post_office, f.police_station, f.gram_panchayat, f.block_name,
+        res.rows.map((f) => [f.farmer_code, f.first_name, f.last_name, f.father_spouse_name, f.phone, f.village, f.post_office, f.police_station, f.gram_panchayat, f.block_name,
           f.district, f.state, f.pin, f.land_category, f.cultivated_area_acres, f.primary_crop, f.primary_season, f.farmer_registration_no,
           f.aadhaar_last4 ? maskAadhaar(f.aadhaar_last4) : "", f.pan_masked ?? "", f.kyc_status]));
     });
@@ -422,20 +408,30 @@ export default function FarmersClient({ initialData, rights, retailers, right, a
         </div>
       </div>
 
-      <ArchivedToggle archived={archived} />
+      <ArchivedToggle archived={f.archived} />
 
-      <div className="relative max-w-md">
-        <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-ink-muted" />
-        <input type="text" value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Search by name, code, phone or village…"
-          className="w-full pl-9 pr-4 py-2 bg-white border border-surface-border rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-leaf-500/20 focus:border-leaf-500 placeholder:text-ink-faint shadow-sm"
-          aria-label="Search farmers" />
+      <div className="flex flex-wrap items-center gap-3">
+        <div className="relative w-full max-w-md">
+          <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-ink-muted" />
+          <input type="text" value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Search by name, code, phone, village, retailer…"
+            className="w-full pl-9 pr-4 py-2 bg-white border border-surface-border rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-leaf-500/20 focus:border-leaf-500 placeholder:text-ink-faint shadow-sm"
+            aria-label="Search farmers" />
+        </div>
+        <select value={f.district} onChange={(e) => go({ district: e.target.value })} className="input w-48" aria-label="Filter by district">
+          <option value="">All districts</option>
+          {list.districts.map((d) => <option key={d} value={d}>{d}</option>)}
+        </select>
+        <select value={f.kyc} onChange={(e) => go({ kyc: e.target.value as FarmerFilters["kyc"] })} className="input w-52" aria-label="Filter by KYC">
+          <option value="ALL">Any KYC status</option>
+          {FARMER_KYC.map((k) => <option key={k} value={k}>{KYC_LABEL[k]} ({(list.counts[k] ?? 0).toLocaleString("en-IN")})</option>)}
+        </select>
       </div>
 
       {consentsFor && <ConsentsPanel farmer={consentsFor} canEdit={rights.can_update || rights.can_create} onClose={() => setConsentsFor(null)} />}
       {docsFor && <FarmerDocumentsPanel key={docsFor.id} farmer={docsFor} rights={rights} onClose={() => setDocsFor(null)} />}
 
       <div className="card overflow-hidden">
-        <div className="overflow-x-auto">
+        <div className={`overflow-x-auto transition-opacity ${loading ? "opacity-50" : ""}`} aria-busy={loading}>
           <table className="data-table">
             <thead>
               <tr>
@@ -444,23 +440,23 @@ export default function FarmersClient({ initialData, rights, retailers, right, a
               </tr>
             </thead>
             <tbody>
-              {filtered.length === 0 ? (
+              {list.rows.length === 0 ? (
                 <tr>
                   <td colSpan={9} className="py-16 text-center">
                     <Sprout className="mx-auto mb-3 h-10 w-10 text-ink-faint" />
-                    <p className="text-sm font-medium text-ink">{search ? "No farmers match your search" : archived ? "Nothing is archived" : "No farmers registered yet"}</p>
-                    {!search && !archived && rights.can_create && <button onClick={openAdd} className="mt-3 text-xs text-leaf-600 hover:underline">Add your first farmer</button>}
+                    <p className="text-sm font-medium text-ink">{filtering ? "No farmers match your filters" : f.archived ? "Nothing is archived" : "No farmers registered yet"}</p>
+                    {!filtering && !f.archived && rights.can_create && <button onClick={openAdd} className="mt-3 text-xs text-leaf-600 hover:underline">Add your first farmer</button>}
                   </td>
                 </tr>
               ) : (
-                filtered.map((f) => (
+                list.rows.map((f) => (
                   <tr key={f.id}>
                     <td className="font-mono text-xs text-ink-muted">{f.farmer_code}</td>
                     <td><div className="font-medium text-ink">{f.first_name} {f.last_name ?? ""}</div>
                       {f.father_spouse_name && <div className="text-xs text-ink-muted">c/o {f.father_spouse_name}</div>}
                       {f.farmer_type === "LINKED" && (
                         <div className="text-xs text-ink-muted"><span className="badge badge-gold">Linked</span>{" "}
-                          {(f.linked_retailer_id && retailerName.get(f.linked_retailer_id)) ?? "retailer (now LOA / inactive)"}</div>
+                          {f.linked_retailer_name ?? "retailer"}{!f.linked_retailer_ok && " (now LOA / inactive)"}</div>
                       )}</td>
                     <td className="text-ink-muted">{f.phone ?? "—"}</td>
                     <td><div className="text-sm text-ink">{f.village ?? "—"}</div>
@@ -510,9 +506,8 @@ export default function FarmersClient({ initialData, rights, retailers, right, a
             </tbody>
           </table>
         </div>
-        {filtered.length > 0 && (
-          <div className="border-t border-surface-border px-4 py-3 text-xs text-ink-muted">{filtered.length} of {initialData.length} farmers</div>
-        )}
+        <ListPager page={f.page} size={VOUCHER_PAGE_SIZE} shown={list.rows.length} total={list.total} loading={loading} onPage={(page) => go({ page })} byName
+                   noun={filtering ? `matching farmers (${list.all.toLocaleString("en-IN")} in all)` : "farmers"} />
       </div>
 
       <FarmerSlideOver isOpen={isOpen} editItem={editItem} retailers={retailers} onClose={closePanel} />
