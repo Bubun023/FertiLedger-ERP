@@ -5,7 +5,7 @@ import type { Metadata } from "next";
 import { redirect } from "next/navigation";
 import { getUserContext } from "@/actions/context";
 import { getFarmers, getKycRights, type KycRights } from "@/actions/farmers";
-import { getParties } from "@/actions/parties";
+import { getPartyNames } from "@/actions/parties";
 import LoadError from "@/components/LoadError";
 import FarmersClient, { type Farmer } from "./FarmersClient";
 import { getMyEntryRights } from "@/actions/entries";
@@ -22,9 +22,9 @@ export default async function FarmersPage({ searchParams }: { searchParams: { ar
     redirect("/login");
   }
 
-  let loaded: [Awaited<ReturnType<typeof getFarmers>>, KycRights, Awaited<ReturnType<typeof getParties>>, Awaited<ReturnType<typeof getMyEntryRights>>];
+  let loaded: [Awaited<ReturnType<typeof getFarmers>>, KycRights, Awaited<ReturnType<typeof getPartyNames>>, Awaited<ReturnType<typeof getMyEntryRights>>];
   try {
-    loaded = await Promise.all([getFarmers(archived), getKycRights().catch(() => NO_RIGHTS), getParties(), getMyEntryRights()]);
+    loaded = await Promise.all([getFarmers(archived), getKycRights().catch(() => NO_RIGHTS), getPartyNames(), getMyEntryRights()]);
   } catch (e) {
     return <LoadError title="Farmers" message={e instanceof Error ? e.message : "Please try again."} />;
   }

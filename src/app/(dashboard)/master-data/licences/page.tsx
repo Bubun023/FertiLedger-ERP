@@ -5,7 +5,7 @@ import type { Metadata } from "next";
 import { redirect } from "next/navigation";
 import { getUserContext } from "@/actions/context";
 import { getLicences } from "@/actions/licences";
-import { getParties } from "@/actions/parties";
+import { getPartyNames } from "@/actions/parties";
 import { getLocations } from "@/actions/locations";
 import LoadError from "@/components/LoadError";
 import { getMyEntryRights } from "@/actions/entries";
@@ -21,9 +21,9 @@ export default async function LicencesPage({ searchParams }: { searchParams: { a
     redirect("/login");
   }
 
-  let data: [Awaited<ReturnType<typeof getLicences>>, Awaited<ReturnType<typeof getParties>>, Awaited<ReturnType<typeof getLocations>>, Awaited<ReturnType<typeof getMyEntryRights>>];
+  let data: [Awaited<ReturnType<typeof getLicences>>, Awaited<ReturnType<typeof getPartyNames>>, Awaited<ReturnType<typeof getLocations>>, Awaited<ReturnType<typeof getMyEntryRights>>];
   try {
-    data = await Promise.all([getLicences(archived), getParties(), getLocations(), getMyEntryRights()]);
+    data = await Promise.all([getLicences(archived), getPartyNames(), getLocations(), getMyEntryRights()]);
   } catch (e) {
     return <LoadError title="Licences" message={e instanceof Error ? e.message : "Please try again."} />;
   }
@@ -31,7 +31,7 @@ export default async function LicencesPage({ searchParams }: { searchParams: { a
   return (
     <LicencesClient
       initialData={items}
-      parties={parties.map((p) => ({ id: p.id as string, name: ((p.display_name ?? p.name) as string) }))}
+      parties={parties.map((p) => ({ id: p.id, name: p.display_name ?? p.name }))}
       locations={locations.map((l) => ({ id: l.id as string, name: l.name as string }))}
       right={rights.licences}
       archived={archived}

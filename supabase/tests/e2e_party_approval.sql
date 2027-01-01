@@ -184,4 +184,22 @@ SELECT set_config('request.jwt.claim.sub', :U, false);
 SELECT t_txt('same PAN is pointed out', (SELECT array_to_string(issues, ', ') FROM rpt_party_approvals() WHERE party_id = :PC),
              'possible duplicate of ASHOKE DHARA(KRISHI BHANDAR NEW) - 484284 (same PAN)');
 RESET ROLE;
+
+-- ── 6. the list, page by page (103) ──
+SET ROLE authenticated;
+SELECT set_config('request.jwt.claim.sub', :U, false);
+SELECT t_eq('only the company''s own parties', (rpt_parties()->>'total')::numeric, (SELECT count(*) FROM parties WHERE tenant_id = :T AND is_active));
+SELECT t_eq('another company''s party is not found', (rpt_parties(p_q => 'elsewhere')->>'total')::numeric, 0);
+SELECT t_txt('words in any order, any field', rpt_parties(p_q => '  DHARA  krishi 484284 ')->'rows'->0->>'id', :PA);
+SELECT t_txt('by LOA number', rpt_parties(p_q => 'f05189')->'rows'->0->>'id', :PA);
+SELECT t_eq('with its LOA in the row', jsonb_array_length(rpt_parties(p_q => 'f05189')->'rows'->0->'loas'), 1);
+SELECT t_txt('waiting: the ids to approve together', rpt_parties(p_approval => 'PENDING')->>'waiting', jsonb_build_array(:PC)::text);
+SELECT t_txt('and what is missing', rpt_parties(p_approval => 'PENDING')->'rows'->0->>'issues', (SELECT to_jsonb(issues)::text FROM rpt_party_approvals(ARRAY[:PC::uuid])));
+SELECT t_eq('only the parties asked for', (SELECT count(*) FROM rpt_party_approvals(ARRAY[:PA::uuid])), 0);
+SELECT t_eq('counts stay while one approval is chosen', (rpt_parties(p_approval => 'PENDING')->'counts'->>'REJECTED')::numeric, 1);
+SELECT t_eq('district', (rpt_parties(p_district => 'Kolkata', p_q => 'another')->>'total')::numeric, 1);
+SELECT t_eq('a page after the last one is the last one', (rpt_parties(p_page => 99, p_size => 1)->>'page')::numeric, (rpt_parties()->>'total')::numeric);
+SELECT t_eq('pages do not overlap', (SELECT count(DISTINCT rpt_parties(p_page => g, p_size => 1)->'rows'->0->>'id') FROM generate_series(1, (rpt_parties()->>'total')::int) g), (rpt_parties()->>'total')::numeric);
+SELECT t_eq('nothing archived', (rpt_parties(p_archived => true)->>'total')::numeric, 0);
+RESET ROLE;
 \echo 'party approval: all checks passed'

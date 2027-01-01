@@ -1,6 +1,6 @@
 import type { Metadata } from "next";
 import { getCfClaims, getCfLocations, type CfClaim, type CfLocation } from "@/actions/cf-dispatch";
-import { getParties } from "@/actions/parties";
+import { getPartyNames } from "@/actions/parties";
 import { getProducts } from "@/actions/products";
 import { getMyEntryRights } from "@/actions/entries";
 import { NO_RIGHT, type EntryRight } from "@/lib/entries";
@@ -17,11 +17,11 @@ export default async function CfClaimsPage() {
   let right: EntryRight = NO_RIGHT;
   let error: string | null = null;
   try {
-    const [c, l, pa, pr, rights] = await Promise.all([getCfClaims(), getCfLocations(), getParties(), getProducts(), getMyEntryRights()]);
+    const [c, l, pa, pr, rights] = await Promise.all([getCfClaims(), getCfLocations(), getPartyNames(), getProducts(), getMyEntryRights()]);
     right = rights.cf_claims;
     claims = c;
     locations = l;
-    parties = (pa as { id: string; name: string; party_type: string }[]).map((x) => ({ id: x.id, name: x.name, party_type: x.party_type }));
+    parties = pa.map((x) => ({ id: x.id, name: x.name, party_type: x.party_type }));
     products = (pr as { id: string; name: string }[]).map((x) => ({ id: x.id, name: x.name }));
   } catch (e) {
     error = e instanceof Error ? e.message : "Could not load claims.";

@@ -4,7 +4,7 @@
 // list with display names, LOA badges and area filters.
 
 import { istToday } from "@/lib/ist";
-import { useState, useEffect, useCallback, useMemo, useRef, useTransition } from "react";
+import { useState, useEffect, useCallback, useRef, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { useFormState, useFormStatus } from "react-dom";
 import { toast } from "sonner";
@@ -20,9 +20,13 @@ import {
 } from "@/actions/parties";
 import { formatCurrency } from "@/lib/utils";
 import {
-  BUYER_KINDS, LOA_LABEL, LOA_SLOTS, fmsIdText, fmsIdsOf, inSlot, matchesSearch, panFromGstin, partyDisplayName, partyGstName, partyRoles,
-  partySearchText, type LoaSlot,
+  BUYER_KINDS, LOA_LABEL, LOA_SLOTS, fmsIdText, fmsIdsOf, inSlot, panFromGstin, partyDisplayName, partyGstName, partyRoles,
+  type LoaSlot,
 } from "@/lib/party-master";
+import { partyAreas, partyQuery, type PartyFilters, type PartyList } from "@/lib/party-list";
+import { VOUCHER_PAGE_SIZE } from "@/lib/voucher-list";
+import { useListFilters } from "@/components/lists/useListFilters";
+import ListPager from "@/components/lists/ListPager";
 import PartyFilePanel from "./PartyFilePanel";
 import { MasterActions } from "@/components/entries/EntryActions";
 import ArchivedToggle from "@/components/entries/ArchivedToggle";
@@ -32,9 +36,7 @@ type Party = PartyRecord;
 
 interface Props {
   right: EntryRight;
-  /** the list shows what was archived */
-  archived: boolean;
-  initialData: Party[];
+  list: PartyList;
   canVerify: boolean;
 }
 
@@ -551,12 +553,12 @@ function PartySlideOver({ isOpen, editItem, onClose, canVerify }: {
 }
 
 // ─── Main Client Component ─────────────────────────────────────
-export default function PartiesClient({ initialData, canVerify, right, archived }: Props) {
+export default function PartiesClient({ list, canVerify, right }: Props) {
   const router = useRouter();
-  const [search, setSearch] = useState("");
-  const [district, setDistrict] = useState("");
-  const [subDivision, setSubDivision] = useState("");
-  const [approval, setApproval] = useState("");
+  const f = list.filters;
+  const { search, setSearch, loading, go } = useListFilters<PartyFilters>(f, (x) => `/master-data/parties${partyQuery(x)}`);
+  const { districts, subs } = partyAreas(list.areas, f.district);
+  const filtering = !!(f.q || f.district || f.sub || f.approval !== "ALL");
   const [fileOf, setFileOf] = useState<Party | null>(null);
   const [busy, startTransition] = useTransition();
   const [isOpen, setIsOpen] = useState(false);
@@ -568,27 +570,30 @@ export default function PartiesClient({ initialData, canVerify, right, archived 
   const closePanel = useCallback(() => setIsOpen(false), []);
 
   // complete parties are approved straight away; for the others a note is asked for and they are tried once more
-  const handleApprove = (rows: Party[]) => startTransition(async () => {
-    let approved = 0;
-    let left = rows;
-    const complete = rows.filter((p) => p.issues.length === 0);
-    if (complete.length) {
-      const r = await approveParties(complete.map((p) => p.id), "");
-      if (!r.success) { toast.error(r.error); return; }
-      approved = r.approved;
-      left = rows.filter((p) => p.issues.length > 0);
-    }
-    if (left.length) {
-      const what = left.length === 1 ? `${left[0].display_name ?? left[0].name}: ${left[0].issues.join(", ")}` : `${left.length} parties have details missing or a possible duplicate`;
-      const note = window.prompt(`${what}.\nTo approve anyway, write why (at least 10 characters):`)?.trim();
-      if (note) {
-        const r = await approveParties(left.map((p) => p.id), note);
-        if (!r.success) toast.error(r.error); else approved += r.approved;
+  const handleApprove = (ids: string[]) => {
+    if (ids.length > list.rows.length && !window.confirm(`Approve all ${ids.length.toLocaleString("en-IN")} parties that match, also those on the other pages?`)) return;
+    startTransition(async () => {
+      let approved = 0;
+      const run = async (todo: string[], note: string) => {      // in parts: a long call is stopped by the server
+        const left: { id: string; name: string; issues: string[] }[] = [];
+        for (let k = 0; k < todo.length; k += 100) {
+          const r = await approveParties(todo.slice(k, k + 100), note);
+          if (!r.success) { toast.error(r.error); return null; }
+          approved += r.approved;
+          left.push(...r.skipped);
+        }
+        return left;
+      };
+      const left = await run(ids, "");
+      if (left?.length) {
+        const what = left.length === 1 ? `${left[0].name}: ${left[0].issues.join(", ")}` : `${left.length} parties have details missing or a possible duplicate`;
+        const note = window.prompt(`${what}.\nTo approve anyway, write why (at least 10 characters):`)?.trim();
+        if (note) await run(left.map((p) => p.id), note);
       }
-    }
-    if (approved) toast.success(approved === 1 ? "Party approved" : `${approved} parties approved`);
-    router.refresh();
-  });
+      if (approved) toast.success(approved === 1 ? "Party approved" : `${approved} parties approved`);
+      router.refresh();
+    });
+  };
 
   const handleReject = (p: Party) => {
     const reason = window.prompt(`Reject "${p.display_name ?? p.name}"? Nobody can bill it any more.\nReason (at least 10 characters):`)?.trim();
@@ -598,26 +603,6 @@ export default function PartiesClient({ initialData, canVerify, right, archived 
       if (r.success) { toast.success("Party rejected"); router.refresh(); } else toast.error(r.error ?? "Could not reject");
     });
   };
-
-  const districts = useMemo(
-    () => Array.from(new Set(initialData.map((p) => p.district?.trim()).filter((d): d is string => !!d))).sort(),
-    [initialData],
-  );
-  const subDivisions = useMemo(
-    () => Array.from(new Set(initialData
-      .filter((p) => !district || p.district?.trim() === district)
-      .map((p) => p.sub_division?.trim()).filter((d): d is string => !!d))).sort(),
-    [initialData, district],
-  );
-
-  const haystack = useMemo(() => new Map(initialData.map((p) => [p.id, partySearchText(p)])), [initialData]);
-  const waiting = initialData.filter((p) => p.approval_status === "PENDING").length;
-  const filtered = initialData.filter((p) =>
-    (!approval || p.approval_status === approval) &&
-    (!district || p.district?.trim() === district) &&
-    (!subDivision || p.sub_division?.trim() === subDivision) &&
-    matchesSearch(haystack.get(p.id) ?? "", search),
-  );
 
   return (
     <div className="max-w-7xl mx-auto space-y-6">
@@ -632,7 +617,7 @@ export default function PartiesClient({ initialData, canVerify, right, archived 
         </button>
       </div>
 
-      <ArchivedToggle archived={archived} />
+      <ArchivedToggle archived={f.archived} />
 
       <div className="flex flex-wrap items-center gap-3">
         <div className="relative w-full max-w-md">
@@ -646,31 +631,31 @@ export default function PartiesClient({ initialData, canVerify, right, archived 
             aria-label="Search parties"
           />
         </div>
-        <select value={district} onChange={(e) => { setDistrict(e.target.value); setSubDivision(""); }}
+        <select value={f.district} onChange={(e) => go({ district: e.target.value, sub: "" })}
                 className="input w-48" aria-label="Filter by district">
           <option value="">All districts</option>
           {districts.map((d) => <option key={d} value={d}>{d}</option>)}
         </select>
-        <select value={subDivision} onChange={(e) => setSubDivision(e.target.value)}
+        <select value={f.sub} onChange={(e) => go({ sub: e.target.value })}
                 className="input w-48" aria-label="Filter by sub-division">
           <option value="">All sub-divisions</option>
-          {subDivisions.map((d) => <option key={d} value={d}>{d}</option>)}
+          {subs.map((d) => <option key={d} value={d}>{d}</option>)}
         </select>
-        <select value={approval} onChange={(e) => setApproval(e.target.value)} className="input w-56" aria-label="Filter by approval">
-          <option value="">Any approval</option>
-          <option value="PENDING">Waiting for approval ({waiting})</option>
+        <select value={f.approval} onChange={(e) => go({ approval: e.target.value as PartyFilters["approval"] })} className="input w-56" aria-label="Filter by approval">
+          <option value="ALL">Any approval</option>
+          <option value="PENDING">Waiting for approval ({(list.counts.PENDING ?? 0).toLocaleString("en-IN")})</option>
           <option value="APPROVED">Approved</option>
           <option value="REJECTED">Rejected</option>
         </select>
-        {canVerify && approval === "PENDING" && filtered.length > 0 && (
-          <button onClick={() => handleApprove(filtered)} disabled={busy} className="btn-secondary">
-            <Check className="h-4 w-4" /> {busy ? "Working…" : `Approve ${filtered.length} shown`}
+        {canVerify && list.waiting.length > 0 && (
+          <button onClick={() => handleApprove(list.waiting)} disabled={busy} className="btn-secondary">
+            <Check className="h-4 w-4" /> {busy ? "Working…" : `Approve ${list.waiting.length === 1 ? "this party" : `all ${list.waiting.length.toLocaleString("en-IN")}`}`}
           </button>
         )}
       </div>
 
       <div className="card overflow-hidden">
-        <div className="overflow-x-auto">
+        <div className={`overflow-x-auto transition-opacity ${loading ? "opacity-50" : ""}`} aria-busy={loading}>
           <table className="data-table">
             <thead>
               <tr>
@@ -687,14 +672,14 @@ export default function PartiesClient({ initialData, canVerify, right, archived 
               </tr>
             </thead>
             <tbody>
-              {filtered.length === 0 ? (
+              {list.rows.length === 0 ? (
                 <tr>
                   <td colSpan={10} className="py-16 text-center">
                     <Users className="mx-auto mb-3 h-10 w-10 text-ink-faint" />
                     <p className="text-sm font-medium text-ink">
-                      {search || district || subDivision || approval ? "No parties match your filters" : archived ? "Nothing is archived" : "No parties yet"}
+                      {filtering ? "No parties match your filters" : f.archived ? "Nothing is archived" : "No parties yet"}
                     </p>
-                    {!search && !archived && !district && !subDivision && !approval && (
+                    {!filtering && !f.archived && (
                       <button onClick={openAdd} className="mt-3 text-xs text-leaf-600 hover:underline">
                         Add your first party
                       </button>
@@ -702,7 +687,7 @@ export default function PartiesClient({ initialData, canVerify, right, archived 
                   </td>
                 </tr>
               ) : (
-                filtered.map((p) => (
+                list.rows.map((p) => (
                   <tr key={p.id}>
                     <td className="font-mono text-xs text-ink-muted">{p.code ?? "—"}</td>
                     <td>
@@ -747,7 +732,7 @@ export default function PartiesClient({ initialData, canVerify, right, archived 
                     <td>
                       <div className="flex items-center justify-end gap-1">
                         {canVerify && p.approval_status !== "APPROVED" && (
-                          <button onClick={() => handleApprove([p])} disabled={busy} title="Approve"
+                          <button onClick={() => handleApprove([p.id])} disabled={busy} title="Approve"
                                   className="p-1.5 rounded hover:bg-surface-subtle text-leaf-600" aria-label={`Approve ${p.name}`}>
                             <Check className="w-4 h-4" />
                           </button>
@@ -771,11 +756,8 @@ export default function PartiesClient({ initialData, canVerify, right, archived 
             </tbody>
           </table>
         </div>
-        {filtered.length > 0 && (
-          <div className="border-t border-surface-border px-4 py-3 text-xs text-ink-muted">
-            {filtered.length} of {initialData.length} parties
-          </div>
-        )}
+        <ListPager page={f.page} size={VOUCHER_PAGE_SIZE} shown={list.rows.length} total={list.total} loading={loading} onPage={(page) => go({ page })} byName
+                   noun={filtering ? `matching parties (${list.all.toLocaleString("en-IN")} in all)` : "parties"} />
       </div>
 
       {fileOf && <PartyFilePanel key={fileOf.id} party={fileOf} isAdmin={canVerify} onClose={() => setFileOf(null)} />}

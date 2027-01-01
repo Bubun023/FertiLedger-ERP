@@ -1,5 +1,7 @@
 "use server";
 
+import { partyFilters, type PartyList } from "@/lib/party-list";
+import { VOUCHER_PAGE_SIZE, type RawFilters } from "@/lib/voucher-list";
 import { createClient } from "@/lib/supabase/server";
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
@@ -344,6 +346,30 @@ export type PartyRecord = {
   loas: PartyLoa[];
 };
 
+/** One page of the Parties list (migration 103). */
+export async function getPartyList(raw: RawFilters = {}): Promise<PartyList> {
+  const f = partyFilters(raw);
+  await getUserContext();
+  const { data, error } = await createClient().rpc("rpt_parties", {
+    p_archived: f.archived, p_approval: f.approval === "ALL" ? null : f.approval, p_district: f.district || null, p_sub_division: f.sub || null,
+    p_q: f.q || null, p_page: f.page, p_size: VOUCHER_PAGE_SIZE,
+  });
+  if (error) throw new Error(dbErrorMessage(error, "Could not load the parties."));
+  const { page, ...list } = data as Omit<PartyList, "filters"> & { page: number };
+  return { ...list, filters: { ...f, page } };
+}
+
+export type PartyName = { id: string; name: string; display_name: string | null; party_type: string; is_customer: boolean; loa_applicable: boolean };
+/** Active parties for a picker: names only, without the approval checks. */
+export async function getPartyNames(): Promise<PartyName[]> {
+  const ctx = await getUserContext();
+  const { data, error } = await createClient().from("parties").select("id, name, display_name, party_type, is_customer, loa_applicable")
+    .eq("tenant_id", ctx.tenantId).eq("is_active", true).order("display_name", { ascending: true }).order("id");
+  if (error) throw new Error(dbErrorMessage(error, "Could not load the parties."));
+  return data ?? [];
+}
+
+/** Every party with its LOAs and what is missing. For a screen use getPartyList or getPartyNames. */
 export async function getParties(includeArchived = false): Promise<PartyRecord[]> {
   try {
     const supabase = createClient();
