@@ -19,13 +19,13 @@ const save = async (fields: object, lines: object[]) => {
 };
 
 describe("purchase form", () => {
-  it("total typed, discount in rupees after GST, item and invoice round-off: posted as paid", async () => {
+  it("total typed, discount in rupees, item and invoice round-off: posted as paid", async () => {
     const pi = await save({ payment_terms_days: 45, round_mode: "AUTO", other_charges: 10.4 }, [
-      { unit_price: 0, entered_total: 29790, total_basis: "AFTER_TAX", discount_type: "AMOUNT", discount_basis: "AFTER_TAX", discount_value: 210 },
+      { unit_price: 0, entered_total: 29790, total_basis: "AFTER_TAX", discount_type: "AMOUNT", discount_value: 200 },
       { received_qty: 3, unit_price: 33.35, round_mode: "AUTO" }]);
     expect(pi).toMatchObject({ due_date: addDays(today, 45), round_off_auto: true });
     expect(Number.isInteger(Number(pi.net_payable))).toBe(true);
-    expect(pi.lines.find((l: { line_no: number }) => l.line_no === 1)).toMatchObject({ entered_total: 29790, line_total: 29790, taxable_amount: 28371.43, discount_type: "AMOUNT", discount_value: 210, discount_amount: 200, unit_price: 285.7143 });
+    expect(pi.lines.find((l: { line_no: number }) => l.line_no === 1)).toMatchObject({ entered_total: 29790, line_total: 29790, taxable_amount: 28371.43, discount_type: "AMOUNT", discount_value: 200, discount_basis: "BEFORE_TAX", discount_amount: 200, unit_price: 285.7143 });
     const owed = await glBalance("2001");
     mustSucceed(await postPurchaseInvoice(pi.id), "post");
     expect(Math.round((owed - (await glBalance("2001"))) * 100) / 100).toBe(Number(pi.net_payable));
@@ -39,6 +39,7 @@ describe("purchase form", () => {
   it("refuses what cannot be right", async () => {
     const r = async (f: object, l: object) => (await createPurchaseInvoice({}, form({ ...head, ...f }, [{ ...item, ...l }]))).error;
     expect(await r({}, { discount_type: "AMOUNT", discount_value: 99999 })).toContain("more than the price");
+    expect(await r({}, { discount_value: 10, discount_basis: "AFTER_TAX" })).toContain("before GST");
     expect(await r({}, { discount_value: 101 })).toContain("100%");
     expect(await r({ round_mode: "MANUAL", round_off: 40 }, {})).toContain("at most");
   });

@@ -16,23 +16,18 @@ describe("purchase line", () => {
   it("rupees off before GST", () => {
     expect(computePurchaseLine({ ...base, discountType: "AMOUNT", discountValue: 200 })).toMatchObject({ gross: 30000, discount: 200, taxable: 29800, cgst: 745, sgst: 745, lineTotal: 31290 });
   });
-  it("rupees off the price with GST lowers the value too", () => {
-    const c = computePurchaseLine({ ...base, discountType: "AMOUNT", discountBasis: "AFTER_TAX", discountValue: 210 });
-    expect(c).toMatchObject({ gross: 30000, taxable: 29800, lineTotal: 31290 });
-    expect(c.discount).toBe(200);
-  });
   it("the client's bill: amount 29,790 with 5% GST inside, GST 1,418.57", () => {
     const c = computePurchaseLine({ ...base, unitPrice: 0, enteredTotal: 29790 });
     expect([c.taxable, gstOf(c), c.lineTotal, c.unitPrice]).toEqual([28371.43, 1418.57, 29790, 283.7143]);
   });
   it("a typed total is kept to the paisa, whatever the discount, and typing the rate back gives the same", () => {
     for (const enteredTotal of [100, 29790, 139107.88, 1224576.06, 0.01]) for (const gstRate of [0, 5, 18]) for (const qty of [1, 3, 47.5, 4500])
-      for (const totalBasis of ["AFTER_TAX", "BEFORE_TAX"] as const) for (const discountBasis of ["AFTER_TAX", "BEFORE_TAX"] as const) for (const [discountType, discountValue] of [["PERCENT", 0.671], ["AMOUNT", 200]] as const) {
-        const c = computePurchaseLine({ qty, unitPrice: 0, gstRate, isInterstate: true, enteredTotal, totalBasis, discountBasis, discountType, discountValue });
+      for (const totalBasis of ["AFTER_TAX", "BEFORE_TAX"] as const) for (const [discountType, discountValue] of [["PERCENT", 0.671], ["AMOUNT", 200]] as const) {
+        const c = computePurchaseLine({ qty, unitPrice: 0, gstRate, isInterstate: true, enteredTotal, totalBasis, discountType, discountValue });
         expect(totalBasis === "AFTER_TAX" ? c.lineTotal : c.taxable).toBe(enteredTotal);
         expect(Math.round((c.gross - c.discount - c.taxable) * 100) + 0).toBe(0);
         expect(Math.abs(gstOf(c) - (c.taxable * gstRate) / 100)).toBeLessThan(0.0151);
-        const again = computePurchaseLine({ qty, unitPrice: c.unitPrice, gstRate, isInterstate: true, discountBasis, discountType, discountValue });
+        const again = computePurchaseLine({ qty, unitPrice: c.unitPrice, gstRate, isInterstate: true, discountType, discountValue });
         expect(Math.abs(again.taxable - c.taxable)).toBeLessThanOrEqual(0.02 + qty * 0.00006);
       }
   });
@@ -46,9 +41,10 @@ describe("purchase line", () => {
     expect(computePurchaseLine({ ...base, discountType: "AMOUNT", discountValue: 30001 }).error).toContain("more than the price");
     expect(computePurchaseLine({ ...base, discountValue: 100, enteredTotal: 5 }).error).toContain("100%");
   });
-  it("reverse charge: after tax means before tax, and the round-off is on the value", () => {
-    const c = computePurchaseLine({ ...base, unitPrice: 300.007, isRcm: true, discountType: "AMOUNT", discountBasis: "AFTER_TAX", discountValue: 200, roundMode: "AUTO" });
+  it("reverse charge: no GST in a typed total, and the round-off is on the value", () => {
+    const c = computePurchaseLine({ ...base, unitPrice: 300.007, isRcm: true, discountType: "AMOUNT", discountValue: 200, roundMode: "AUTO" });
     expect([c.taxable, c.roundOff, c.payable]).toEqual([29800.7, 0.3, 29801]);
+    expect(computePurchaseLine({ ...base, isRcm: true, enteredTotal: 1000 }).taxable).toBe(1000);
   });
 });
 

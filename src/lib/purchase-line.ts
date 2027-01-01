@@ -2,11 +2,10 @@
  * Arithmetic of a purchase invoice as the supplier's bill is typed (migration 097). Pure functions, used by the form and by the
  * server action, so that the screen shows exactly what is saved.
  *
- *  - Discount: percent or rupees, taken off before GST or off the price with GST ("after tax"). A discount after tax lowers the value
- *    GST is charged on too (value = amount / (1 + rate)), as on a bill whose prices include GST.
+ *  - Discount: percent or rupees, always taken off the price before GST is applied (client's rule of 2027-01-01).
  *  - Total: when the amount of an item is typed instead of its rate, the rate is worked out from it and the amount is kept to the paisa.
  *  - Round-off: per item and for the whole invoice, automatic (nearest rupee) or typed. It changes what is paid, never the GST.
- *  - Reverse charge: the bill carries no GST, so "after tax" means the same as "before tax".
+ *  - Reverse charge: the bill carries no GST, so a total "with GST" means the same as one before GST.
  */
 import { round2, splitGst, splitGstAmount, sumLines, type DocTotals, type LineResult } from "./gst";
 
@@ -24,7 +23,6 @@ export interface PurchaseLineInput {
   isInterstate: boolean;
   isRcm?: boolean;
   discountType?: DiscountType;
-  discountBasis?: TaxBasis;
   /** percent or rupees */
   discountValue?: number;
   /** amount of the item after discount, typed instead of the rate */
@@ -52,30 +50,21 @@ export const autoRound = (n: number): number => round2(Math.round(round2(n)) - r
 export function computePurchaseLine(i: PurchaseLineInput): PurchaseLineResult {
   const type = i.discountType ?? "PERCENT", value = i.discountValue ?? 0;
   const factor = i.isRcm ? 1 : 1 + i.gstRate / 100;
-  const afterTax = (b: TaxBasis | undefined) => b === "AFTER_TAX" && !i.isRcm;
   let error: string | null = null;
   let gross: number, taxable: number, gst: number | null = null, unitPrice = i.unitPrice;
 
   if (i.enteredTotal != null) {
-    const inclusive = afterTax(i.totalBasis ?? "AFTER_TAX");
+    const inclusive = (i.totalBasis ?? "AFTER_TAX") === "AFTER_TAX" && !i.isRcm;
     taxable = inclusive ? round2(i.enteredTotal / factor) : round2(i.enteredTotal);
     if (inclusive) gst = round2(i.enteredTotal - taxable);
     if (type === "PERCENT") {
       if (value >= 100) { error = "the rate cannot be worked out with a discount of 100%"; gross = taxable; }
       else gross = round2(taxable / (1 - value / 100));
-    } else if (afterTax(i.discountBasis)) {
-      const paid = inclusive ? i.enteredTotal : taxable + round2((taxable * i.gstRate) / 100);
-      gross = value ? round2((paid + value) / factor) : taxable;
     } else gross = round2(taxable + value);
     unitPrice = i.qty > 0 ? round4(gross / i.qty) : 0;
   } else {
     gross = round2(i.qty * i.unitPrice);
-    if (value && afterTax(i.discountBasis)) {
-      const full = round2(gross * factor);
-      const paid = round2(full - (type === "PERCENT" ? round2((full * value) / 100) : value));
-      taxable = round2(paid / factor);
-      gst = round2(paid - taxable);
-    } else taxable = round2(gross - (type === "PERCENT" ? round2((gross * value) / 100) : value));
+    taxable = round2(gross - (type === "PERCENT" ? round2((gross * value) / 100) : value));
   }
   if (taxable < 0) error = "the discount is more than the price";
 

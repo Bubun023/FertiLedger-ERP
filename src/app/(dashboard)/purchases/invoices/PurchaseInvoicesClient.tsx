@@ -49,7 +49,6 @@ type InvLine = {
   unit_price: number;
   gst_rate: number;
   discount_type: DiscountType;
-  discount_basis: TaxBasis;
   discount_value: number;
   /** amount typed instead of the rate (null = the rate was typed) */
   entered_total: number | null;
@@ -121,7 +120,9 @@ export default function PurchaseInvoicesClient({
       id: l.id, row_id: l.id, product_id: l.product_id, description: l.description ?? "", hsn_code: l.hsn_code ?? "", batch_number: l.batch_number ?? "",
       manufacture_date: l.manufacture_date ?? "", expiry_date: l.expiry_date ?? "", received_qty: Number(l.received_qty), free_qty: Number(l.free_qty ?? 0),
       unit_of_measure: l.unit_of_measure, unit_price: Number(l.unit_price), gst_rate: Number(l.gst_rate),
-      discount_type: l.discount_type ?? "PERCENT", discount_basis: l.discount_basis ?? "BEFORE_TAX", discount_value: Number(l.discount_value ?? l.discount_percent ?? 0),
+      // an item saved with a discount after GST (possible for a short time) opens with the same amount before GST
+      ...(l.discount_basis === "AFTER_TAX" ? { discount_type: "AMOUNT" as const, discount_value: Number(l.discount_amount) }
+        : { discount_type: l.discount_type ?? "PERCENT", discount_value: Number(l.discount_value ?? l.discount_percent ?? 0) }),
       entered_total: l.entered_total == null ? null : Number(l.entered_total), total_basis: l.total_basis ?? "AFTER_TAX",
       round_mode: roundMode(l.round_off_auto, Number(l.round_off ?? 0)), round_off: Number(l.round_off ?? 0),
     })));
@@ -132,7 +133,7 @@ export default function PurchaseInvoicesClient({
     id: crypto.randomUUID(), product_id: "", description: "", hsn_code: "",
     batch_number: "", manufacture_date: "", expiry_date: "",
     received_qty: 1, free_qty: 0, unit_of_measure: "BAG",
-    unit_price: 0, gst_rate: 0, discount_type: "PERCENT", discount_basis: "BEFORE_TAX", discount_value: 0,
+    unit_price: 0, gst_rate: 0, discount_type: "PERCENT", discount_value: 0,
     entered_total: null, total_basis: "AFTER_TAX", round_mode: "NONE", round_off: 0,
   }]);
   const removeLine = (id: string) => setLines((prev) => prev.filter((l) => l.id !== id));
@@ -153,7 +154,7 @@ export default function PurchaseInvoicesClient({
   // the same arithmetic as the server's (lib/purchase-line.ts)
   const calcs = lines.map((l) => computePurchaseLine({
     qty: l.received_qty, unitPrice: l.unit_price, gstRate: l.gst_rate, isInterstate, isRcm,
-    discountType: l.discount_type, discountBasis: l.discount_basis, discountValue: l.discount_value,
+    discountType: l.discount_type, discountValue: l.discount_value,
     enteredTotal: l.entered_total, totalBasis: l.total_basis, roundMode: l.round_mode, roundOff: l.round_off,
   }));
   const totals = purchaseTotals(calcs, { otherCharges: other, isRcm, roundMode: round.mode, roundOff: round.amount });
@@ -169,7 +170,7 @@ export default function PurchaseInvoicesClient({
       batch_number: l.batch_number, manufacture_date: l.manufacture_date, expiry_date: l.expiry_date,
       received_qty: l.received_qty, free_qty: l.free_qty, unit_of_measure: l.unit_of_measure,
       unit_price: calcs[i].unitPrice, gst_rate: l.gst_rate,
-      discount_type: l.discount_type, discount_basis: l.discount_basis, discount_value: l.discount_value,
+      discount_type: l.discount_type, discount_value: l.discount_value,
       entered_total: l.entered_total, total_basis: l.total_basis, round_mode: l.round_mode, round_off: l.round_off,
     }));
     formData.set("lines", JSON.stringify(linesPayload));
@@ -510,21 +511,15 @@ export default function PurchaseInvoicesClient({
                             <NumBox value={c.unitPrice} onChange={(v) => patchLine(line.id, { unit_price: v ?? 0, entered_total: null })} aria-label="Rate" />
                           </div>
                         </div>
-                        <div className="grid grid-cols-3 gap-2">
+                        <div className="grid grid-cols-2 gap-2">
                           <div>
-                            <label className="text-xs text-ink-muted">Discount</label>
+                            <label className="text-xs text-ink-muted">Discount before GST</label>
                             <div className="flex gap-1">
                               <NumBox value={line.discount_value} onChange={(v) => updateLine(line.id, "discount_value", v ?? 0)} aria-label="Discount" />
                               <select aria-label="Discount in" value={line.discount_type} onChange={(e) => updateLine(line.id, "discount_type", e.target.value)} className={`${SMALL} !w-14 shrink-0`}>
                                 <option value="PERCENT">%</option><option value="AMOUNT">₹</option>
                               </select>
                             </div>
-                          </div>
-                          <div>
-                            <label className="text-xs text-ink-muted">Discount taken</label>
-                            <select aria-label="Discount taken" disabled={isRcm} value={isRcm ? "BEFORE_TAX" : line.discount_basis} onChange={(e) => updateLine(line.id, "discount_basis", e.target.value)} className={SMALL}>
-                              <option value="BEFORE_TAX">Before GST</option><option value="AFTER_TAX">After GST</option>
-                            </select>
                           </div>
                           <div>
                             <label className="text-xs text-ink-muted">Round off item</label>

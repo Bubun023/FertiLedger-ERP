@@ -27,7 +27,8 @@ const InvoiceLineSchema = z.object({
   discount_percent: z.number().min(0).max(100).default(0),
   // how the item was typed (migration 097); without these it is a plain percent before GST
   discount_type:    z.enum(["PERCENT", "AMOUNT"]).default("PERCENT"),
-  discount_basis:   z.enum(["BEFORE_TAX", "AFTER_TAX"]).default("BEFORE_TAX"),
+  // every discount comes off before GST (client, 2027-01-01); the column of 097 always holds BEFORE_TAX now
+  discount_basis:   z.literal("BEFORE_TAX", { errorMap: () => ({ message: "a discount is taken before GST. Refresh the page and enter it again." }) }).default("BEFORE_TAX"),
   discount_value:   z.number().min(0, "Discount cannot be negative").nullish(),
   entered_total:    z.number().min(0, "Total cannot be negative").nullish(),
   total_basis:      z.enum(["BEFORE_TAX", "AFTER_TAX"]).default("AFTER_TAX"),
@@ -122,7 +123,7 @@ export async function createPurchaseInvoice(
     // Server-side financial calculations (see lib/purchase-line.ts; the form shows the same figures)
     const calcs = lines.map((line) => computePurchaseLine({
       qty: line.received_qty, unitPrice: line.unit_price, gstRate: line.gst_rate, isInterstate, isRcm: h.is_reverse_charge,
-      discountType: line.discount_type, discountBasis: line.discount_basis, discountValue: line.discount_value ?? line.discount_percent,
+      discountType: line.discount_type, discountValue: line.discount_value ?? line.discount_percent,
       enteredTotal: line.entered_total, totalBasis: line.total_basis, roundMode: line.round_mode, roundOff: line.round_off,
     }));
     // Under reverse charge the supplier's bill carries no GST: we owe the supplier the value only and pay the
