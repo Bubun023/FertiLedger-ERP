@@ -3,7 +3,9 @@ import { beforeAll, describe, expect, it } from "vitest";
 import { signInAs, actAs } from "@/test/int/session";
 import { admin, form, glBalance, idByName, mustSucceed, seedStock, today } from "@/test/int/helpers";
 import { createPurchaseInvoice, postPurchaseInvoice } from "@/actions/purchase-invoices";
+import { getPurchaseAnalytics } from "@/actions/purchase-analytics";
 import { addDays } from "@/lib/purchase-line";
+import { sumCells } from "@/lib/purchase-analytics";
 
 let head: Record<string, string | number | boolean>, item: Record<string, unknown>;
 beforeAll(async () => {
@@ -25,7 +27,7 @@ describe("purchase form", () => {
       { received_qty: 3, unit_price: 33.35, round_mode: "AUTO" }]);
     expect(pi).toMatchObject({ due_date: addDays(today, 45), round_off_auto: true });
     expect(Number.isInteger(Number(pi.net_payable))).toBe(true);
-    expect(pi.lines.find((l: { line_no: number }) => l.line_no === 1)).toMatchObject({ entered_total: 29790, line_total: 29790, taxable_amount: 28371.43, discount_type: "AMOUNT", discount_value: 200, discount_basis: "BEFORE_TAX", discount_amount: 200, unit_price: 285.7143 });
+    expect(pi.lines.find((l: { line_no: number }) => l.line_no === 1)).toMatchObject({ entered_total: 29790, line_total: 29790, taxable_amount: 28371.42, cgst_amount: 709.29, sgst_amount: 709.29, discount_type: "AMOUNT", discount_value: 200, discount_basis: "BEFORE_TAX", discount_amount: 200, unit_price: 285.7142 });
     const owed = await glBalance("2001");
     mustSucceed(await postPurchaseInvoice(pi.id), "post");
     expect(Math.round((owed - (await glBalance("2001"))) * 100) / 100).toBe(Number(pi.net_payable));
@@ -42,5 +44,32 @@ describe("purchase form", () => {
     expect(await r({}, { discount_value: 10, discount_basis: "AFTER_TAX" })).toContain("before GST");
     expect(await r({}, { discount_value: 101 })).toContain("100%");
     expect(await r({ round_mode: "MANUAL", round_off: 40 }, {})).toContain("at most");
+  });
+});
+
+describe("purchase analytics", () => {
+  const load = async (x: object = {}) => {
+    const r = await getPurchaseAnalytics({ from: today, to: today, by: "SUPPLIER", ...x });
+    if ("error" in r) throw new Error(r.error);
+    return r;
+  };
+  it("a posted bill is counted once under its supplier and its products; a draft is not", async () => {
+    const before = await load({ supplier: head.supplier_id }), month = today.slice(0, 7);
+    const pi = await save({}, [{}, { received_qty: 10 }]);
+    expect((await load({ supplier: head.supplier_id })).drafts).toBe(before.drafts + 1);
+    mustSucceed(await postPurchaseInvoice(pi.id), "post");
+    const after = await load({ supplier: head.supplier_id });
+    expect(after.totals[month].bills - (before.totals[month]?.bills ?? 0)).toBe(1);
+    expect(after.totals[month].value - (before.totals[month]?.value ?? 0)).toBeCloseTo(33000, 2);
+    expect(after.rows.map((r) => r.id)).toEqual([head.supplier_id]);
+    const products = await load({ by: "PRODUCT", supplier: head.supplier_id });
+    expect(products.rows.map((r) => r.id)).toContain(item.product_id);
+    expect(sumCells(products.totals, "gross")).toBe(sumCells(after.totals, "gross"));
+  });
+  it("every role that can read purchases may open it; impossible periods are explained", async () => {
+    await signInAs("viewer"); actAs("viewer");
+    expect((await load()).rows.length).toBeGreaterThan(0);
+    expect(await getPurchaseAnalytics({ from: "2027-02-01", to: "2027-01-01", by: "SUPPLIER" })).toEqual({ error: expect.stringContaining("before") });
+    expect(await getPurchaseAnalytics({ from: "2020-01-01", to: "2027-01-01", by: "SUPPLIER" })).toEqual({ error: expect.stringContaining("24 months") });
   });
 });

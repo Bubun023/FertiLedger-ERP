@@ -9,16 +9,24 @@ const gstOf = (c: { cgst: number; sgst: number; igst: number }) => Math.round((c
 describe("purchase line", () => {
   it("a plain percent before GST is what it always was", () => {
     for (const [qty, unitPrice, pct, gstRate] of [[100, 300, 0, 5], [7, 33.33, 2.5, 18], [1.5, 999.99, 12.34, 12]]) {
-      const { lineTotal, taxable, cgst, sgst, gross, discount } = computeLine({ qty, unitPrice, discountPercent: pct, gstRate, isInterstate: false });
-      expect(computePurchaseLine({ qty, unitPrice, gstRate, isInterstate: false, discountValue: pct })).toMatchObject({ lineTotal, taxable, cgst, sgst, gross, discount, error: null });
+      const { lineTotal, taxable, igst, gross, discount } = computeLine({ qty, unitPrice, discountPercent: pct, gstRate, isInterstate: true });
+      expect(computePurchaseLine({ qty, unitPrice, gstRate, isInterstate: true, discountValue: pct })).toMatchObject({ lineTotal, taxable, igst, gross, discount, error: null });
+      const c = computePurchaseLine({ qty, unitPrice, gstRate, isInterstate: false, discountValue: pct });
+      expect([c.taxable, c.cgst]).toEqual([taxable, c.sgst]);
     }
+  });
+  it("a company's bill: 29 tonnes = 580 bags, rebate Rs 1,000 a tonne, GST rounded half by half, to the paisa", () => {
+    const bill = { taxable: 1158619.02, cgst: 28965.48, sgst: 28965.48, lineTotal: 1216549.98, gross: 1187619.02, discount: 29000 };
+    const bags = { qty: 580, gstRate: 5, isInterstate: false, discountType: "AMOUNT" as const, discountValue: 29000 };
+    expect(computePurchaseLine({ ...bags, unitPrice: 2047.619 })).toMatchObject(bill);
+    expect(computePurchaseLine({ ...bags, unitPrice: 0, enteredTotal: 1216549.98 })).toMatchObject({ ...bill, unitPrice: 2047.619 });
   });
   it("rupees off before GST", () => {
     expect(computePurchaseLine({ ...base, discountType: "AMOUNT", discountValue: 200 })).toMatchObject({ gross: 30000, discount: 200, taxable: 29800, cgst: 745, sgst: 745, lineTotal: 31290 });
   });
-  it("the client's bill: amount 29,790 with 5% GST inside, GST 1,418.57", () => {
+  it("the client's bill: amount 29,790 with 5% GST inside, GST inside", () => {
     const c = computePurchaseLine({ ...base, unitPrice: 0, enteredTotal: 29790 });
-    expect([c.taxable, gstOf(c), c.lineTotal, c.unitPrice]).toEqual([28371.43, 1418.57, 29790, 283.7143]);
+    expect([c.taxable, gstOf(c), c.lineTotal, c.unitPrice]).toEqual([28371.42, 1418.58, 29790, 283.7142]);
   });
   it("a typed total is kept to the paisa, whatever the discount, and typing the rate back gives the same", () => {
     for (const enteredTotal of [100, 29790, 139107.88, 1224576.06, 0.01]) for (const gstRate of [0, 5, 18]) for (const qty of [1, 3, 47.5, 4500])

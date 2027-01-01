@@ -1,7 +1,9 @@
 /** Debit notes to suppliers through the real actions (migration 069): goods back, value only, guards, books. */
 import { beforeAll, describe, expect, it } from "vitest";
 import { signInAs, actAs } from "@/test/int/session";
-import { admin, today, mustSucceed, seedStock, stockOf } from "@/test/int/helpers";
+import { admin, form, idByName, today, mustSucceed, seedStock, stockOf } from "@/test/int/helpers";
+import { createPurchaseInvoice, postPurchaseInvoice } from "@/actions/purchase-invoices";
+import { netRate } from "@/lib/debit-notes";
 import {
   createPurchaseReturn, postPurchaseReturn, getPurchaseReturns, getDebitNoteInvoices, getPurchaseReturnableLines,
 } from "@/actions/purchase-returns";
@@ -94,4 +96,19 @@ describe("debit notes", () => {
     expect(r.success).toBe(false);
     actAs("admin");
   });
+});
+
+it.each([["discount and rounded down", {}], ["reverse charge", { is_reverse_charge: true }]])("the whole of a large bill can go back: %s", async (_n, extra) => {
+  actAs("admin");
+  const pi = await createPurchaseInvoice({}, form({ supplier_id: await idByName("parties", "Kisan Fertilisers Ltd"), invoice_date: today, received_at_location: stock.location,
+    round_mode: "MANUAL", round_off: -0.98, ...extra }, [{ product_id: stock.product, hsn_code: "3102", received_qty: 580, free_qty: 7, unit_of_measure: "BAG", unit_price: 2047.619,
+    gst_rate: 5, discount_type: "AMOUNT", discount_value: 29000 }]));
+  mustSucceed(pi, "createPurchaseInvoice"); mustSucceed(await postPurchaseInvoice(pi.invoiceId!), "post");
+  const [l] = await getPurchaseReturnableLines(pi.invoiceId!);
+  const r = await createPurchaseReturn({ original_invoice_id: pi.invoiceId!, return_date: today, goods_returned: true, return_from_location: stock.location,
+    return_type: "QUALITY", return_reason: "Whole lot", lines: [{ invoice_line_id: l.invoice_line_id, qty: 587, unit_price: netRate(l) }] });
+  mustSucceed(r, "createPurchaseReturn"); mustSucceed(await postPurchaseReturn(r.id!), "postPurchaseReturn");
+  const { data } = await admin.from("purchase_returns").select("taxable_amount, cgst_amount, sgst_amount").eq("id", r.id!).single();
+  expect(data).toEqual({ taxable_amount: 1158619.02, cgst_amount: 28965.48, sgst_amount: 28965.48 });
+  expect(Number((await admin.from("purchase_invoices").select("outstanding_amount").eq("id", pi.invoiceId!).single()).data!.outstanding_amount)).toBe(0);
 });

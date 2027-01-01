@@ -319,6 +319,15 @@ function PartySlideOver({ isOpen, editItem, onClose, canVerify }: {
               <p className="text-xs text-ink-muted">Tick all that apply.</p>
               {fe.roles && <p className="form-error">{fe.roles[0]}</p>}
               <input type="hidden" name="buyer_kind" value={kind} />
+              {roles.is_supplier && (
+                <Field id="p-supplier_kind" label="What kind of supplier?" hint="Used in Purchase Analytics">
+                  <select id="p-supplier_kind" name="supplier_kind" defaultValue={editItem?.supplier_kind ?? ""} className="input w-full">
+                    <option value="">Choose…</option>
+                    <option value="COMPANY">Company (makes or imports the goods)</option>
+                    <option value="WHOLESALER">Another wholesaler</option>
+                  </select>
+                </Field>
+              )}
               {roles.is_customer && (
                 <>
                   <Field id="p-buyer_kind" label="What kind of customer?">

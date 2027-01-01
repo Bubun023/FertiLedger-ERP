@@ -21,6 +21,9 @@ export interface LookupProduct {
   purchasePrice: number; category: string;
   /** units in one case / carton (migration 072); null = sold by the unit only */
   unitsPerCase: number | null;
+  /** kg in one unit, when stock is kept in bags / packets with a pack size in KG; null = no conversion to tonnes */
+  kgPerUnit: number | null;
+  packSize: number | null;
 }
 export interface LookupBatch {
   id: string; batchNumber: string; productId: string; locationId: string; qty: number; cost: number; expiry: string | null;
@@ -50,7 +53,7 @@ export async function getFormLookups(need: Need[] = ["parties", "locations", "pr
       .select("id, name, code, location_type, ownership, is_retail_counter")
       .eq("tenant_id", ctx.tenantId).eq("organisation_id", ctx.organisationId).eq("is_active", true).order("name") : skip,
     want.has("products") ? supabase.from("products")
-      .select("id, name, product_code, hsn_code, unit_of_measure, gst_rate, selling_price, purchase_price, mrp, category, units_per_case")
+      .select("id, name, product_code, hsn_code, unit_of_measure, gst_rate, selling_price, purchase_price, mrp, category, units_per_case, pack_size, pack_uom")
       .eq("tenant_id", ctx.tenantId).eq("organisation_id", ctx.organisationId).eq("is_active", true).order("name") : skip,
     want.has("batches") ? supabase.from("batch_register")
       .select("id, batch_number, product_id, location_id, current_qty, landing_cost_per_unit, purchase_rate, expiry_date")
@@ -89,7 +92,9 @@ export async function getFormLookups(need: Need[] = ["parties", "locations", "pr
       gstRate: Number(p.gst_rate ?? 0), price: Number(p.selling_price ?? p.mrp ?? 0), mrp: p.mrp == null ? null : Number(p.mrp),
       purchasePrice: Number(p.purchase_price ?? 0),
       category: p.category,
+      packSize: Number(p.pack_size) > 0 ? Number(p.pack_size) : null,
       unitsPerCase: p.units_per_case == null ? null : Number(p.units_per_case),
+      kgPerUnit: Number(p.pack_size) > 0 && /^kgs?$/i.test((p.pack_uom ?? "").trim()) && !/^(mt|to|ton|tonne|kgs?|qtl|quintal)$/i.test((p.unit_of_measure ?? "").trim()) ? Number(p.pack_size) : null,
     })),
     batches: (ba.data as any[]).map((b) => ({
       id: b.id, batchNumber: b.batch_number, productId: b.product_id, locationId: b.location_id, qty: Number(b.current_qty),

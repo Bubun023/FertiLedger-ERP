@@ -9,8 +9,8 @@ import { createClient } from "@/lib/supabase/server";
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import { getUserContext, writeAuditLog } from "./context";
-import { computeLine, sumLines, round2 } from "@/lib/gst";
-import { DEBIT_NOTE_TYPES } from "@/lib/debit-notes";
+import { sumLines, round2 } from "@/lib/gst";
+import { debitLine, DEBIT_NOTE_TYPES } from "@/lib/debit-notes";
 
 
 export interface DebitNoteRow {
@@ -145,7 +145,7 @@ export async function createPurchaseReturn(input: DebitNoteInput): Promise<{ suc
     }
 
     const isInterstate = !!inv.is_interstate;
-    const calcs = d.lines.map((l) => computeLine({ qty: l.qty, unitPrice: l.unit_price, gstRate: byId.get(l.invoice_line_id)!.gst_rate, isInterstate }));
+    const calcs = d.lines.map((l) => debitLine(byId.get(l.invoice_line_id)!, l.qty, l.unit_price, d.goods_returned, isInterstate));
     const tot = sumLines(calcs);
     const total = round2(tot.taxable + tot.cgst + tot.sgst + tot.igst);
 

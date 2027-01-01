@@ -81,3 +81,43 @@ SELECT t97_fails('switched off', format('SELECT _sys_account(%L, %L)', :T, '1040
 SELECT t97_is('every company has the accounts posting needs', (SELECT count(*)::text FROM organisations o JOIN tenants t ON t.id = o.tenant_id
   WHERE t.id = :T AND NOT EXISTS (SELECT 1 FROM chart_of_accounts a WHERE a.tenant_id = t.id AND a.account_code = '1020')), '0');
 \echo 'e2e_purchase_form: ALL CHECKS PASSED'
+
+-- ── Purchase analytics (098) ──
+\set S2  '''00000000-0000-0000-0000-0000000c97e2'''
+\set P2  '''00000000-0000-0000-0000-0000000c97d2'''
+\set PI2 '''00000000-0000-0000-0000-0000000c97f2'''
+UPDATE products SET pack_size = 45, pack_uom = 'kg' WHERE id = :P;
+INSERT INTO products(id, tenant_id, organisation_id, name, category, hsn_code, unit_of_measure, gst_rate, batch_required) VALUES (:P2, :T, :O, 'C97 Spray 1L', 'PESTICIDE', '3808', 'BTL', 18, true);
+INSERT INTO parties(id, tenant_id, organisation_id, name, party_type, fert_authorization) VALUES (:S2, :T, :O, 'C97 Other wholesaler', 'SUPPLIER', 'WHOLESALER');
+UPDATE parties SET approval_status = 'APPROVED' WHERE id IN (:S, :S2);
+SET ROLE authenticated;
+INSERT INTO purchase_invoices(id, tenant_id, organisation_id, invoice_number, invoice_date, supplier_id, received_at_location, gross_amount, taxable_amount, cgst_amount, sgst_amount, net_payable, status)
+VALUES (:PI2, :T, :O, 'C97-2', ist_today(), :S2, :L, 1200, 1200, 115, 115, 1430, 'DRAFT');
+INSERT INTO purchase_invoice_lines(invoice_id, tenant_id, line_no, product_id, hsn_code, received_qty, free_qty, unit_of_measure, unit_price, taxable_amount, gst_rate, cgst_amount, sgst_amount, line_total)
+VALUES (:PI2, :T, 1, :P, '3102', 18, 2, 'BAG', 11.1111, 200, 5, 5, 5, 210), (:PI2, :T, 2, :P2, '3808', 10, 0, 'BTL', 100, 1000, 22, 110, 110, 1220);
+CREATE OR REPLACE FUNCTION pg_temp.an(p_by text, p_kind text DEFAULT NULL, p_cat text DEFAULT NULL, p_s uuid DEFAULT NULL) RETURNS jsonb LANGUAGE sql AS $$
+  SELECT rpt_purchase_analytics(ist_today(), ist_today(), p_by, p_kind, p_cat, p_s) $$;
+CREATE OR REPLACE FUNCTION pg_temp.brief(j jsonb) RETURNS text LANGUAGE sql AS $$
+  SELECT string_agg(concat_ws(' ', r->>'name', r->>'kind', c->>'bills', trim_scale((c->>'qty')::numeric), trim_scale((c->>'tonnes')::numeric), c->>'value', c->>'gross'), ' | ' ORDER BY r->>'name')
+    FROM jsonb_array_elements(j->'rows') r, LATERAL (SELECT r->'months'->to_char(ist_today(), 'YYYY-MM') AS c) x $$;
+SELECT t97_is('a draft is not counted, but told', (pg_temp.an('SUPPLIER')->>'drafts') || ' ' || jsonb_array_length(pg_temp.an('SUPPLIER')->'rows'), '1 1');
+SELECT post_purchase_invoice(:PI2) IS NOT NULL;
+SELECT t97_is('by supplier', pg_temp.brief(pg_temp.an('SUPPLIER')), 'C97 Other wholesaler WHOLESALER 1 30 0.9 1200.00 1430.00 | C97 Supplier UNMARKED 1 100 4.5 28371.43 29790.00');
+SELECT t97_is('by product', pg_temp.brief(pg_temp.an('PRODUCT')), 'C97 Spray 1L 1 10 1000.00 1220.00 | C97 Urea 45kg 2 120 5.4 28571.43 30000.00');
+SELECT t97_is('a bill with two products is one bill', pg_temp.an('PRODUCT')->'totals'->to_char(ist_today(), 'YYYY-MM')->>'bills', '2');
+SELECT t97_is('what has no weight is named', pg_temp.an('PRODUCT')->>'not_weighed', '["C97 Spray 1L"]');
+SELECT t97_is('agrees with the GST purchase register', pg_temp.an('SUPPLIER')->'totals'->to_char(ist_today(), 'YYYY-MM')->>'value',
+  (SELECT sum(taxable_amount)::text FROM vw_gst_purchase_register WHERE doc_type = 'PURCHASE_INVOICE' AND organisation_id = :O));
+SELECT t97_is('filters', concat_ws(' / ', pg_temp.brief(pg_temp.an('SUPPLIER', 'UNMARKED')), pg_temp.brief(pg_temp.an('SUPPLIER', NULL, 'PESTICIDE')), jsonb_array_length(pg_temp.an('PRODUCT', NULL, NULL, :S)->'rows')),
+  'C97 Supplier UNMARKED 1 100 4.5 28371.43 29790.00 / C97 Other wholesaler WHOLESALER 1 10 1000.00 1220.00 / 1');
+-- marking a supplier does not take its approval away, whoever does it
+RESET ROLE;
+UPDATE user_roles SET role_id = (SELECT id FROM roles WHERE tenant_id = :T AND name = 'ACCOUNTANT') WHERE user_id = :U;
+INSERT INTO entry_rights(tenant_id, user_id, entry_type, can_edit) VALUES (:T, :U, 'parties', true);
+SET ROLE authenticated;
+UPDATE parties SET supplier_kind = 'COMPANY' WHERE id = :S;
+SELECT t97_is('marked, still approved', (SELECT supplier_kind || ' ' || approval_status FROM parties WHERE id = :S), 'COMPANY APPROVED');
+SELECT t97_is('counts as a company', jsonb_array_length(pg_temp.an('SUPPLIER', 'COMPANY')->'rows')::text, '1');
+RESET ROLE;
+SELECT t97_is('another company sees nothing', (SELECT set_config('request.jwt.claim.sub', gen_random_uuid()::text, false) IS NOT NULL)::text || (pg_temp.an('SUPPLIER')->>'rows'), 'true[]');
+\echo 'purchase analytics: ALL CHECKS PASSED'

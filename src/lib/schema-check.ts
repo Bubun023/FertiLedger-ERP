@@ -42,6 +42,7 @@ export const SCHEMA_PROBES: SchemaProbe[] = [
   { migration: "095", what: "Sales orders and quotations in pages",   rpc: "rpt_sales_quotations" },
   { migration: "096", what: "Purchase invoices and orders in pages",  rpc: "rpt_purchase_orders" },
   { migration: "097", what: "Purchase discounts, totals and round-off; accounts set up by themselves", table: "purchase_invoice_lines", column: "entered_total" },
+  { migration: "098", what: "Purchase analytics; supplier is a company or a wholesaler", table: "parties", column: "supplier_kind" },
 ];
 
 export type ProbeStatus = "OK" | "MISSING" | "ERROR";

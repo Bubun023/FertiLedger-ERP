@@ -247,5 +247,9 @@
 @media print {
   html, body { background: #fff !important; }
   .no-print { display: none !important; }
-  .data-table tbody tr { break-inside: avoid; }
+  /* a page printed from the application: without the menu and the top bar, tables in full width */
+  #sidebar, #sidebar ~ header { display: none !important; }
+  .app-main { margin: 0 !important; padding: 0 !important; }
+  .app-main .card, .app-main .overflow-x-auto { overflow: visible !important; }
+  tbody tr { break-inside: avoid; }
 }

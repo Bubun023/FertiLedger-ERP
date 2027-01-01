@@ -8,8 +8,8 @@ import {
   createPurchaseReturn, postPurchaseReturn, getPurchaseReturnableLines,
   type DebitNoteRow, type DebitNoteInvoice, type ReturnableLine,
 } from "@/actions/purchase-returns";
-import { DEBIT_NOTE_TYPES, DEBIT_NOTE_TYPE_LABEL, type DebitNoteType } from "@/lib/debit-notes";
-import { computeLine, sumLines } from "@/lib/gst";
+import { debitLine, netRate, DEBIT_NOTE_TYPES, DEBIT_NOTE_TYPE_LABEL, type DebitNoteType } from "@/lib/debit-notes";
+import { sumLines } from "@/lib/gst";
 import LookupSelect from "@/components/forms/LookupSelect";
 import EntryActions from "@/components/entries/EntryActions";
 import { EntryNote } from "@/components/entries/useEntryEdit";
@@ -63,7 +63,7 @@ export default function DebitNotesClient({ notes, invoices, locations, right }: 
       try {
         const rows = await getPurchaseReturnableLines(id);
         setLines(rows);
-        setInputs(Object.fromEntries(rows.map((r) => [r.invoice_line_id, { qty: "", rate: String(r.unit_price), on: false }])));
+        setInputs(Object.fromEntries(rows.map((r) => [r.invoice_line_id, { qty: "", rate: String(netRate(r)), on: false }])));
       } catch (e) { toast.error(e instanceof Error ? e.message : "Could not load the invoice lines"); }
     });
   }
@@ -76,18 +76,15 @@ export default function DebitNotesClient({ notes, invoices, locations, right }: 
     setInputs((cur) => Object.fromEntries(lines.map((l) => [l.invoice_line_id, {
       on: cur[l.invoice_line_id]?.on ?? false,
       qty: v ? "" : String(l.bought_qty),
-      rate: v ? String(l.unit_price) : "",
+      rate: v ? String(netRate(l)) : "",
     }])));
   }
 
   const chosen = lines.filter((l) => inputs[l.invoice_line_id]?.on);
   const calc = useMemo(() => {
-    const cs = chosen.map((l) => computeLine({
-      qty: Number(inputs[l.invoice_line_id]?.qty) || 0, unitPrice: Number(inputs[l.invoice_line_id]?.rate) || 0,
-      gstRate: l.gst_rate, isInterstate: !!invoice?.is_interstate,
-    }));
+    const cs = chosen.map((l) => debitLine(l, Number(inputs[l.invoice_line_id]?.qty) || 0, Number(inputs[l.invoice_line_id]?.rate) || 0, goods, !!invoice?.is_interstate));
     return sumLines(cs);
-  }, [chosen, inputs, invoice]);
+  }, [chosen, inputs, invoice, goods]);
   const total = calc.taxable + calc.cgst + calc.sgst + calc.igst;
 
   function save() {
@@ -271,7 +268,7 @@ export default function DebitNotesClient({ notes, invoices, locations, right }: 
                           <tr key={l.invoice_line_id} className={goods && left <= 0 ? "opacity-50" : ""}>
                             <td><input type="checkbox" checked={i.on} disabled={goods && left <= 0} onChange={(e) => set({ on: e.target.checked })}
                               aria-label={`Include ${l.product_name}`} /></td>
-                            <td>{l.product_name}<span className="block text-[11px] text-ink-muted">HSN {l.hsn_code ?? "—"} · bought at {formatCurrency(l.unit_price)}/{l.unit_of_measure}</span></td>
+                            <td>{l.product_name}<span className="block text-[11px] text-ink-muted">HSN {l.hsn_code ?? "—"} · bought at {formatCurrency(netRate(l))}/{l.unit_of_measure}{netRate(l) < l.unit_price ? " after discount / free units" : ""}</span></td>
                             <td className="font-mono text-xs">{l.batch_number ?? "—"}</td>
                             <td className="text-right">{goods ? left : l.bought_qty} {l.unit_of_measure}</td>
                             <td className="text-right"><input type="number" min="0" step="any" className="form-input w-24 text-right" value={i.qty}

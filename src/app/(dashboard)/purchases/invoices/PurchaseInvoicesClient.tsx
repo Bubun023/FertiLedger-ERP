@@ -57,6 +57,7 @@ type InvLine = {
   round_off: number;
 };
 
+const round = (n: number, d: number) => Number((n || 0).toFixed(d));
 const ROUND_MODES: [RoundMode, string][] = [["NONE", "No"], ["AUTO", "Automatic"], ["MANUAL", "Type it"]];
 const SMALL = "w-full border border-surface-border rounded px-2 py-1.5 text-xs bg-white focus:outline-none focus:ring-1 focus:ring-navy-500/20";
 const roundMode = (auto: unknown, amount: number): RoundMode => (auto ? "AUTO" : amount ? "MANUAL" : "NONE");
@@ -95,7 +96,7 @@ export default function PurchaseInvoicesClient({
   const [days, setDays]             = useState(30);
   const [due, setDue]               = useState(() => addDays(today, 30));
   const [other, setOther]           = useState(0);
-  const [round, setRound]           = useState<{ mode: RoundMode; amount: number }>({ mode: "AUTO", amount: 0 });
+  const [roundOff, setRoundOff]           = useState<{ mode: RoundMode; amount: number }>({ mode: "AUTO", amount: 0 });
   const edit = useEntryEdit("purchase_invoices");
   const old = edit.entry?.header;
 
@@ -109,13 +110,13 @@ export default function PurchaseInvoicesClient({
     if (n !== null && n >= 0 && n <= MAX_TERMS_DAYS) setDays(n);
   };
 
-  const resetForm = () => { setLines([]); setRcm(false); setIsInter(false); setTerms(today, 30); setOther(0); setRound({ mode: "AUTO", amount: 0 }); edit.close(); };
+  const resetForm = () => { setLines([]); setRcm(false); setIsInter(false); setTerms(today, 30); setOther(0); setRoundOff({ mode: "AUTO", amount: 0 }); edit.close(); };
   const closeForm = () => { setIsOpen(false); if (edit.entry) resetForm(); };
   const fillFrom = (e: EntryForEdit) => {
     setIsInter(!!e.header.is_interstate); setRcm(!!e.header.is_reverse_charge);
     setTerms(e.header.invoice_date, Number(e.header.payment_terms_days ?? 0)); setOther(Number(e.header.other_charges ?? 0));
     const own = Math.round((Number(e.header.round_off ?? 0) - e.lines.reduce((s, l) => s + Number(l.round_off ?? 0), 0)) * 100) / 100;
-    setRound({ mode: roundMode(e.header.round_off_auto, own), amount: own });
+    setRoundOff({ mode: roundMode(e.header.round_off_auto, own), amount: own });
     setLines(e.lines.map((l) => ({
       id: l.id, row_id: l.id, product_id: l.product_id, description: l.description ?? "", hsn_code: l.hsn_code ?? "", batch_number: l.batch_number ?? "",
       manufacture_date: l.manufacture_date ?? "", expiry_date: l.expiry_date ?? "", received_qty: Number(l.received_qty), free_qty: Number(l.free_qty ?? 0),
@@ -157,7 +158,7 @@ export default function PurchaseInvoicesClient({
     discountType: l.discount_type, discountValue: l.discount_value,
     enteredTotal: l.entered_total, totalBasis: l.total_basis, roundMode: l.round_mode, roundOff: l.round_off,
   }));
-  const totals = purchaseTotals(calcs, { otherCharges: other, isRcm, roundMode: round.mode, roundOff: round.amount });
+  const totals = purchaseTotals(calcs, { otherCharges: other, isRcm, roundMode: roundOff.mode, roundOff: roundOff.amount });
 
   const handleCreate = (formData: FormData) => {
     if (lines.length === 0) { toast.error("Add at least one product line."); return; }
@@ -467,6 +468,8 @@ export default function PurchaseInvoicesClient({
                 <div className="space-y-2">
                   {lines.map((line, i) => {
                     const c = calcs[i];
+                    const picked = lookups.products.find((p) => p.id === line.product_id);
+                    const kg = picked?.kgPerUnit ?? null, stockUnit = picked?.uom ?? "";
                     return (
                       <div key={line.id} className="border border-surface-border rounded-lg p-3 space-y-2 bg-surface-subtle/30">
                         <div className="flex items-center justify-between">
@@ -505,12 +508,29 @@ export default function PurchaseInvoicesClient({
                             <label className="text-xs text-ink-muted">UoM *</label>
                             <input value={line.unit_of_measure} onChange={(e) => updateLine(line.id, "unit_of_measure", e.target.value)}
                               placeholder="BAG / KG" className="w-full border border-surface-border rounded px-2 py-1.5 text-xs focus:outline-none focus:ring-1 focus:ring-navy-500/20" />
+                            {picked && line.unit_of_measure.trim().toUpperCase() !== stockUnit.trim().toUpperCase() && <p className="text-[11px] leading-tight text-amber-700 mt-0.5">Stock is kept in {stockUnit}: give the quantity in {stockUnit}.</p>}
                           </div>
                           <div>
                             <label className="text-xs text-ink-muted">Rate before GST *</label>
                             <NumBox value={c.unitPrice} onChange={(v) => patchLine(line.id, { unit_price: v ?? 0, entered_total: null })} aria-label="Rate" />
                           </div>
                         </div>
+                        {kg === null && picked?.category === "FERTILIZER" && !picked.packSize && /^(bag|bags|pkt|packet)$/i.test(stockUnit.trim()) && (
+                          <p className="text-[11px] leading-tight text-ink-muted">Bill in tonnes? Give this product its pack size in KG (Products, Edit), then tonnes can be typed here.</p>
+                        )}
+                        {kg !== null && (
+                          <div className="grid grid-cols-3 gap-2 rounded bg-surface-subtle p-2">
+                            <div>
+                              <label className="text-xs text-ink-muted">Bill in tonnes: quantity</label>
+                              <NumBox value={round(line.received_qty * kg / 1000, 4)} onChange={(v) => updateLine(line.id, "received_qty", round((v ?? 0) * 1000 / kg, 3))} aria-label="Tonnes" />
+                            </div>
+                            <div>
+                              <label className="text-xs text-ink-muted">Rate per tonne</label>
+                              <NumBox value={round(c.unitPrice * 1000 / kg, 2)} onChange={(v) => patchLine(line.id, { unit_price: round((v ?? 0) * kg / 1000, 4), entered_total: null })} aria-label="Rate per tonne" />
+                            </div>
+                            <p className="text-[11px] leading-tight text-ink-muted self-end pb-1">1 {stockUnit} = {kg} kg. Stock is kept in {stockUnit}; tonnes are changed into {stockUnit} here.</p>
+                          </div>
+                        )}
                         <div className="grid grid-cols-2 gap-2">
                           <div>
                             <label className="text-xs text-ink-muted">Discount before GST</label>
@@ -592,10 +612,10 @@ export default function PurchaseInvoicesClient({
                     <div className="flex justify-between items-center text-ink-muted">
                       <span>Round off invoice</span>
                       <span className="flex gap-1 w-52">
-                        <select name="round_mode" aria-label="Round off invoice" value={round.mode} onChange={(e) => setRound((r) => ({ ...r, mode: e.target.value as RoundMode }))} className={SMALL}>
+                        <select name="round_mode" aria-label="Round off invoice" value={roundOff.mode} onChange={(e) => setRoundOff((r) => ({ ...r, mode: e.target.value as RoundMode }))} className={SMALL}>
                           {ROUND_MODES.map(([v, t]) => <option key={v} value={v}>{t}</option>)}
                         </select>
-                        <NumBox name="round_off" negative disabled={round.mode !== "MANUAL"} value={totals.invoiceRound} onChange={(v) => setRound((r) => ({ ...r, amount: v ?? 0 }))}
+                        <NumBox name="round_off" negative disabled={roundOff.mode !== "MANUAL"} value={totals.invoiceRound} onChange={(v) => setRoundOff((r) => ({ ...r, amount: v ?? 0 }))}
                           className="text-right" aria-label="Invoice round-off amount" />
                       </span>
                     </div>

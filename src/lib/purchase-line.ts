@@ -3,11 +3,12 @@
  * server action, so that the screen shows exactly what is saved.
  *
  *  - Discount: percent or rupees, always taken off the price before GST is applied (client's rule of 2027-01-01).
+ *  - GST: CGST and SGST are rounded each on its own (2.5% + 2.5%), as on the companies' bills, so both are always equal.
  *  - Total: when the amount of an item is typed instead of its rate, the rate is worked out from it and the amount is kept to the paisa.
  *  - Round-off: per item and for the whole invoice, automatic (nearest rupee) or typed. It changes what is paid, never the GST.
  *  - Reverse charge: the bill carries no GST, so a total "with GST" means the same as one before GST.
  */
-import { round2, splitGst, splitGstAmount, sumLines, type DocTotals, type LineResult } from "./gst";
+import { round2, splitGst, splitGstAmount, sumLines, type DocTotals, type GstSplit, type LineResult } from "./gst";
 
 export type DiscountType = "PERCENT" | "AMOUNT";
 export type TaxBasis = "BEFORE_TAX" | "AFTER_TAX";
@@ -44,19 +45,35 @@ export interface PurchaseLineResult extends LineResult {
 
 const round4 = (n: number) => Math.round((n + Number.EPSILON) * 10000) / 10000;
 
+/** GST of a purchase: each half rounded by itself (a supplier's bill shows 28,965.48 + 28,965.48, not .48 + .47). */
+export function purchaseGst(taxable: number, gstRate: number, isInterstate: boolean): GstSplit {
+  if (isInterstate) return splitGst(taxable, gstRate, true);
+  const half = round2((taxable * gstRate) / 200);
+  return { cgst: half, cgstRate: gstRate / 2, sgst: half, sgstRate: gstRate / 2, igst: 0, igstRate: 0 };
+}
+
+/** Value and GST inside a total with GST: a value whose GST gives exactly this total, if there is one within a paisa. */
+function outOfTotal(total: number, gstRate: number, isInterstate: boolean): { taxable: number; split: GstSplit } {
+  const about = round2(total / (1 + gstRate / 100));
+  for (const d of [0, -0.01, 0.01]) {
+    const taxable = round2(about + d), split = purchaseGst(taxable, gstRate, isInterstate);
+    if (taxable >= 0 && round2(taxable + split.cgst + split.sgst + split.igst) === round2(total)) return { taxable, split };
+  }
+  return { taxable: about, split: splitGstAmount(round2(total - about), gstRate, isInterstate) };
+}
+
 /** What to add to reach the nearest rupee. */
 export const autoRound = (n: number): number => round2(Math.round(round2(n)) - round2(n)) + 0;
 
 export function computePurchaseLine(i: PurchaseLineInput): PurchaseLineResult {
   const type = i.discountType ?? "PERCENT", value = i.discountValue ?? 0;
-  const factor = i.isRcm ? 1 : 1 + i.gstRate / 100;
   let error: string | null = null;
-  let gross: number, taxable: number, gst: number | null = null, unitPrice = i.unitPrice;
+  let gross: number, taxable: number, inside: GstSplit | null = null, unitPrice = i.unitPrice;
 
   if (i.enteredTotal != null) {
     const inclusive = (i.totalBasis ?? "AFTER_TAX") === "AFTER_TAX" && !i.isRcm;
-    taxable = inclusive ? round2(i.enteredTotal / factor) : round2(i.enteredTotal);
-    if (inclusive) gst = round2(i.enteredTotal - taxable);
+    if (inclusive) ({ taxable, split: inside } = outOfTotal(i.enteredTotal, i.gstRate, i.isInterstate));
+    else taxable = round2(i.enteredTotal);
     if (type === "PERCENT") {
       if (value >= 100) { error = "the rate cannot be worked out with a discount of 100%"; gross = taxable; }
       else gross = round2(taxable / (1 - value / 100));
@@ -68,7 +85,7 @@ export function computePurchaseLine(i: PurchaseLineInput): PurchaseLineResult {
   }
   if (taxable < 0) error = "the discount is more than the price";
 
-  const split = gst === null ? splitGst(taxable, i.gstRate, i.isInterstate) : splitGstAmount(gst, i.gstRate, i.isInterstate);
+  const split = inside ?? purchaseGst(taxable, i.gstRate, i.isInterstate);
   const withGst = round2(taxable + split.cgst + split.sgst + split.igst);
   const base = i.isRcm ? taxable : withGst;
   const mode = i.roundMode ?? "NONE";
