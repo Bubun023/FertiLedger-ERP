@@ -77,7 +77,7 @@ describe("papers", () => {
     const rq = await createReturnRequest({ invoiceId: invoice, ...head, lines: [{ originalLineId: line.id, requestedQty: 10, soldByBuyerQty: 0 }] });
     mustSucceed(rq, "create");
     const id = (rq as { requestId: string }).requestId;
-    const mine = async () => (await getReturnRegister()).find((r) => r.request_id === id)!;
+    const mine = async () => (await getReturnRegister({ show: "every", q: (rq as { requestNo: string }).requestNo })).rows.find((r) => r.request_id === id)!;
     mustSucceed(await verifyReturnCompliance({ requestId: id, passed: true, ifmsStatus: "NOT_APPLICABLE" }), "compliance");
     const d = await getReturnRequestDetail(id);
     mustSucceed(await verifyReturnCustody({ requestId: id, actualStatus: "RETURNED_PHYSICALLY", returnLocationId: stock.location, lines: [{ lineId: d!.lines[0].id, verifiedQty: 10 }] }), "custody");

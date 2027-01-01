@@ -11,12 +11,15 @@ import { getUserContext, writeAuditLog } from "./context";
 import { amendEntry, type EditOf } from "@/lib/entries-server";
 import { computeLine, sumLines, round2 } from "@/lib/gst";
 import { createSalesInvoice } from "./sales-invoices";
+import { istToday as today } from "@/lib/daily-work";
+import { readPage } from "@/lib/read-page";
+import { returnFilters, returnShow, type ReturnFilters, type ReturnList } from "@/lib/sales-list";
+import type { RawFilters } from "@/lib/voucher-list";
 import { ACTUAL_STATUSES, GOODS_BACK_STATUSES, IFMS_STATUSES, RETURN_REASONS, remainingToReinvoice } from "@/lib/sales-returns";
 
 const isoDate = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Pick a date");
 type Result<T = object> = ({ success: true } & T) | { success: false; error: string };
 const fail = (e: unknown, fallback: string) => ({ success: false as const, error: e instanceof Error ? e.message : fallback });
-const today = () => new Date().toISOString().slice(0, 10);
 
 const GOODS_BACK = new Set(GOODS_BACK_STATUSES);
 
@@ -41,14 +44,24 @@ export interface ReturnRegisterRow {
   cancelled_at: string | null; cancelled_by_name: string | null; cancel_reason: string | null; corrected_at: string | null;
 }
 
-export async function getReturnRegister(): Promise<ReturnRegisterRow[]> {
-  const ctx = await getUserContext();
-  const supabase = createClient();
-  const { data, error } = await supabase.from("vw_return_register").select("*")
-    .eq("organisation_id", ctx.organisationId)
-    .order("request_date", { ascending: false }).order("request_no", { ascending: false }).limit(500);
-  if (error) throw new Error(`Return register error: ${error.message}`);
-  return (data ?? []) as ReturnRegisterRow[];
+/** One page; filters as in the address of the list. Without any: what needs action. */
+export async function getReturnRegister(params: RawFilters = {}): Promise<ReturnList> {
+  await getUserContext();
+  const f = returnFilters(params);
+  const list = await readPage<{ filters: Omit<ReturnFilters, "show"> & { show: string } } & Omit<ReturnList, "filters">>("rpt_return_requests", { ...f, show: returnShow(f) });
+  return { ...list, filters: { ...f, page: list.filters.page } };
+}
+
+/** Everything that matches the filters, for the CSV file. */
+export async function getReturnExport(f: ReturnFilters): Promise<{ rows: ReturnRegisterRow[] } | { error: string }> {
+  try {
+    await getUserContext();
+    const safe = returnFilters({ ...f, page: "1" }), { status, q, from, to } = safe, show = returnShow(safe);
+    const { data, error } = await createClient().rpc("rpt_return_requests", { p_status: status === "ALL" ? null : status, p_show: show === "ALL" ? null : show,
+      p_q: q || null, p_from: from || null, p_to: to || null, p_page: 1, p_size: 20000 });
+    if (error) throw new Error(error.message);
+    return { rows: data.rows as ReturnRegisterRow[] };
+  } catch (e) { return { error: e instanceof Error ? e.message : "Could not load the returns." }; }
 }
 
 export interface ReturnRequestLine {

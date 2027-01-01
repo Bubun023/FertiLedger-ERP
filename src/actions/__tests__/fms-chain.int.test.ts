@@ -11,7 +11,7 @@ import { createPurchaseInvoice, postPurchaseInvoice } from "@/actions/purchase-i
 import { createFarmerSale, postFarmerSale } from "@/actions/farmer-sales";
 import {
   getFmsLedger, runFmsReconciliation, resolveFmsReconciliation, importFmsData, getFmsImportDetail,
-  reissueFarmerSale, cancelFarmerSale, getCancellableFarmerSales,
+  reissueFarmerSale, cancelFarmerSale, getReissueList,
 } from "@/actions/fms";
 import {
   createSubsidyClaim, submitSubsidyClaim, recordSubsidyReceipt, getSubsidyClaims, getSubsidyClaimDetail, getSubsidyOverview, getBankAccountOptions,
@@ -116,7 +116,8 @@ describe("cancel & reissue", () => {
 
     mustSucceed(await postFarmerSale(await saleId(4)), "post the replacement");
     expect(await stockOf({ batchId: ids.batch })).toBe(stockAfterSale + 5 - 4);
-    expect((await getCancellableFarmerSales()).some((x) => x.id === id)).toBe(false);
+    expect((await getReissueList({ q: pos(3) })).total).toBe(0);
+    expect((await getReissueList({ q: pos(3), show: "done" })).rows).toMatchObject([{ id, cancel_reason: "wrong qty keyed at the PoS", reissued_as: (await getReissueList({ q: pos(4) })).rows[0].sale_number }]);
   });
 
   it("an FMS officer may cancel/reissue; a sales manager may not", async () => {

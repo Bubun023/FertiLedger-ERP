@@ -220,6 +220,14 @@ SELECT t_eq('no journal for a cancelled unposted sale',
   (SELECT COUNT(*) FROM journal_vouchers WHERE reference_id = '00000000-0000-0000-0000-00000000f1a2'), 0);
 SELECT t_eq('stock untouched by unposted cancel', (SELECT SUM(balance_qty) FROM stock_balance), 92);
 
+-- the list of Cancel & Reissue (migration 100)
+CREATE TEMP TABLE lst AS SELECT rpt_farmer_sales() AS j;
+SELECT t_eq('list: can be cancelled', (SELECT (j->'counts'->>'CANCELLABLE')::int FROM lst), (SELECT count(*) FROM farmer_sales WHERE status::text IN ('POS_PENDING', 'POS_RECORDED', 'POSTED')));
+SELECT t_eq('list: ' || s || ' lists what its button counts', (rpt_farmer_sales(p_show => s)->>'total')::int, (SELECT (j->'counts'->>s)::int FROM lst)) FROM unnest(ARRAY['CANCELLABLE', 'DONE', 'WAITING']) s;
+SELECT t_eq('list: two cancelled', (SELECT (j->'counts'->>'DONE')::int FROM lst), 2);
+SELECT t_eq('list: the latest cancellation first', (SELECT (x->>'sale_number' = 'FS-T-2')::int FROM (SELECT rpt_farmer_sales(p_show => 'DONE')->'rows'->0 AS x) y), 1);
+SELECT t_eq('list: names the replacement', (SELECT count(*) FROM jsonb_array_elements(rpt_farmer_sales(p_show => 'DONE')->'rows') x JOIN farmer_sales f ON f.sale_number = x->>'reissued_as' WHERE f.pos_transaction_id = 'POS-0002'), 1);
+
 -- 4. TENANT ISOLATION ------------------------------------------------------------------------
 SELECT set_config('request.jwt.claim.sub', :U2, false);
 SELECT t_eq('other tenant sees no FMS ledger', (SELECT COUNT(*) FROM vw_fms_ledger), 0);

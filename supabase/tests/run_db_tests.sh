@@ -28,7 +28,7 @@ docker exec "$C" psql -U postgres -q -c "DROP DATABASE IF EXISTS fl WITH (FORCE)
 docker cp "$(w "$HERE/supabase_stub.sql")" "$C:/stub.sql" >/dev/null
 docker exec "$C" psql -U postgres -d fl -v ON_ERROR_STOP=1 -q -f /stub.sql >/dev/null
 
-for f in "$MIG"/0*.sql; do
+for f in "$MIG"/[0-9]*.sql; do
   docker cp "$(w "$f")" "$C:/m.sql" >/dev/null
   if ! out=$(docker exec "$C" psql -U postgres -d fl -v ON_ERROR_STOP=1 -q -1 -f /m.sql 2>&1); then
     echo "MIGRATION FAILED: $(basename "$f")"; echo "$out" | grep -iE "error|detail|context" | head -5; exit 1

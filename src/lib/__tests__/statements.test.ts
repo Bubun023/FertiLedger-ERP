@@ -38,6 +38,13 @@ describe("buildBalanceSheet", () => {
   });
 });
 
+describe("rounding in the balance sheet", () => {
+  it("a balanced sheet has a difference of 0, not -0", () => {
+    const s = buildBalanceSheet([a("1001", "ASSET", 200.6), a("2001", "LIABILITY", -100.2), a("2100", "EQUITY", -100.4)]);
+    expect(s.difference).toBe(0);
+  });
+});
+
 describe("toCsv", () => {
   it("quotes commas, quotes and newlines and starts with a BOM", () => {
     const out = toCsv([{ key: "n", label: "Name" }, { key: "v", label: "Value" }], [{ n: 'A, "B"', v: 1 }, { n: "line\nbreak", v: null }]);

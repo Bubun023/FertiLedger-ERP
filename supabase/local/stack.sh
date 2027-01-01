@@ -19,7 +19,7 @@ wait_db() { for _ in $(seq 1 60); do docker exec "$DB" pg_isready -U postgres -h
 
 apply_migrations() {
   echo "applying migrations (as the non-superuser postgres role, like Supabase)..."
-  for f in "$ROOT"/supabase/migrations/0*.sql; do
+  for f in "$ROOT"/supabase/migrations/[0-9]*.sql; do
     docker cp "$(w "$f")" "$DB:/m.sql" >/dev/null
     if ! out=$(docker exec "$DB" psql -U postgres -d postgres -v ON_ERROR_STOP=1 -q -1 -f /m.sql 2>&1); then
       echo "MIGRATION FAILED: $(basename "$f")"; echo "$out" | head -8; exit 1

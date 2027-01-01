@@ -14,7 +14,7 @@ export type BalanceSheet = {
   difference: number;
 };
 
-const r2 = (n: number) => Math.round((n + Number.EPSILON) * 100) / 100;
+const r2 = (n: number) => Math.round((n + Number.EPSILON) * 100) / 100 + 0; // "+ 0": never -0
 
 function groupUp(rows: AccountBalance[], sign: 1 | -1): BsGroup[] {
   const map = new Map<string, BsGroup>();

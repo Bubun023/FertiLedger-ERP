@@ -5,9 +5,11 @@ import { cn } from '@/lib/utils';
 
 type Filters = { status: string; show: string; from: string; to: string };
 /** Status buttons with their counts, extra "show only" buttons, search box and dates of a paged list (see useListFilters). */
-export default function ListFilterBar<F extends Filters>({ filters, counts, statuses, shows, placeholder, search, setSearch, go }: {
+export default function ListFilterBar<F extends Filters>({ filters, counts, statuses, shows, placeholder, search, setSearch, go, first }: {
   filters: F; counts: Record<string, number>; statuses: [F['status'], string][]; shows: [F['show'], string][];
   placeholder: string; search: string; setSearch: (v: string) => void; go: (change: Partial<F>) => void;
+  /** buttons in place of "All" */
+  first?: { label: string; on: boolean; change: Partial<F> }[];
 }) {
   const n = (k: string) => (counts[k] ?? 0).toLocaleString('en-IN');
   const pill = (key: string, label: string, on: boolean, change: Partial<Filters>) => (
@@ -19,9 +21,9 @@ export default function ListFilterBar<F extends Filters>({ filters, counts, stat
   return (
     <div className="space-y-3">
       <div className="flex flex-wrap gap-2">
-        {pill('ALL', 'All', filters.status === 'ALL', { status: 'ALL' })}
+        {first ? first.map((b) => pill(b.label, b.label, b.on, b.change)) : pill('ALL', 'All', filters.status === 'ALL', { status: 'ALL' })}
         {statuses.map(([v, label]) => pill(v, `${label} (${n(v)})`, filters.status === v, { status: v }))}
-        <span className="mx-1 hidden w-px bg-surface-border sm:block" />
+        {shows.length > 0 && <span className="mx-1 hidden w-px bg-surface-border sm:block" />}
         {shows.map(([v, label]) => pill(v, `${label} (${n(v)})`, filters.show === v, { show: filters.show === v ? 'ALL' : v }))}
       </div>
       <div className="flex flex-wrap items-center gap-3">

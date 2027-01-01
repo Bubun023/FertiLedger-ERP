@@ -1,6 +1,7 @@
 "use client";
 
 import { useState, useTransition, useMemo, useEffect } from "react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { Sprout, Plus, X, ShieldAlert, CheckCircle } from "lucide-react";
 import { toast } from "sonner";
@@ -193,6 +194,9 @@ export default function FarmerSalesClient({ list, lookups }: { list: FarmerSaleL
                         className="text-xs px-2 py-1 bg-leaf-700 text-white rounded hover:bg-leaf-700/90 disabled:opacity-50">
                         Post
                       </button>
+                    )}
+                    {(s.status === "POSTED" || WAITING.includes(s.status)) && !draftsOnly && (
+                      <Link href={`/fms/reissue?q=${encodeURIComponent(s.sale_number)}`} className="mt-1 block whitespace-nowrap text-xs text-ink-muted underline">Cancel / reissue</Link>
                     )}
                   </td>
                 </tr>

@@ -8,7 +8,7 @@ import { cn, formatCurrency, formatDate } from "@/lib/utils";
 import { downloadCsv } from "@/lib/csv-export";
 import {
   approveReinvoiceOverride, approveReturnRequest, correctReturnRequest, createCreditNoteFromReturn, createReinvoiceDraft, createReturnRequest,
-  getReturnRequestDetail, getReturnableLines, rejectReturnRequest, verifyReturnCompliance, verifyReturnCustody,
+  getReturnExport, getReturnRequestDetail, getReturnableLines, rejectReturnRequest, verifyReturnCompliance, verifyReturnCustody,
   type ReinvoiceDraft, type ReturnRegisterRow, type ReturnRequestDetail, type ReturnableInvoice, type ReturnableLine,
 } from "@/actions/sales-returns";
 import EntryActions from "@/components/entries/EntryActions";
@@ -16,21 +16,30 @@ import { useEntryEdit, correctedToast, EditBanner, EntryNote, type EntryEdit } f
 import type { EntryRight } from "@/lib/entries";
 import { postCreditNote } from "@/actions/credit-notes";
 import InvoicePicker from "@/components/forms/InvoicePicker";
+import ListFilterBar from "@/components/lists/ListFilterBar";
+import ListPager from "@/components/lists/ListPager";
+import ListTotals from "@/components/lists/ListTotals";
+import { useListFilters } from "@/components/lists/useListFilters";
+import { istToday as todayIso } from "@/lib/daily-work";
+import { orderQuery } from "@/lib/order-list";
+import type { ReturnFilters, ReturnList, ReturnStatus } from "@/lib/sales-list";
+import { VOUCHER_PAGE_SIZE } from "@/lib/voucher-list";
 import { postSalesInvoice } from "@/actions/sales-invoices";
 import { creditOverText } from "@/lib/credit";
 import { ACTUAL_LABEL, ACTUAL_STATUSES, GOODS_BACK_STATUSES, IFMS_STATUSES, REASON_LABEL, RETURN_REASONS } from "@/lib/sales-returns";
 
 const STATUS_CLASS: Record<string, string> = { SUBMITTED: "badge-warning", APPROVED: "badge-info", CREDITED: "badge-success", REJECTED: "badge-danger", CANCELLED: "badge-gray" };
 const label = (s: string | null | undefined) => (s ?? "").replace(/_/g, " ").toLowerCase();
-const todayIso = () => new Date().toISOString().slice(0, 10);
+const n = (v: number | undefined) => (v ?? 0).toLocaleString("en-IN");
+const PILLS: [ReturnStatus, string][] = [["SUBMITTED", "Submitted"], ["APPROVED", "Approved"], ["CREDITED", "Credited"], ["REJECTED", "Rejected"], ["CANCELLED", "Cancelled"]];
 const qty = (n: number | null | undefined) => (n == null ? "—" : Number(n).toLocaleString("en-IN"));
 
 type Panel = { id: string; kind: "compliance" | "custody" | "reinvoice" } | null;
 
 export default function ReturnsClient({
-  rows, invoices, drafts, customers, locations, right,
+  list, invoices, drafts, customers, locations, right,
 }: {
-  rows: ReturnRegisterRow[];
+  list: ReturnList;
   invoices: ReturnableInvoice[];
   drafts: ReinvoiceDraft[];
   customers: { id: string; name: string }[];
@@ -39,20 +48,13 @@ export default function ReturnsClient({
 }) {
   const router = useRouter();
   const [busy, start] = useTransition();
-  const [filter, setFilter] = useState<"OPEN" | "ALL">("OPEN");
+  const { rows, filters, counts } = list;
+  const { search, setSearch, loading, go } = useListFilters(filters, (f) => `/sales/returns${orderQuery(f)}`);
+  const needsAction = filters.status === "ALL" && filters.show === "ALL";
   const [showForm, setShowForm] = useState(false);
   const [panel, setPanel] = useState<Panel>(null);
   const edit = useEntryEdit("sales_return_requests");
   function closeForm() { setShowForm(false); edit.close(); }
-
-  const isOpen = (r: ReturnRegisterRow) =>
-    r.status === "SUBMITTED" || r.status === "APPROVED" ||
-    (r.status === "CREDITED" && GOODS_BACK_STATUSES.includes(r.actual_status ?? "") && !r.fresh_invoices?.includes("POSTED"));
-  const shown = rows.filter((r) => filter === "ALL" || isOpen(r));
-  const awaitingChecks = rows.filter((r) => r.status === "SUBMITTED").length;
-  const awaitingCredit = rows.filter((r) => r.status === "APPROVED").length;
-  const repeatParties = new Set(rows.filter((r) => r.party_returns_12m >= 3).map((r) => r.customer_id)).size;
-  const sameBuyer = rows.filter((r) => r.same_buyer_reinvoices > 0).length;
 
   function run(fn: () => Promise<{ success: boolean; error?: string }>, ok: string, after?: () => void) {
     start(async () => {
@@ -112,11 +114,18 @@ export default function ReturnsClient({
   }
 
   function exportCsv() {
+    start(async () => {
+      const res = await getReturnExport(filters);
+      if ("error" in res) { toast.error(res.error); return; }
+      saveCsv(res.rows);
+    });
+  }
+  function saveCsv(all: ReturnRegisterRow[]) {
     downloadCsv(`sales-returns-${todayIso()}.csv`,
       ["Request", "Date", "Status", "Original invoice", "Invoice date", "Days after invoice", "Customer", "Reason", "Detail", "Party letter",
        "Actual status", "Compliance", "iFMS status", "iFMS correction ref", "Buyer ITC claimed", "ITC declaration", "Requested", "Verified",
        "Sold by buyer", "Approved by", "Credit note", "CN date", "Credit amount", "Fresh invoices", "Same-buyer re-invoices", "Party returns (12m)"],
-      shown.map((r) => [r.request_no, r.request_date, r.status, r.original_invoice_no, r.original_invoice_date, r.days_after_invoice, r.customer_name,
+      all.map((r) => [r.request_no, r.request_date, r.status, r.original_invoice_no, r.original_invoice_date, r.days_after_invoice, r.customer_name,
         r.reason_code, r.reason_detail, r.party_letter_ref, r.actual_status, r.compliance_status, r.ifms_status, r.ifms_correction_ref,
         r.buyer_itc_claimed ? "yes" : "no", r.itc_declaration_ref, r.requested_qty, r.verified_qty, r.sold_by_buyer_qty, r.approval_authority,
         r.credit_note_number, r.credit_note_date, r.credit_amount, r.fresh_invoices, r.same_buyer_reinvoices, r.party_returns_12m]));
@@ -124,44 +133,35 @@ export default function ReturnsClient({
 
   return (
     <div className="space-y-6">
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
-        <div className={cn("card p-4", awaitingChecks > 0 && "border-warning-500")}><p className="text-xs text-ink-muted uppercase">Awaiting checks / approval</p>
-          <p className="text-2xl font-bold mt-1">{awaitingChecks}</p></div>
-        <div className="card p-4"><p className="text-xs text-ink-muted uppercase">Approved, not credited</p>
-          <p className="text-2xl font-bold mt-1">{awaitingCredit}</p></div>
-        <div className={cn("card p-4", repeatParties > 0 && "border-warning-500")}><p className="text-xs text-ink-muted uppercase">Parties with 3+ returns (12 m)</p>
-          <p className="text-2xl font-bold mt-1">{repeatParties}</p></div>
-        <div className={cn("card p-4", sameBuyer > 0 && "border-warning-500")}><p className="text-xs text-ink-muted uppercase">Re-invoiced to same buyer</p>
-          <p className="text-2xl font-bold mt-1">{sameBuyer}</p></div>
-      </div>
+      <ListTotals items={[["Awaiting checks / approval", n(counts.SUBMITTED)], ["Approved, not credited", n(counts.APPROVED)],
+        ["Parties with 3+ returns (12 m)", n(list.totals.repeat_parties)], ["Re-invoiced to same buyer", n(list.totals.same_buyer)]]} />
 
-      <div className="flex flex-wrap gap-2 items-center justify-between">
-        <div className="flex gap-1">
-          {(["OPEN", "ALL"] as const).map((s) => (
-            <button key={s} onClick={() => setFilter(s)} className={cn("px-3 py-1.5 text-xs font-medium rounded-lg border",
-              filter === s ? "bg-navy-950 text-white border-navy-950" : "border-surface-border text-ink-muted")}>
-              {s === "OPEN" ? "Needs action" : "All"}
-            </button>
-          ))}
-        </div>
-        <div className="flex gap-2">
-          <button onClick={exportCsv} className="btn border border-surface-border flex items-center gap-1 text-sm"><Download className="w-4 h-4" />CSV</button>
-          <button onClick={() => (showForm ? closeForm() : setShowForm(true))} className="btn-primary flex items-center gap-1"><Plus className="w-4 h-4" />New return request</button>
-        </div>
+      <ListFilterBar<ReturnFilters> filters={filters} counts={counts} statuses={PILLS} shows={[]}
+        first={[{ label: `Needs action (${n(counts.OPEN)})`, on: needsAction, change: { status: "ALL", show: "ALL" } },
+                { label: `All (${n(counts.EVERY)})`, on: filters.status === "ALL" && !needsAction, change: { status: "ALL", show: "EVERY" } }]}
+        placeholder="Request, invoice, customer, letter, credit note…" search={search} setSearch={setSearch} go={go} />
+
+      <div className="flex gap-2 justify-end">
+        <button onClick={exportCsv} disabled={busy || list.total === 0} className="btn border border-surface-border flex items-center gap-1 text-sm disabled:opacity-50"><Download className="w-4 h-4" />CSV</button>
+        <button onClick={() => (showForm ? closeForm() : setShowForm(true))} className="btn-primary flex items-center gap-1"><Plus className="w-4 h-4" />New return request</button>
       </div>
 
       {showForm && <RequestForm key={edit.entry?.id ?? "new"} invoices={invoices} edit={edit} busy={busy} start={start} onClose={closeForm}
                                 onDone={() => { closeForm(); setPanel(null); router.refresh(); }} />}
 
-      <div className="card overflow-x-auto">
-        {shown.length === 0 ? <p className="p-10 text-center text-sm text-ink-muted">No return requests{filter === "OPEN" ? " need action" : ""}.</p> : (
+      <div className="card overflow-hidden">
+        <div className={cn("overflow-x-auto transition-opacity", loading && "opacity-50")} aria-busy={loading}>
+        {rows.length === 0 ? <div className="p-10 text-center text-sm text-ink-muted">
+          {needsAction ? "No return request needs action" : "No return request"}{filters.q || filters.from || filters.to ? " in this search." : "."}
+          {needsAction && (counts.EVERY ?? 0) > 0 && <button onClick={() => go({ show: "EVERY" })} className="ml-2 text-leaf-700 underline">Show all {n(counts.EVERY)}</button>}
+        </div> : (
           <table className="data-table">
             <thead><tr>
               <th>Request</th><th>Original invoice</th><th>Customer</th><th>Reason</th>
               <th className="text-right">Req. / verified</th><th>Checks</th><th>Status</th><th>Credit note</th><th>Fresh invoice</th><th></th>
             </tr></thead>
             <tbody>
-              {shown.map((r) => {
+              {rows.map((r) => {
                 const rowDrafts = drafts.filter((d) => d.reinvoice_of_request_id === r.request_id);
                 const goodsBack = GOODS_BACK_STATUSES.includes(r.actual_status ?? "");
                 return [
@@ -223,6 +223,8 @@ export default function ReturnsClient({
             </tbody>
           </table>
         )}
+        </div>
+        <ListPager page={filters.page} size={VOUCHER_PAGE_SIZE} shown={rows.length} total={list.total} noun="requests" loading={loading} onPage={(page) => go({ page })} />
       </div>
     </div>
   );

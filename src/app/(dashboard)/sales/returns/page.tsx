@@ -1,35 +1,26 @@
 import type { Metadata } from "next";
-import { getReinvoiceDrafts, getReturnRegister, getReturnableInvoices,
-         type ReinvoiceDraft, type ReturnRegisterRow, type ReturnableInvoice } from "@/actions/sales-returns";
-import { getParties } from "@/actions/parties";
+import { getReinvoiceDrafts, getReturnRegister, getReturnableInvoices } from "@/actions/sales-returns";
+import { getInvoiceCustomers } from "@/actions/sales-invoices";
 import { getLocations } from "@/actions/locations";
 import { getMyEntryRights } from "@/actions/entries";
-import { NO_RIGHT, type EntryRight } from "@/lib/entries";
+import { dbErrorMessage } from "@/lib/db-error";
+import type { RawFilters } from "@/lib/voucher-list";
+import LoadError from "@/components/LoadError";
 import ReturnsClient from "./ReturnsClient";
 
 export const metadata: Metadata = { title: "Sales Returns — FertiLedger ERP" };
 export const dynamic = "force-dynamic";
 
-export default async function SalesReturnsPage() {
-  let rows: ReturnRegisterRow[] = [];
-  let invoices: ReturnableInvoice[] = [];
-  let drafts: ReinvoiceDraft[] = [];
-  let customers: { id: string; name: string }[] = [];
-  let locations: { id: string; name: string; type: string }[] = [];
-  let right: EntryRight = NO_RIGHT;
-  let error: string | null = null;
-  try {
-    const [r, i, d, pa, lo, rights] = await Promise.all([getReturnRegister(), getReturnableInvoices(), getReinvoiceDrafts(), getParties(), getLocations(), getMyEntryRights()]);
-    right = rights.sales_return_requests;
-    rows = r; invoices = i; drafts = d;
-    type P = { id: string; name: string; party_type: string; is_customer: boolean | null };
-    customers = (pa as P[]).filter((p) => p.is_customer || ["CUSTOMER", "BOTH"].includes(p.party_type)).map((p) => ({ id: p.id, name: p.name }));
-    type L = { id: string; name: string; location_type: string };
-    locations = (lo as L[]).filter((l) => l.location_type !== "IN_TRANSIT" && l.location_type !== "VIRTUAL")
-      .map((l) => ({ id: l.id, name: l.name, type: l.location_type }));
-  } catch (e) {
-    error = e instanceof Error ? e.message : "Could not load sales returns.";
-  }
+const load = (params: RawFilters) => Promise.all([getReturnRegister(params), getReturnableInvoices(), getReinvoiceDrafts(), getInvoiceCustomers(), getLocations(), getMyEntryRights()]);
+
+export default async function SalesReturnsPage({ searchParams = {} }: { searchParams?: RawFilters }) {
+  let data: Awaited<ReturnType<typeof load>>;
+  try { data = await load(searchParams); }
+  catch (e) { return <LoadError title="Sales Returns" message={dbErrorMessage(e, "Please try again.")} />; }
+  const [list, invoices, drafts, parties, lo, rights] = data;
+  const customers = parties.map((p) => ({ id: p.id, name: p.display_name ?? p.name }));
+  type L = { id: string; name: string; location_type: string };
+  const locations = (lo as L[]).filter((l) => l.location_type !== "IN_TRANSIT" && l.location_type !== "VIRTUAL").map((l) => ({ id: l.id, name: l.name, type: l.location_type }));
   return (
     <div className="max-w-7xl mx-auto">
       <div className="page-header">
@@ -42,8 +33,7 @@ export default async function SalesReturnsPage() {
           </p>
         </div>
       </div>
-      {error ? <div className="card p-4 text-sm text-danger-600">Could not load: {error}</div>
-             : <ReturnsClient rows={rows} invoices={invoices} drafts={drafts} customers={customers} locations={locations} right={right} />}
+      <ReturnsClient list={list} invoices={invoices} drafts={drafts} customers={customers} locations={locations} right={rights.sales_return_requests} />
     </div>
   );
 }

@@ -4,6 +4,9 @@ import { createClient } from "@/lib/supabase/server";
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import { getUserContext, writeAuditLog } from "./context";
+import { readPage } from "@/lib/read-page";
+import { reissueFilters, type ReissueFilters, type ReissueList } from "@/lib/sales-list";
+import type { RawFilters } from "@/lib/voucher-list";
 
 // ─── Types ────────────────────────────────────────────────────
 
@@ -170,33 +173,12 @@ export async function resolveFmsReconciliation(id: string, remarks: string) {
 
 // ─── Cancel & Reissue ─────────────────────────────────────────
 
-/** Sales that can still be cancelled (not yet cancelled, subsidy not yet claimed). */
-export async function getCancellableFarmerSales(): Promise<FmsLedgerRow[]> {
-  const supabase = createClient();
-  const ctx = await getUserContext();
-  const { data, error } = await supabase
-    .from("vw_fms_ledger")
-    .select("*")
-    .eq("organisation_id", ctx.organisationId)
-    .in("status", ["POS_PENDING", "POS_RECORDED", "POSTED"])
-    .order("sale_date", { ascending: false })
-    .limit(500);
-  if (error) throw new Error(`Cancellable sales error: ${error.message}`);
-  return (data ?? []) as FmsLedgerRow[];
-}
-
-export async function getCancelledFarmerSales(): Promise<FmsLedgerRow[]> {
-  const supabase = createClient();
-  const ctx = await getUserContext();
-  const { data, error } = await supabase
-    .from("vw_fms_ledger")
-    .select("*")
-    .eq("organisation_id", ctx.organisationId)
-    .eq("status", "CANCELLED")
-    .order("cancelled_at", { ascending: false })
-    .limit(200);
-  if (error) throw new Error(`Cancelled sales error: ${error.message}`);
-  return (data ?? []) as FmsLedgerRow[];
+/** One page of the sales that can still be cancelled (subsidy not claimed), or with ?show=done of the cancelled ones. */
+export async function getReissueList(params: RawFilters = {}): Promise<ReissueList> {
+  await getUserContext();
+  const f = reissueFilters(params);
+  const list = await readPage<{ filters: Omit<ReissueFilters, "show"> & { show: string } } & Omit<ReissueList, "filters">>("rpt_farmer_sales", { ...f, show: f.show === "DONE" ? "DONE" : "CANCELLABLE" });
+  return { ...list, filters: { ...f, page: list.filters.page } };
 }
 
 export async function cancelFarmerSale(saleId: string, reason: string) {
@@ -207,6 +189,7 @@ export async function cancelFarmerSale(saleId: string, reason: string) {
 
   await writeAuditLog({ ctx, action: "FMS_CANCEL", tableName: "farmer_sales", recordId: saleId, reason });
   revalidatePath("/fms/reissue");
+  revalidatePath("/sales/memo");
   revalidatePath("/fms/ledger");
   revalidatePath("/inventory/ledger");
   return { success: true };
@@ -243,6 +226,7 @@ export async function reissueFarmerSale(input: ReissueInput) {
   await writeAuditLog({ ctx, action: "FMS_REISSUE", tableName: "farmer_sales", recordId: d.saleId, reason: d.reason,
     newValues: { reissued_as: row.sale_number, new_pos_id: d.newPosId } });
   revalidatePath("/fms/reissue");
+  revalidatePath("/sales/memo");
   revalidatePath("/fms/ledger");
   revalidatePath("/inventory/ledger");
   return { success: true, newSaleNumber: row.sale_number };

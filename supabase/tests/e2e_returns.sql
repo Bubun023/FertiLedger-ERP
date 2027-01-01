@@ -336,9 +336,25 @@ SELECT t_eq('list: pages of one hold each once', (SELECT count(DISTINCT x->>'id'
   LATERAL jsonb_array_elements(rpt_credit_notes(p_page => g, p_size => 1)->'rows') x), (SELECT (j->>'total')::int FROM lst));
 SELECT t_eq('list: a % is only a %', (rpt_credit_notes(p_q => '%')->>'total')::int, 0);
 
+-- return requests, page by page (migration 100): agrees with the register
+CREATE TEMP TABLE rl AS SELECT rpt_return_requests() AS j;
+SELECT t_eq('returns list: every request', (SELECT (j->>'total')::int FROM rl), (SELECT count(*) FROM vw_return_register));
+SELECT t_eq('returns list: open ones', (rpt_return_requests(p_show => 'OPEN')->>'total')::int, (SELECT count(*) FROM vw_return_register WHERE status IN ('SUBMITTED', 'APPROVED')
+  OR (status = 'CREDITED' AND actual_status IN ('RETURNED_PHYSICALLY', 'NEVER_DISPATCHED', 'PARTLY_SOLD') AND COALESCE(fresh_invoices, '') NOT LIKE '%POSTED%')));
+SELECT t_eq('returns list: OPEN button', (SELECT (j->'counts'->>'OPEN')::int FROM rl), (rpt_return_requests(p_show => 'OPEN')->>'total')::int);
+SELECT t_eq('returns list: ' || s || ' button', (rpt_return_requests(p_status => s)->>'total')::int, (SELECT count(*) FROM vw_return_register WHERE status = s)) FROM unnest(ARRAY['SUBMITTED', 'CREDITED', 'REJECTED']) s;
+SELECT t_eq('returns list: repeat parties', (SELECT (j->'totals'->>'repeat_parties')::int FROM rl), (SELECT count(DISTINCT customer_id) FROM vw_return_register WHERE party_returns_12m >= 3));
+SELECT t_eq('returns list: same buyer', (SELECT (j->'totals'->>'same_buyer')::int FROM rl), (SELECT count(*) FROM vw_return_register WHERE same_buyer_reinvoices > 0));
+SELECT t_eq('returns list: pages of one hold each once', (SELECT count(DISTINCT x->>'request_id') FROM rl, generate_series(1, (j->>'total')::int) g,
+  LATERAL jsonb_array_elements(rpt_return_requests(p_page => g, p_size => 1)->'rows') x), (SELECT (j->>'total')::int FROM rl));
+SELECT t_eq('returns list: found by its credit note', (SELECT count(*) FROM vw_return_register v WHERE v.credit_note_number IS NOT NULL
+  AND NOT EXISTS (SELECT 1 FROM jsonb_array_elements(rpt_return_requests(p_q => v.credit_note_number)->'rows') x WHERE x->>'request_id' = v.request_id::text)), 0);
+SELECT t_eq('returns list: a % is only a %', (rpt_return_requests(p_q => '%')->>'total')::int, 0);
+
 -- ── 9. another company sees nothing ──
 SELECT set_config('request.jwt.claim.sub', :U2, false);
 SELECT t_eq('other tenant sees no requests', (SELECT count(*) FROM sales_return_requests), 0);
+SELECT t_eq('other tenant sees no return list', (rpt_return_requests()->>'total')::int, 0);
 SELECT t_eq('other tenant sees no credit notes', (rpt_credit_notes()->>'total')::int, 0);
 SELECT t_eq('other tenant sees no register', (SELECT count(*) FROM vw_return_register), 0);
 SELECT t_fails('other tenant cannot approve', format('SELECT approve_return_request(%L, ''GM'', ''Approving from outside'')', '00000000-0000-0000-0000-00000000b7b1'), 'not found');
