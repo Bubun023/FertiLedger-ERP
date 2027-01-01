@@ -4,6 +4,9 @@ import { createClient } from "@/lib/supabase/server";
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import { getUserContext, writeAuditLog } from "./context";
+import { farmerSaleFilters, type FarmerSaleList } from "@/lib/sales-list";
+import { readPage } from "@/lib/read-page";
+import type { RawFilters } from "@/lib/voucher-list";
 
 const FarmerSaleSchema = z.object({
   farmer_id:             z.string().uuid("Select a farmer"),
@@ -152,7 +155,7 @@ export async function createFarmerSale(_prev: FSFormState, formData: FormData): 
 
     await writeAuditLog({ ctx, action: "INSERT", tableName: "farmer_sales", recordId: fs.id,
       newValues: { sale_number: fs.sale_number, farmer_id: d.farmer_id, qty_sold: d.qty_sold, net_amount: netAmount } });
-    revalidatePath("/sales/farmer-sales");
+    revalidatePath("/sales/memo");
     return { success: true, saleId: fs.id, saleNumber: fs.sale_number };
   } catch (err: unknown) {
     return { error: err instanceof Error ? err.message : "Failed to create farmer sale." };
@@ -182,36 +185,10 @@ export async function postFarmerSale(saleId: string): Promise<FSFormState> {
 }
 
 // ─── Get Farmer Sales ─────────────────────────────────────────
-export async function getFarmerSales(filters?: {
-  farmerId?: string; productId?: string; status?: string;
-  season?: string; fromDate?: string; toDate?: string;
-}) {
-  try {
-    const supabase = createClient();
-    const ctx = await getUserContext();
-    let q = supabase.from("farmer_sales")
-      .select(`id, sale_number, sale_date, status, season, financial_year,
-               farmer_id, farmer_name, farmer_phone, farmer_aadhaar_last4,
-               farmers(first_name, last_name, phone),
-               product_id, products(name, product_code),
-               qty_sold, unit_of_measure,
-               selling_price_per_unit, subsidy_per_unit,
-               gross_amount, total_subsidy_amount, farmer_payable_amount, net_amount,
-               cash_received, credit_amount, gst_rate, gst_amount,
-               subsidy_type, pos_transaction_id, fms_dealer_id,
-               created_at, posted_at`)
-      .eq("tenant_id", ctx.tenantId).eq("organisation_id", ctx.organisationId)
-      .eq("is_active", true).order("sale_date", { ascending: false }).limit(300);
-    if (filters?.farmerId)  q = q.eq("farmer_id", filters.farmerId);
-    if (filters?.productId) q = q.eq("product_id", filters.productId);
-    if (filters?.status)    q = q.eq("status", filters.status);
-    if (filters?.season)    q = q.eq("season", filters.season);
-    if (filters?.fromDate)  q = q.gte("sale_date", filters.fromDate);
-    if (filters?.toDate)    q = q.lte("sale_date", filters.toDate);
-    const { data, error } = await q;
-    if (error) throw new Error(error.message);
-    return data ?? [];
-  } catch (err) { console.error("[farmer-sales]", err); return []; }
+/** One page; filters as in the address of the list. */
+export async function getFarmerSales(params: RawFilters = {}): Promise<FarmerSaleList> {
+  await getUserContext();
+  return readPage<FarmerSaleList>("rpt_farmer_sales", farmerSaleFilters(params));
 }
 
 // ─── Get FMS Reconciliation ───────────────────────────────────

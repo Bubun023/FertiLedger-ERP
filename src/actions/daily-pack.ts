@@ -49,7 +49,7 @@ export async function getDailyPack(wanted?: string): Promise<DailyPack> {
   const today = istToday(), date = packDate(wanted, today);
   const T = ctx.tenantId, O = ctx.organisationId;
   const drafts = (table: string, no: string, day: string) => all<Record<string, string>>(`Drafts (${table})`, (a, b) =>
-    supabase.from(table).select(`id, ${no}`).eq("tenant_id", T).eq("organisation_id", O).eq("status", "DRAFT").eq(day, date).order(no).order("id").range(a, b));
+    supabase.from(table).select(`id, ${no}`).eq("tenant_id", T).eq("organisation_id", O).in("status", table === "farmer_sales" ? ["DRAFT", "POS_PENDING", "POS_RECORDED"] : ["DRAFT"]).eq(day, date).order(no).order("id").range(a, b));
 
   const [org, orders, lines, types, purchases, money, accounts, closing, opening, moves, book, dSales, dFarmer, dPurchases, dMoney,
          checklist, due, tasks, cheques, credit, mfms, excess, excessSales, challans, challanLines, dChallans] = await Promise.all([

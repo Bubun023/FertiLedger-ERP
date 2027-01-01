@@ -4,6 +4,10 @@ import { createClient } from "@/lib/supabase/server";
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import { getUserContext, writeAuditLog } from "./context";
+import { creditNoteFilters, type CreditNoteList } from "@/lib/sales-list";
+import { istToday } from "@/lib/daily-work";
+import { readPage } from "@/lib/read-page";
+import type { RawFilters } from "@/lib/voucher-list";
 import { computeLine, sumLines, round2 } from "@/lib/gst";
 
 const CNLineSchema = z.object({
@@ -79,7 +83,7 @@ export async function createCreditNote(_prev: CNFormState, formData: FormData): 
       return { error: `Credit note total (₹${totalAmount.toFixed(2)}) cannot exceed original invoice amount (₹${(origInv.net_receivable as number).toFixed(2)}).` };
     }
 
-    const cnDate = (formData.get("credit_note_date") as string) || new Date().toISOString().split("T")[0];
+    const cnDate = (formData.get("credit_note_date") as string) || istToday();
     const { data: cnNumData, error: cnNumErr } = await supabase.rpc("generate_cn_number", {
       p_tenant_id: ctx.tenantId, p_org_id: ctx.organisationId, p_date: cnDate,
     });
@@ -147,19 +151,8 @@ export async function postCreditNote(cnId: string) {
 }
 
 // ─── Get Credit Notes ─────────────────────────────────────────
-export async function getCreditNotes() {
-  try {
-    const supabase = createClient();
-    const ctx = await getUserContext();
-    const { data, error } = await supabase.from("credit_notes")
-      .select(`id, credit_note_number, credit_note_date, reason, status,
-               customer_id, customer_name, customer_gstin, parties(name),
-               original_invoice_id, sales_invoices(invoice_number),
-               goods_returned, taxable_amount, cgst_amount, sgst_amount, igst_amount, total_amount,
-               created_at, posted_at, cancelled_at, cancelled_by_name, cancel_reason`)
-      .eq("tenant_id", ctx.tenantId).eq("organisation_id", ctx.organisationId)
-      .eq("is_active", true).order("credit_note_date", { ascending: false }).limit(200);
-    if (error) throw new Error(error.message);
-    return data ?? [];
-  } catch (err) { console.error("[credit-notes]", err); return []; }
+/** One page; filters as in the address of the list. */
+export async function getCreditNotes(params: RawFilters = {}): Promise<CreditNoteList> {
+  await getUserContext();
+  return readPage<CreditNoteList>("rpt_credit_notes", creditNoteFilters(params));
 }

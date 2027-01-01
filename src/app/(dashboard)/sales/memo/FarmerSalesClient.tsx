@@ -1,6 +1,7 @@
 "use client";
 
 import { useState, useTransition, useMemo, useEffect } from "react";
+import { useRouter } from "next/navigation";
 import { Sprout, Plus, X, ShieldAlert, CheckCircle } from "lucide-react";
 import { toast } from "sonner";
 import { createFarmerSale, postFarmerSale } from "@/actions/farmer-sales";
@@ -9,37 +10,36 @@ import { formatCurrency, formatDate, cn } from "@/lib/utils";
 import type { FormLookups } from "@/actions/lookups";
 import LookupSelect, { locationOptions, productOptions } from "@/components/forms/LookupSelect";
 import { useDraftsOnly } from "@/components/layout/StaffRole";
-
-type FarmerSale = {
-  id: string; sale_number: string; sale_date: string; status: string;
-  season: string | null; farmer_id: string; farmer_name: string;
-  farmer_phone: string | null; farmer_aadhaar_last4: string | null;
-  farmers: { first_name: string; last_name: string } | null;
-  product_id: string;
-  products: { name: string; product_code: string } | null;
-  qty_sold: number; unit_of_measure: string;
-  selling_price_per_unit: number; subsidy_per_unit: number;
-  gross_amount: number; total_subsidy_amount: number;
-  farmer_payable_amount: number; net_amount: number;
-  cash_received: number; credit_amount: number;
-  gst_rate: number; gst_amount: number;
-  subsidy_type: string; pos_transaction_id: string | null;
-  fms_dealer_id: string | null; created_at: string; posted_at: string | null;
-};
+import { EntryNote } from "@/components/entries/useEntryEdit";
+import ListFilterBar from "@/components/lists/ListFilterBar";
+import ListPager from "@/components/lists/ListPager";
+import ListTotals from "@/components/lists/ListTotals";
+import { useListFilters } from "@/components/lists/useListFilters";
+import { istToday } from "@/lib/daily-work";
+import { orderQuery } from "@/lib/order-list";
+import { FARMER_SALE_STATUSES, type FarmerSaleFilters, type FarmerSaleList, type FarmerSaleStatus } from "@/lib/sales-list";
+import { VOUCHER_PAGE_SIZE } from "@/lib/voucher-list";
 
 const STATUS_CLASS: Record<string, string> = {
   DRAFT: "badge-warning", POS_PENDING: "badge-warning", POS_RECORDED: "badge-info",
   POSTED: "badge-success", SUBSIDY_CLAIMED: "badge", SUBSIDY_RECEIVED: "badge-success", CANCELLED: "badge-danger",
 };
+const STATUS_NAME: Record<FarmerSaleStatus, string> = {
+  DRAFT: "Draft", POS_PENDING: "PoS pending", POS_RECORDED: "PoS recorded", POSTED: "Posted",
+  SUBSIDY_CLAIMED: "Subsidy claimed", SUBSIDY_RECEIVED: "Subsidy received", CANCELLED: "Cancelled",
+};
+const PILLS = FARMER_SALE_STATUSES.filter((s) => s !== "DRAFT").map((s): [FarmerSaleStatus, string] => [s, STATUS_NAME[s]]);
+const WAITING: string[] = ["POS_PENDING", "POS_RECORDED"];
 const SUBSIDY_TYPES = ["NONE","NEEM_COATED_UREA","NBS_FERTILIZER","STATE_SUBSIDY"];
 const GST_RATES = ["0","5","12","18","28"];
 const UOM_LIST = ["BAG","KG","LTR","ML","NOS","BOX","TON","MT","QTL","PKT"];
 
-export default function FarmerSalesClient({ initialSales, lookups }: { initialSales: FarmerSale[]; lookups: FormLookups }) {
+export default function FarmerSalesClient({ list, lookups }: { list: FarmerSaleList; lookups: FormLookups }) {
   const draftsOnly = useDraftsOnly();
-  const [sales, setSales] = useState(initialSales);
-  const [statusFilter, setStatusFilter] = useState("ALL");
-  const [search, setSearch] = useState("");
+  const router = useRouter();
+  const { rows: sales, filters } = list;
+  const { search, setSearch, loading, go } = useListFilters(filters, (f) => `/sales/memo${orderQuery(f)}`);
+  const filtering = orderQuery({ ...filters, page: 1 }) !== "";
   const [showPanel, setShowPanel] = useState(false);
   const [isPending, startTransition] = useTransition();
 
@@ -51,7 +51,7 @@ export default function FarmerSalesClient({ initialSales, lookups }: { initialSa
   const [hsn, setHsn] = useState("");
   const [farmerId, setFarmerId] = useState("");
   const [productId, setProductId] = useState("");
-  const [saleDate, setSaleDate] = useState(new Date().toISOString().split("T")[0]);
+  const [saleDate, setSaleDate] = useState(istToday());
   const [acr, setAcr] = useState<AcrStatus | null>(null);
   // what this farmer has already bought of the product this season, against its ACR limit
   useEffect(() => {
@@ -89,23 +89,6 @@ export default function FarmerSalesClient({ initialSales, lookups }: { initialSa
     return { gross, totalSubsidy, farmerPayable, gstAmt, netAmount, credit };
   }, [qty, sellingPrice, subsidyPerUnit, gstRate, cashReceived]);
 
-  /* stats */
-  const postedSales = sales.filter(s => s.status === "POSTED");
-  const totalSubsidy = postedSales.reduce((a, s) => a + s.total_subsidy_amount, 0);
-  const posPending = sales.filter(s => s.status === "POS_PENDING").length;
-
-  /* filters */
-  const filtered = useMemo(() => sales.filter(s => {
-    if (statusFilter !== "ALL" && s.status !== statusFilter) return false;
-    if (search) {
-      const q = search.toLowerCase();
-      return (s.farmer_name?.toLowerCase().includes(q) ||
-        s.sale_number?.toLowerCase().includes(q) ||
-        (s.products?.name ?? "").toLowerCase().includes(q));
-    }
-    return true;
-  }), [sales, statusFilter, search]);
-
   /* post */
   function handlePost(id: string, num: string) {
     if (!confirm(`Post farmer sale ${num}? This will deduct stock and cannot be undone.`)) return;
@@ -124,7 +107,7 @@ export default function FarmerSalesClient({ initialSales, lookups }: { initialSa
       }
       if (res.success) {
         toast.success(`Farmer sale ${num} posted. Stock updated.`);
-        setSales(prev => prev.map(s => s.id === id ? { ...s, status: "POSTED" } : s));
+        router.refresh();
       } else toast.error(res.error ?? "Failed.");
     });
   }
@@ -140,7 +123,8 @@ export default function FarmerSalesClient({ initialSales, lookups }: { initialSa
         setShowPanel(false);
         setQty(""); setSellingPrice(""); setSubsidyPerUnit("0"); setGstRate("0"); setHsn(""); setCashReceived("0");
         setFarmerId(""); setProductId(""); setAcr(null);
-      } else toast.error(res.error ?? "Failed to record sale.");
+        router.refresh();
+      } else toast.error(res.error ?? Object.values(res.fieldErrors ?? {}).flat()[0] ?? "Failed to record sale.");
     });
   }
 
@@ -157,86 +141,54 @@ export default function FarmerSalesClient({ initialSales, lookups }: { initialSa
         </button>
       </div>
 
-      {/* Stats */}
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
-        <div className="card p-4">
-          <p className="text-xs text-ink-muted uppercase tracking-wide">Total Sales</p>
-          <p className="text-2xl font-bold text-ink mt-1">{sales.length}</p>
-        </div>
-        <div className="card p-4">
-          <p className="text-xs text-ink-muted uppercase tracking-wide">Posted</p>
-          <p className="text-2xl font-bold text-leaf-700 mt-1">{postedSales.length}</p>
-        </div>
-        <div className="card p-4">
-          <p className="text-xs text-ink-muted uppercase tracking-wide">Total Subsidy (Posted)</p>
-          <p className="text-2xl font-bold text-gold-500 mt-1">{formatCurrency(totalSubsidy)}</p>
-        </div>
-        <div className={cn("card p-4", posPending > 0 ? "border-amber-300 bg-amber-50" : "")}>
-          <p className="text-xs text-ink-muted uppercase tracking-wide">PoS Pending</p>
-          <p className={cn("text-2xl font-bold mt-1", posPending > 0 ? "text-amber-700" : "text-ink")}>{posPending}</p>
-        </div>
-      </div>
+      <ListTotals items={[[filtering ? "Matching sales" : "Sales", list.total.toLocaleString("en-IN")], ["Sold (posted)", formatCurrency(list.totals.sold)],
+        ["Subsidy on these", formatCurrency(list.totals.subsidy)], ["Subsidy still to claim", formatCurrency(list.totals.unclaimed)]]} />
 
-      {/* Filters */}
-      <div className="flex flex-wrap gap-3 items-center">
-        <input value={search} onChange={e => setSearch(e.target.value)}
-          placeholder="Search farmer, sale number, product…"
-          className="border border-surface-border rounded-lg px-3 py-2 text-sm w-72 focus:outline-none focus:ring-2 focus:ring-leaf-600" />
-        <div className="flex gap-1 flex-wrap">
-          {["ALL","POS_PENDING","POS_RECORDED","POSTED","SUBSIDY_CLAIMED"].map(s => (
-            <button key={s} onClick={() => setStatusFilter(s)}
-              className={cn("px-3 py-1.5 text-xs font-medium rounded-lg border transition-colors", statusFilter === s
-                ? "bg-navy-950 text-white border-navy-950"
-                : "border-surface-border text-ink-muted hover:bg-surface-subtle")}>
-              {s.replace("_", " ")}
-            </button>
-          ))}
-        </div>
-      </div>
+      <ListFilterBar<FarmerSaleFilters> filters={filters} counts={list.counts} statuses={PILLS} shows={[["WAITING", "Not posted yet"], ["UNCLAIMED", "Subsidy to claim"]]}
+        placeholder="Farmer, phone, village, sale no., PoS ID, product…" search={search} setSearch={setSearch} go={go} />
 
       {/* Table */}
-      {filtered.length === 0 ? (
+      {sales.length === 0 ? (
         <div className="card p-12 flex flex-col items-center gap-4 text-center">
           <div className="p-4 rounded-2xl bg-surface-subtle"><Sprout className="w-8 h-8 text-ink-faint" strokeWidth={1.5} /></div>
-          <p className="text-sm text-ink-muted">No farmer sales found</p>
+          <p className="text-sm text-ink-muted">{filtering ? "No farmer sale matches these filters" : "No farmer sales yet"}</p>
         </div>
       ) : (
-        <div className="card overflow-x-auto">
+        <div className="card overflow-hidden">
+          <div className={cn("overflow-x-auto transition-opacity", loading && "opacity-50")} aria-busy={loading}>
           <table className="data-table w-full text-sm">
             <thead>
               <tr>
-                <th>Sale No</th><th>Date</th><th>Farmer</th><th>Aadhaar</th><th>Product</th>
-                <th>Qty</th><th>Selling Price</th><th>Subsidy/unit</th>
-                <th>Farmer Pays</th><th>Net Amount</th><th>PoS ID</th><th>Status</th><th>Action</th>
+                <th>Sale No</th><th>Date</th><th>Farmer</th><th>Product</th>
+                <th>Qty</th><th>Price / unit</th><th>Farmer pays</th><th>PoS ID</th><th>Status</th><th>Action</th>
               </tr>
             </thead>
             <tbody>
-              {filtered.map(s => (
+              {sales.map(s => (
                 <tr key={s.id}>
-                  <td className="font-mono text-leaf-700 text-xs">{s.sale_number}</td>
+                  <td className="whitespace-nowrap font-mono text-leaf-700 text-xs">{s.sale_number}</td>
                   <td>{formatDate(s.sale_date)}</td>
                   <td>
                     <div className="font-medium">{s.farmer_name}</div>
-                    <div className="text-xs text-ink-muted">{s.farmer_phone ?? ""}</div>
-                  </td>
-                  <td className="font-mono text-xs text-ink-muted">
-                    {s.farmer_aadhaar_last4 ? `XXXX-XXXX-${s.farmer_aadhaar_last4}` : "—"}
+                    <div className="text-xs text-ink-muted">{[s.farmer_village, s.farmer_phone].filter(Boolean).join(" · ")}</div>
+                    {s.farmer_aadhaar_last4 && <div className="font-mono text-xs text-ink-muted">XXXX-XXXX-{s.farmer_aadhaar_last4}</div>}
                   </td>
                   <td>
-                    <div>{s.products?.name ?? "—"}</div>
-                    <div className="text-xs text-ink-muted">{s.products?.product_code ?? ""}</div>
+                    <div>{s.product ?? "—"}</div>
+                    <div className="text-xs text-ink-muted">{s.product_code ?? ""}</div>
                   </td>
                   <td>{s.qty_sold} {s.unit_of_measure}</td>
-                  <td>{formatCurrency(s.selling_price_per_unit)}</td>
-                  <td className="text-gold-500">{formatCurrency(s.subsidy_per_unit)}</td>
-                  <td>{formatCurrency(s.farmer_payable_amount)}</td>
-                  <td className="font-medium">{formatCurrency(s.net_amount)}</td>
+                  <td>
+                    {formatCurrency(s.selling_price_per_unit)}
+                    {s.subsidy_per_unit > 0 && <div className="text-xs text-ink-muted">less subsidy {formatCurrency(s.subsidy_per_unit)}</div>}
+                  </td>
+                  <td className="font-medium">{formatCurrency(s.net_amount)}{s.net_amount !== s.farmer_payable_amount && <div className="text-xs font-normal text-ink-muted">with GST</div>}</td>
                   <td className="font-mono text-xs max-w-[120px] truncate">
                     {s.pos_transaction_id ?? <span className="text-amber-600">Pending</span>}
                   </td>
-                  <td><span className={cn("badge text-xs", STATUS_CLASS[s.status] ?? "badge")}>{s.status.replace("_", " ")}</span></td>
+                  <td><span className={cn("badge text-xs", STATUS_CLASS[s.status] ?? "badge")}>{STATUS_NAME[s.status] ?? s.status}</span><EntryNote row={s} /></td>
                   <td>
-                    {(s.status === "POS_PENDING" || s.status === "POS_RECORDED") && !draftsOnly && (
+                    {WAITING.includes(s.status) && !draftsOnly && (
                       <button onClick={() => handlePost(s.id, s.sale_number)} disabled={isPending}
                         className="text-xs px-2 py-1 bg-leaf-700 text-white rounded hover:bg-leaf-700/90 disabled:opacity-50">
                         Post
@@ -247,6 +199,8 @@ export default function FarmerSalesClient({ initialSales, lookups }: { initialSa
               ))}
             </tbody>
           </table>
+          </div>
+          <ListPager page={filters.page} size={VOUCHER_PAGE_SIZE} shown={sales.length} total={list.total} noun="sales" loading={loading} onPage={(page) => go({ page })} />
         </div>
       )}
 

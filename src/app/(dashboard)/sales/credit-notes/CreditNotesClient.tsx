@@ -2,6 +2,7 @@
 
 import { useState, useTransition } from "react";
 import { Plus, X, FileText, AlertTriangle, ChevronRight, Trash2 } from "lucide-react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { toast } from "sonner";
 import { formatDate, formatCurrency } from "@/lib/utils";
@@ -15,10 +16,16 @@ import EntryActions from "@/components/entries/EntryActions";
 import { EntryNote } from "@/components/entries/useEntryEdit";
 import type { EntryRight } from "@/lib/entries";
 import { useDraftsOnly } from "@/components/layout/StaffRole";
+import ListFilterBar from "@/components/lists/ListFilterBar";
+import ListPager from "@/components/lists/ListPager";
+import ListTotals from "@/components/lists/ListTotals";
+import { useListFilters } from "@/components/lists/useListFilters";
+import { istToday } from "@/lib/daily-work";
+import { orderQuery } from "@/lib/order-list";
+import type { CreditNoteFilters, CreditNoteList, CreditNoteRow } from "@/lib/sales-list";
+import { VOUCHER_PAGE_SIZE, type VoucherStatus } from "@/lib/voucher-list";
 
 // ─── Types ────────────────────────────────────────────────────────────────────
-
-type CreditNoteStatus = "DRAFT" | "POSTED" | "CANCELLED";
 
 type CreditNoteReason =
   | "RETURN_OF_GOODS"
@@ -27,29 +34,6 @@ type CreditNoteReason =
   | "EXCESS_BILLED"
   | "DISCOUNT_POST_SALE"
   | "OTHER";
-
-interface CreditNote {
-  id: string;
-  credit_note_number: string;
-  credit_note_date: string;
-  reason: CreditNoteReason;
-  status: CreditNoteStatus;
-  customer_id: string;
-  customer_name: string;
-  customer_gstin: string | null;
-  parties: { name: string } | null;
-  original_invoice_id: string;
-  sales_invoices: { invoice_number: string } | null;
-  goods_returned: boolean;
-  taxable_amount: number;
-  cgst_amount: number;
-  sgst_amount: number;
-  igst_amount: number;
-  total_amount: number;
-  created_at: string;
-  posted_at: string | null;
-  cancelled_at: string | null; cancelled_by_name: string | null; cancel_reason: string | null;
-}
 
 // ─── Constants ────────────────────────────────────────────────────────────────
 
@@ -71,8 +55,7 @@ const REASON_BADGE_CLASS: Record<CreditNoteReason, string> = {
   OTHER: "badge",
 };
 
-const STATUS_FILTERS = ["ALL", "DRAFT", "POSTED", "CANCELLED"] as const;
-type FilterStatus = (typeof STATUS_FILTERS)[number];
+const PILLS: [VoucherStatus, string][] = [["DRAFT", "Draft"], ["POSTED", "Posted"], ["CANCELLED", "Cancelled"]];
 
 // ─── Line Item ─────────────────────────────────────────────────────────────────
 
@@ -120,12 +103,12 @@ function calcLineTotals(lines: LineItem[]) {
 // ─── Main Component ───────────────────────────────────────────────────────────
 
 export default function CreditNotesClient({
-  initialNotes: notes,
+  list,
   invoices,
   lookups,
   right,
 }: {
-  initialNotes: CreditNote[];
+  list: CreditNoteList;
   invoices: ReturnableInvoice[];
   lookups: FormLookups;
   /** may this user cancel / delete credit notes (migration 084) */
@@ -133,7 +116,9 @@ export default function CreditNotesClient({
 }) {
   const draftsOnly = useDraftsOnly();
   const router = useRouter();
-  const [filter, setFilter] = useState<FilterStatus>("ALL");
+  const { rows: notes, filters } = list;
+  const { search, setSearch, loading, go } = useListFilters(filters, (f) => `/sales/credit-notes${orderQuery(f)}`);
+  const filtering = orderQuery({ ...filters, page: 1 }) !== "";
   const [slideOver, setSlideOver] = useState(false);
   const [isPending, startTransition] = useTransition();
   const [postingId, setPostingId] = useState<string | null>(null);
@@ -158,17 +143,12 @@ export default function CreditNotesClient({
     }));
   }
 
-  // ── Filter ──────────────────────────────────────────────────────────────────
-
-  const visible =
-    filter === "ALL" ? notes : notes.filter((n) => n.status === filter);
-
   // ── Post action ─────────────────────────────────────────────────────────────
 
-  function handlePost(note: CreditNote) {
+  function handlePost(note: CreditNoteRow) {
     if (
       !window.confirm(
-        `Post credit note ${note.credit_note_number}? This will reverse stock and adjust ledgers.`
+        `Post credit note ${note.credit_note_number}? ${note.goods_returned ? "The goods come back into stock and the customer's dues go down." : "The customer's dues go down."}`
       )
     )
       return;
@@ -176,9 +156,10 @@ export default function CreditNotesClient({
     setPostingId(note.id);
     startTransition(async () => {
       try {
-        await postCreditNote(note.id);
+        const res = await postCreditNote(note.id);
+        if (!res.success) { toast.error(res.error ?? "Failed to post credit note."); return; }
         router.refresh();
-        toast.success("Credit note posted. Stock reversed.");
+        toast.success(note.goods_returned ? "Credit note posted. Stock is back." : "Credit note posted.");
       } catch (err: unknown) {
         toast.error(err instanceof Error ? err.message : "Failed to post credit note.");
       } finally {
@@ -248,36 +229,21 @@ export default function CreditNotesClient({
         </button>
       </div>
 
-      {/* Filter pills */}
-      <div className="flex items-center gap-2 flex-wrap">
-        {STATUS_FILTERS.map((s) => (
-          <button
-            key={s}
-            onClick={() => setFilter(s)}
-            className={`px-4 py-1.5 rounded-full text-xs font-semibold border transition-colors ${
-              filter === s
-                ? "bg-navy-950 text-white border-navy-950"
-                : "border-surface-border text-ink-muted bg-white hover:bg-surface-subtle"
-            }`}
-          >
-            {s}
-            <span className="ml-1.5 opacity-70">
-              {s === "ALL"
-                ? notes.length
-                : notes.filter((n) => n.status === s).length}
-            </span>
-          </button>
-        ))}
-      </div>
+      <ListTotals items={[[filtering ? "Matching credit notes" : "Credit notes", list.total.toLocaleString("en-IN")], ["Posted", formatCurrency(list.totals.posted)],
+        ["GST in it", formatCurrency(list.totals.gst)], ["Drafts to post", formatCurrency(list.totals.draft)]]} />
+
+      <ListFilterBar<CreditNoteFilters> filters={filters} counts={list.counts} statuses={PILLS} shows={[["RETURNS", "Goods returned"], ["VALUE", "Amount only"]]}
+        placeholder="Credit note, customer, GSTIN, invoice no.…" search={search} setSearch={setSearch} go={go} />
 
       {/* Table */}
-      {visible.length === 0 ? (
+      {notes.length === 0 ? (
         <div className="card flex flex-col items-center justify-center py-16 text-center gap-3">
           <FileText className="h-10 w-10 text-ink-faint" />
-          <p className="text-ink-muted text-sm">No credit notes found.</p>
+          <p className="text-ink-muted text-sm">{filtering ? "No credit note matches these filters." : "No credit notes yet."}</p>
         </div>
       ) : (
-        <div className="card overflow-x-auto p-0">
+        <div className="card overflow-hidden p-0">
+          <div className={`overflow-x-auto transition-opacity ${loading ? "opacity-50" : ""}`} aria-busy={loading}>
           <table className="w-full text-sm">
             <thead className="bg-surface-subtle border-b border-surface-border">
               <tr>
@@ -304,9 +270,7 @@ export default function CreditNotesClient({
               </tr>
             </thead>
             <tbody className="divide-y divide-surface-border">
-              {visible.map((note) => {
-                const gst =
-                  note.cgst_amount + note.sgst_amount + note.igst_amount;
+              {notes.map((note) => {
                 return (
                   <tr
                     key={note.id}
@@ -323,7 +287,7 @@ export default function CreditNotesClient({
                     {/* Customer */}
                     <td className="px-4 py-3">
                       <p className="font-medium text-navy-950">
-                        {note.parties?.name ?? note.customer_name}
+                        {note.customer ?? "—"}
                       </p>
                       {note.customer_gstin && (
                         <p className="text-xs text-ink-faint font-mono">
@@ -333,10 +297,10 @@ export default function CreditNotesClient({
                     </td>
                     {/* Original Invoice */}
                     <td className="px-4 py-3">
-                      {note.sales_invoices ? (
-                        <span className="text-leaf-600 font-mono text-xs font-semibold hover:underline cursor-pointer">
-                          {note.sales_invoices.invoice_number}
-                        </span>
+                      {note.invoice_number ? (
+                        <Link href={`/sales/invoices?q=${encodeURIComponent(note.invoice_number)}`} className="text-leaf-600 font-mono text-xs font-semibold hover:underline">
+                          {note.invoice_number}
+                        </Link>
                       ) : (
                         <span className="text-ink-faint text-xs">—</span>
                       )}
@@ -344,9 +308,9 @@ export default function CreditNotesClient({
                     {/* Reason */}
                     <td className="px-4 py-3">
                       <span
-                        className={`badge ${REASON_BADGE_CLASS[note.reason]}`}
+                        className={`badge ${REASON_BADGE_CLASS[note.reason as CreditNoteReason]}`}
                       >
-                        {REASON_LABELS[note.reason]}
+                        {REASON_LABELS[note.reason as CreditNoteReason]}
                       </span>
                     </td>
                     {/* Taxable */}
@@ -355,7 +319,7 @@ export default function CreditNotesClient({
                     </td>
                     {/* GST */}
                     <td className="px-4 py-3 text-right whitespace-nowrap">
-                      {formatCurrency(gst)}
+                      {formatCurrency(note.gst_amount)}
                     </td>
                     {/* Total */}
                     <td className="px-4 py-3 text-right font-semibold whitespace-nowrap">
@@ -400,6 +364,8 @@ export default function CreditNotesClient({
               })}
             </tbody>
           </table>
+          </div>
+          <ListPager page={filters.page} size={VOUCHER_PAGE_SIZE} shown={notes.length} total={list.total} noun="credit notes" loading={loading} onPage={(page) => go({ page })} />
         </div>
       )}
 
@@ -413,10 +379,9 @@ export default function CreditNotesClient({
       )}
 
       <div
-        className={`fixed top-0 right-0 h-full z-50 shadow-xl bg-white flex flex-col transition-transform duration-300 ${
+        className={`fixed top-0 right-0 h-full z-50 shadow-xl w-full max-w-[680px] bg-white flex flex-col transition-transform duration-300 ${
           slideOver ? "translate-x-0" : "translate-x-full"
         }`}
-        style={{ width: 680 }}
       >
         {/* Slide-over header */}
         <div className="flex items-center justify-between px-6 py-4 border-b border-surface-border bg-surface-subtle">
@@ -483,6 +448,7 @@ export default function CreditNotesClient({
                     name="credit_note_date"
                     required
                     type="date"
+                    defaultValue={istToday()}
                     className="w-full border border-surface-border rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-navy-950/30"
                   />
                 </div>

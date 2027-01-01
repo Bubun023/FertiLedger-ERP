@@ -326,9 +326,20 @@ SELECT verify_return_compliance(t_rq('LTR-5'), false, 'Sale already acknowledged
 SELECT t_txt('failed compliance rejects the request', (SELECT status FROM sales_return_requests WHERE id = t_rq('LTR-5')), 'REJECTED');
 SELECT t_eq('register counts the party''s returns', (SELECT max(party_returns_12m) FROM vw_return_register), 5);
 
+-- the list, page by page (migration 099)
+CREATE TEMP TABLE lst AS SELECT rpt_credit_notes() AS j;
+SELECT t_eq('list: every one', (SELECT (j->>'total')::int FROM lst), (SELECT count(*) FROM credit_notes WHERE is_active));
+SELECT t_eq('list: there are some', (SELECT ((j->>'total')::int > 1)::int FROM lst), 1);
+SELECT t_eq('list: posted value', (SELECT (j->'totals'->>'posted')::numeric FROM lst), (SELECT sum(total_amount) FROM credit_notes WHERE status = 'POSTED'));
+SELECT t_eq('list: ' || s || ' lists what its button counts', (rpt_credit_notes(p_show => s)->>'total')::int, (SELECT (j->'counts'->>s)::int FROM lst)) FROM unnest(ARRAY['RETURNS', 'VALUE']) s;
+SELECT t_eq('list: pages of one hold each once', (SELECT count(DISTINCT x->>'id') FROM lst, generate_series(1, (j->>'total')::int) g,
+  LATERAL jsonb_array_elements(rpt_credit_notes(p_page => g, p_size => 1)->'rows') x), (SELECT (j->>'total')::int FROM lst));
+SELECT t_eq('list: a % is only a %', (rpt_credit_notes(p_q => '%')->>'total')::int, 0);
+
 -- ── 9. another company sees nothing ──
 SELECT set_config('request.jwt.claim.sub', :U2, false);
 SELECT t_eq('other tenant sees no requests', (SELECT count(*) FROM sales_return_requests), 0);
+SELECT t_eq('other tenant sees no credit notes', (rpt_credit_notes()->>'total')::int, 0);
 SELECT t_eq('other tenant sees no register', (SELECT count(*) FROM vw_return_register), 0);
 SELECT t_fails('other tenant cannot approve', format('SELECT approve_return_request(%L, ''GM'', ''Approving from outside'')', '00000000-0000-0000-0000-00000000b7b1'), 'not found');
 SELECT t_fails('other tenant cannot request on our invoice', format('SELECT create_return_request(%L, %L, %L)', :SI1, :H1, :LN10), 'Invoice not found');

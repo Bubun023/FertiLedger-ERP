@@ -158,9 +158,21 @@ SELECT t_fails('claims cannot be inserted by hand', $$INSERT INTO subsidy_claims
 SELECT t_fails('receipts cannot be inserted by hand', $$INSERT INTO subsidy_receipts(tenant_id, organisation_id, claim_id, receipt_date, amount, bank_account_id)
    SELECT tenant_id, organisation_id, id, CURRENT_DATE, 1, (SELECT id FROM chart_of_accounts WHERE account_code = '1002') FROM subsidy_claims LIMIT 1$$, 'permission denied');
 
+-- the list, page by page (migration 099)
+CREATE TEMP TABLE lst AS SELECT rpt_farmer_sales() AS j;
+SELECT t_eq('list: every one', (SELECT (j->>'total')::int FROM lst), (SELECT count(*) FROM farmer_sales WHERE is_active));
+SELECT t_eq('list: there are some', (SELECT ((j->>'total')::int > 1)::int FROM lst), 1);
+SELECT t_eq('list: subsidy of sold goods', (SELECT (j->'totals'->>'subsidy')::numeric FROM lst), (SELECT sum(total_subsidy_amount) FROM farmer_sales WHERE status::text IN ('POSTED', 'SUBSIDY_CLAIMED', 'SUBSIDY_RECEIVED')));
+SELECT t_eq('list: still to claim', (SELECT (j->'totals'->>'unclaimed')::numeric FROM lst), (SELECT COALESCE(sum(total_subsidy_amount), 0) FROM farmer_sales WHERE status = 'POSTED'));
+SELECT t_eq('list: ' || s || ' lists what its button counts', (rpt_farmer_sales(p_show => s)->>'total')::int, (SELECT (j->'counts'->>s)::int FROM lst)) FROM unnest(ARRAY['WAITING', 'UNCLAIMED']) s;
+SELECT t_eq('list: pages of one hold each once', (SELECT count(DISTINCT x->>'id') FROM lst, generate_series(1, (j->>'total')::int) g,
+  LATERAL jsonb_array_elements(rpt_farmer_sales(p_page => g, p_size => 1)->'rows') x), (SELECT (j->>'total')::int FROM lst));
+SELECT t_eq('list: a % is only a %', (rpt_farmer_sales(p_q => '%')->>'total')::int, 0);
+
 -- 7. TENANT ISOLATION ----------------------------------------------------------------------
 SELECT set_config('request.jwt.claim.sub', :U2, false);
 SELECT t_eq('other tenant sees no claims', (SELECT COUNT(*) FROM vw_subsidy_claims), 0);
+SELECT t_eq('other tenant sees no farmer sales', (rpt_farmer_sales()->>'total')::int, 0);
 SELECT t_eq('other tenant sees no receipts', (SELECT COUNT(*) FROM subsidy_receipts), 0);
 SELECT t_fails('other tenant cannot create a claim in this organisation',
   $$SELECT create_subsidy_claim('00000000-0000-0000-0000-00000000d003', CURRENT_DATE, CURRENT_DATE, 'NEEM_COATED_UREA')$$, 'Organisation not found');
