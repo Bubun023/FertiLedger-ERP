@@ -15,6 +15,8 @@ import { getStockBalance } from "@/actions/stock-ledger";
 import { approveReinvoiceOverride } from "@/actions/sales-returns";
 import { approveCreditOverride, loadCreditPosition } from "@/actions/credit";
 import { creditOverText, isCreditBlock, overBy, type CreditOver } from "@/lib/credit";
+import CustomerPicker from "@/components/forms/PartyPicker";
+import type { FoundParty } from "@/actions/party-search";
 import CreditNotice from "@/components/sales/CreditNotice";
 import SendInvoice from "@/components/sales/SendInvoice";
 import EntryActions from "@/components/entries/EntryActions";
@@ -32,8 +34,8 @@ import { useDraftsOnly } from "@/components/layout/StaffRole";
 
 /* ── types ── */
 export type InvoiceFormOptions = {
-  customers: { id: string; name: string; gstin: string | null; phone: string | null; address: string | null; fertAuthorization: string | null;
-               stateCode: string | null; creditDays: number }[];
+  /** customers of the open orders and challans only; any other is found with CustomerPicker */
+  customers: FoundParty[];
   /** company's GST state code (organisation state code or GSTIN), null when not set up */
   companyState: string | null;
   locations: { id: string; name: string; code: string | null; isCf: boolean; isRetailCounter: boolean }[];
@@ -136,14 +138,14 @@ export default function SalesInvoicesClient({
   const optionsFor = <T extends { id: string }>(rows: T[], only: string | undefined) => (only ? rows.filter((r) => r.id === only) : rows);
   const lineLoc = (l: LineItem) => l.location_id || fromLocation;
 
-  function pickCustomer(id: string) {
-    const c = options.customers.find((x) => x.id === id);
+  const customerOf = (id: string) => options.customers.find((x) => x.id === id) ?? null;
+  function pickCustomer(c: FoundParty | null) {
     setCust(c ? { id: c.id, name: c.name, gstin: c.gstin ?? "", phone: c.phone ?? "", address: c.address ?? "" }
               : { id: "", name: "", gstin: "", phone: "", address: "" });
-    setCustState(c?.stateCode ?? "");
+    setCustState(c?.state_code ?? "");
     // a party of the master normally buys on credit; CASH books money into the cash account and skips the credit check
     setSaleType(c ? "CREDIT" : "CASH");
-    setTerms(String(c?.creditDays ?? 0));   // the due date, and so "past due", follows from this
+    setTerms(String(c?.credit_days ?? 0));   // the due date, and so "past due", follows from this
   }
   function pickLocation(id: string) {
     setFromLocation(id);
@@ -176,7 +178,7 @@ export default function SalesInvoicesClient({
     const o = orders.find((x) => x.id === id);
     setSoId(o ? o.id : "");
     if (!o) return;
-    if (o.customer_id) pickCustomer(o.customer_id);
+    if (o.customer_id) pickCustomer(customerOf(o.customer_id));
     else { setCust({ id: "", name: o.customer_name ?? "", gstin: "", phone: "", address: "" }); setCustState(""); }
     const head = o.from_location ?? o.lines.find((l) => l.location_id)?.location_id ?? "";
     setFromLocation(head);
@@ -201,7 +203,7 @@ export default function SalesInvoicesClient({
     const problem = cannotInvoiceTogether(list);
     if (problem) { toast.error(problem); return false; }
     const { header, items } = invoiceItems(list, options.products);
-    pickCustomer(list[0].party_id);
+    pickCustomer(customerOf(list[0].party_id));
     setSoId(""); setFromLocation(header);
     for (const loc of [header, ...items.map((i) => i.location_id)]) if (loc) ensureStock(loc);
     setLines(items.map((i, k) => ({ ...blankLine(k + 1), ...i, qty: String(i.qty), unit_price: String(i.unit_price), gst_rate: String(i.gst_rate), challan_max: i.qty })));
@@ -725,13 +727,8 @@ export default function SalesInvoicesClient({
                 </div>
                 <div className="col-span-2">
                   <label className="form-label">Bill to (customer)</label>
-                  <select name="customer_id" value={cust.id} onChange={e => pickCustomer(e.target.value)}
-                    className="w-full border border-surface-border rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-leaf-600">
-                    {!fromChallan && <option value="">Walk-in / cash customer (type the name below)</option>}
-                    {optionsFor(options.customers, fromChallan ? cust.id : undefined).map(c => (
-                      <option key={c.id} value={c.id}>{c.name}{c.gstin ? ` · ${c.gstin}` : ""}{c.fertAuthorization ? ` · ${c.fertAuthorization}` : ""}</option>
-                    ))}
-                  </select>
+                  <CustomerPicker name="customer_id" value={cust.id} label={cust.name} onChange={pickCustomer} locked={fromChallan} />
+                  {!cust.id && <p className="mt-1 text-xs text-ink-muted">Walk-in / cash customer: leave this empty and type the name below.</p>}
                 </div>
                 {cust.id && !edit.entry && openOfParty.length > 0 && (
                   <div className="col-span-2 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900">
@@ -800,11 +797,7 @@ export default function SalesInvoicesClient({
                 )}
                 <div>
                   <label className="form-label">Ship to (if a different receiver)</label>
-                  <select name="ship_to_customer_id" value={shipToId} onChange={e => setShipToId(e.target.value)}
-                    className="w-full border border-surface-border rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-leaf-600">
-                    <option value="">Same as bill to</option>
-                    {options.customers.filter(c => c.id !== cust.id).map(c => <option key={c.id} value={c.id}>{c.name}</option>)}
-                  </select>
+                  <CustomerPicker name="ship_to_customer_id" value={shipToId} onChange={(p) => setShipToId(p?.id ?? "")} except={cust.id} placeholder="Same as bill to" />
                 </div>
                 <div>
                   <label className="form-label">E-way bill no</label>
@@ -998,10 +991,10 @@ export default function SalesInvoicesClient({
             <div className="px-6 py-4 border-t border-surface-border flex justify-end gap-3">
               <button type="button" onClick={closePanel}
                 className="btn border border-surface-border text-ink-muted hover:bg-surface-subtle">Cancel</button>
-              <button form="inv-form" type="submit" disabled={isPending}
+              <button type="button" disabled={isPending}
                 onClick={(e) => {
                   const form = (e.currentTarget.closest(".flex-col") as HTMLElement)?.querySelector("form");
-                  if (form) form.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+                  form?.requestSubmit();      // unlike a dispatched event, this checks the fields first
                 }}
                 className="btn btn-primary flex items-center gap-2 disabled:opacity-50">
                 <CheckCircle className="w-4 h-4" />

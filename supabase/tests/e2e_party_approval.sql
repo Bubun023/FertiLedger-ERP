@@ -201,5 +201,16 @@ SELECT t_eq('district', (rpt_parties(p_district => 'Kolkata', p_q => 'another')-
 SELECT t_eq('a page after the last one is the last one', (rpt_parties(p_page => 99, p_size => 1)->>'page')::numeric, (rpt_parties()->>'total')::numeric);
 SELECT t_eq('pages do not overlap', (SELECT count(DISTINCT rpt_parties(p_page => g, p_size => 1)->'rows'->0->>'id') FROM generate_series(1, (rpt_parties()->>'total')::int) g), (rpt_parties()->>'total')::numeric);
 SELECT t_eq('nothing archived', (rpt_parties(p_archived => true)->>'total')::numeric, 0);
+
+-- ── 7. the search box of a form (105) ──
+SELECT t_txt('found by LOA number', rpt_find_parties('f05189')->'rows'->0->>'id', :PA);
+SELECT t_eq('customers only', (rpt_find_parties(NULL, 'CUSTOMER')->>'total')::numeric, (SELECT count(*) FROM parties WHERE is_active AND (is_customer OR party_type IN ('CUSTOMER', 'BOTH'))));
+SELECT t_txt('suppliers only', rpt_find_parties('another', 'SUPPLIER')->'rows'->0->>'id', :PC);
+SELECT t_eq('a supplier is not offered as a customer', (rpt_find_parties('another name', 'CUSTOMER')->>'total')::numeric, 0);
+SELECT t_eq('one shown, all counted', jsonb_array_length(rpt_find_parties(p_size => 1)->'rows') * 100 + (rpt_find_parties(p_size => 1)->>'total')::numeric, 100 + (rpt_parties()->>'total')::numeric);
+SELECT t_eq('by id, whatever it is', (rpt_find_parties('nonsense', 'CUSTOMER', ARRAY[:PC::uuid])->>'total')::numeric, 1);
+SELECT t_eq('never another company''s party', (rpt_find_parties(p_ids => ARRAY[:PX::uuid])->>'total')::numeric, 0);
+SELECT t_eq('searches the same fields as the Parties list', (SELECT count(*) FROM parties p, jsonb_each_text(to_jsonb(p)) f(k, v), unnest(regexp_split_to_array(lower(v), '\s+')) w
+  WHERE length(w) > 2 AND (rpt_find_parties(w)->>'total') IS DISTINCT FROM (rpt_parties(p_q => w)->>'total')), 0);
 RESET ROLE;
 \echo 'party approval: all checks passed'

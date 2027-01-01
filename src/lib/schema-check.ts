@@ -49,6 +49,7 @@ export const SCHEMA_PROBES: SchemaProbe[] = [
   { migration: "102", what: "Other distributors; Manager sees full Aadhaar", table: "parties", column: "is_distributor" },
   { migration: "103", what: "Parties list, page by page", rpc: "rpt_parties" },
   { migration: "104", what: "Farmers list, page by page", rpc: "rpt_farmers" },
+  { migration: "105", what: "Search box for a customer on forms", rpc: "rpt_find_parties" },
 ];
 
 export type ProbeStatus = "OK" | "MISSING" | "ERROR";

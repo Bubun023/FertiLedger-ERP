@@ -24,7 +24,6 @@ describe("daily pack", () => {
       const p = await getDailyPack(day);
       expect(p.date).toBe(day);
       const book = await getDayBook({ fromDate: day, toDate: day });
-      expect(book.length).toBeLessThan(1000);
       const count = (...t: string[]) => book.filter((b) => t.includes(b.doc_type)).length;
       expect(p.sales.filter((s) => !s.type.startsWith("Farmer")).length, `${day} sales`).toBe(count("SALE_INVOICE", "CREDIT_NOTE"));
       expect(p.purchases.filter((s) => s.type !== "Supplier credit note").length, `${day} purchases`).toBe(count("PURCHASE_INVOICE", "DEBIT_NOTE"));

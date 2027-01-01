@@ -1,9 +1,10 @@
 import type { Metadata } from "next";
 import { redirect } from "next/navigation";
 import { getUserContext } from "@/actions/context";
-import { getSalesInvoices, getInvoiceCustomers, getCustomerReceivables, getCompanyStateCode, getOrdersToInvoice, getMfmsDdPending } from "@/actions/sales-invoices";
+import { getSalesInvoices, getCustomerReceivables, getCompanyStateCode, getOrdersToInvoice, getMfmsDdPending } from "@/actions/sales-invoices";
 import { getOpenChallans } from "@/actions/sale-challans";
 import { getMyEntryRights } from "@/actions/entries";
+import { getPartiesById } from "@/actions/party-search";
 import { getLocations } from "@/actions/locations";
 import { getProducts } from "@/actions/products";
 import { dbErrorMessage } from "@/lib/db-error";
@@ -16,10 +17,15 @@ const CF_TYPES = ["CF_DEPOT", "THIRD_PARTY", "COMPANY_DEPOT"];
 const UNSALEABLE = ["DAMAGED", "EXPIRED", "QUARANTINE", "IN_TRANSIT"];
 
 type Params = Record<string, string | string[] | undefined>;
-const load = (params: Params) => Promise.all([
-  getSalesInvoices(params), getCustomerReceivables(), getInvoiceCustomers(), getLocations(), getProducts(), getCompanyStateCode(),
+const load = async (params: Params) => {
+  const data = await Promise.all([
+  getSalesInvoices(params), getCustomerReceivables(), getLocations(), getProducts(), getCompanyStateCode(),
   getOrdersToInvoice(), getMfmsDdPending(), getMyEntryRights(), getOpenChallans(),
-]);
+  ]);
+  // only the customers of open orders and challans come along: choosing one of those fills the form at once; all others are searched
+  const customers = await getPartiesById([...data[5].map((o) => o.customer_id), ...data[8].map((c) => c.party_id)].filter((id): id is string => !!id));
+  return [...data, customers] as const;
+};
 
 export default async function SalesInvoicesPage({ searchParams = {} }: { searchParams?: Params }) {
   let role: string | null;
@@ -27,7 +33,7 @@ export default async function SalesInvoicesPage({ searchParams = {} }: { searchP
   let data: Awaited<ReturnType<typeof load>>;
   try { data = await load(searchParams); }
   catch (e) { return <LoadError title="Tax Invoices" message={dbErrorMessage(e, "Please try again.")} />; }
-  const [list, receivables, customers, locations, products, companyState, orders, mfmsPending, rights, challans] = data;
+  const [list, receivables, locations, products, companyState, orders, mfmsPending, rights, challans, customers] = data;
   const one = (v: string | string[] | undefined) => (Array.isArray(v) ? v[0] : v);
 
   type L = { id: string; name: string; code: string | null; location_type: string; ownership: string | null; is_retail_counter: boolean | null };
@@ -35,8 +41,7 @@ export default async function SalesInvoicesPage({ searchParams = {} }: { searchP
               gst_rate: number | null; selling_price: number | null; mrp: number | null; category: string; units_per_case: number | null };
 
   const options: InvoiceFormOptions = {
-    customers: customers.map((p) => ({ id: p.id, name: p.display_name ?? p.name, gstin: p.gstin, phone: p.phone, address: p.address, fertAuthorization: p.fert_authorization,
-                     stateCode: p.state_code, creditDays: p.credit_days ?? 0 })),
+    customers,
     companyState,
     locations: (locations as L[])
       .filter((l) => !UNSALEABLE.includes(l.location_type))
