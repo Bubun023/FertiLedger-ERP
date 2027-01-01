@@ -4,7 +4,7 @@ import { createClient } from "@/lib/supabase/server";
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import { getUserContext, writeAuditLog } from "./context";
-import { computeLine, sumLines, round2 } from "@/lib/gst";
+import { addDays, computePurchaseLine, purchaseTotals } from "@/lib/purchase-line";
 import { amendEntry, editOf } from "@/lib/entries-server";
 import { billFilters, type BillList } from "@/lib/purchase-list";
 import { readPage } from "@/lib/read-page";
@@ -25,6 +25,14 @@ const InvoiceLineSchema = z.object({
   unit_of_measure:  z.string().min(1, "UoM is required"),
   unit_price:       z.number().min(0),
   discount_percent: z.number().min(0).max(100).default(0),
+  // how the item was typed (migration 097); without these it is a plain percent before GST
+  discount_type:    z.enum(["PERCENT", "AMOUNT"]).default("PERCENT"),
+  discount_basis:   z.enum(["BEFORE_TAX", "AFTER_TAX"]).default("BEFORE_TAX"),
+  discount_value:   z.number().min(0, "Discount cannot be negative").nullish(),
+  entered_total:    z.number().min(0, "Total cannot be negative").nullish(),
+  total_basis:      z.enum(["BEFORE_TAX", "AFTER_TAX"]).default("AFTER_TAX"),
+  round_mode:       z.enum(["NONE", "AUTO", "MANUAL"]).default("NONE"),
+  round_off:        z.number().default(0),
   gst_rate:         z.number().min(0).max(28).default(0),
 });
 
@@ -41,7 +49,8 @@ const InvoiceHeaderSchema = z.object({
   is_reverse_charge:    z.boolean().default(false),
   payment_terms_days:   z.number().int().min(0).max(365).default(0),
   other_charges:        z.number().min(0).default(0),
-  round_off:            z.number().default(0),
+  round_off:            z.number().default(0),          // of the whole invoice; the items have their own
+  round_mode:           z.enum(["NONE", "AUTO", "MANUAL"]).default("MANUAL"),
   narration:            z.string().max(1000).optional().or(z.literal("")),
 });
 
@@ -80,6 +89,7 @@ export async function createPurchaseInvoice(
       payment_terms_days:    Number(formData.get("payment_terms_days") || 0),
       other_charges:         Number(formData.get("other_charges") || 0),
       round_off:             Number(formData.get("round_off") || 0),
+      round_mode:            (formData.get("round_mode") as string) || "MANUAL",
       narration:             (formData.get("narration") as string) || "",
     };
 
@@ -106,14 +116,20 @@ export async function createPurchaseInvoice(
     const h = parsedHeader.data;
     const isInterstate = h.is_interstate;
 
-    // Server-side financial calculations (see lib/gst.ts for rounding rules)
-    const calcs = lines.map((line) => computeLine({
-      qty: line.received_qty, unitPrice: line.unit_price, discountPercent: line.discount_percent,
-      gstRate: line.gst_rate, isInterstate,
+    const tooMuch = lines.findIndex((l) => l.discount_type === "PERCENT" && (l.discount_value ?? 0) > 100);
+    if (tooMuch >= 0) return { error: `Item ${tooMuch + 1}: a discount cannot be more than 100%.` };
+
+    // Server-side financial calculations (see lib/purchase-line.ts; the form shows the same figures)
+    const calcs = lines.map((line) => computePurchaseLine({
+      qty: line.received_qty, unitPrice: line.unit_price, gstRate: line.gst_rate, isInterstate, isRcm: h.is_reverse_charge,
+      discountType: line.discount_type, discountBasis: line.discount_basis, discountValue: line.discount_value ?? line.discount_percent,
+      enteredTotal: line.entered_total, totalBasis: line.total_basis, roundMode: line.round_mode, roundOff: line.round_off,
     }));
-    const tot = sumLines(calcs);
-    const grossAmount = tot.gross, totalDiscount = tot.discount, taxableTotal = tot.taxable;
-    const cgstTotal = tot.cgst, sgstTotal = tot.sgst, igstTotal = tot.igst;
+    // Under reverse charge the supplier's bill carries no GST: we owe the supplier the value only and pay the
+    // GST to the government ourselves (posting books it as output tax + ITC). migration 069 checks this.
+    const tot = purchaseTotals(calcs, { otherCharges: h.other_charges, isRcm: h.is_reverse_charge, roundMode: h.round_mode, roundOff: h.round_off });
+    if (tot.error) return { error: tot.error };
+    const netPayable = tot.net;
 
     const computedLines = lines.map((line, i) => {
       const c = calcs[i];
@@ -133,8 +149,16 @@ export async function createPurchaseInvoice(
         received_qty:         line.received_qty,
         free_qty:             line.free_qty,
         unit_of_measure:      line.unit_of_measure,
-        unit_price:           line.unit_price,
-        discount_percent:     line.discount_percent,
+        unit_price:           c.unitPrice,
+        discount_type:        line.discount_type,
+        discount_basis:       line.discount_basis,
+        discount_value:       line.discount_value ?? line.discount_percent,
+        entered_total:        line.entered_total ?? null,
+        total_basis:          line.total_basis,
+        round_off:            c.roundOff,
+        round_off_auto:       line.round_mode === "AUTO",
+        // in percent of the price before GST, also when it was typed in rupees
+        discount_percent:     c.gross > 0 ? Math.round((c.discount / c.gross) * 10000) / 100 : 0,
         discount_amount:      c.discount,
         taxable_amount:       c.taxable,
         gst_rate:             line.gst_rate,
@@ -150,16 +174,8 @@ export async function createPurchaseInvoice(
       };
     });
 
-    // Under reverse charge the supplier's bill carries no GST: we owe the supplier the value only and pay the
-    // GST to the government ourselves (posting books it as output tax + ITC). migration 069 checks this.
-    const gstTotal = cgstTotal + sgstTotal + igstTotal;
-    const netPayable = round2(taxableTotal + (h.is_reverse_charge ? 0 : gstTotal) + h.other_charges + h.round_off);
-
-    // Due date
-    const invoiceDateObj = new Date(h.invoice_date);
-    const dueDate = h.payment_terms_days > 0
-      ? new Date(invoiceDateObj.getTime() + h.payment_terms_days * 86400000).toISOString().split("T")[0]
-      : null;
+    // Due date: the day picked or typed as days; 0 days = the invoice date itself when the form says so (due on receipt)
+    const dueDate = h.payment_terms_days > 0 || formData.get("due_date") ? addDays(h.invoice_date, h.payment_terms_days) || null : null;
 
     const values = {
       invoice_date:          h.invoice_date,
@@ -173,15 +189,16 @@ export async function createPurchaseInvoice(
       is_reverse_charge:     h.is_reverse_charge,
       payment_terms_days:    h.payment_terms_days,
       due_date:              dueDate,
-      gross_amount:          Math.round(grossAmount * 100) / 100,
-      total_discount:        Math.round(totalDiscount * 100) / 100,
-      taxable_amount:        Math.round(taxableTotal * 100) / 100,
-      cgst_amount:           Math.round(cgstTotal * 100) / 100,
-      sgst_amount:           Math.round(sgstTotal * 100) / 100,
-      igst_amount:           Math.round(igstTotal * 100) / 100,
+      gross_amount:          tot.gross,
+      total_discount:        tot.discount,
+      taxable_amount:        tot.taxable,
+      cgst_amount:           tot.cgst,
+      sgst_amount:           tot.sgst,
+      igst_amount:           tot.igst,
       other_charges:         h.other_charges,
-      round_off:             h.round_off,
-      net_payable:           Math.round(netPayable * 100) / 100,
+      round_off:             tot.roundOff,          // items + whole invoice
+      round_off_auto:        h.round_mode === "AUTO",
+      net_payable:           netPayable,
       narration:             h.narration || null,
     };
     const edit = editOf(formData);

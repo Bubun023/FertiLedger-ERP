@@ -20,7 +20,11 @@ export interface GstSplit {
 }
 
 export function splitGst(taxable: number, gstRate: number, isInterstate: boolean): GstSplit {
-  const total = round2((taxable * gstRate) / 100);
+  return splitGstAmount(round2((taxable * gstRate) / 100), gstRate, isInterstate);
+}
+
+/** Splits a GST amount that is already known (e.g. taken out of a price with GST). */
+export function splitGstAmount(total: number, gstRate: number, isInterstate: boolean): GstSplit {
   if (isInterstate) {
     return { cgst: 0, cgstRate: 0, sgst: 0, sgstRate: 0, igst: total, igstRate: gstRate };
   }

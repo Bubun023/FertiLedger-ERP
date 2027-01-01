@@ -12,6 +12,8 @@ import EntryActions from "@/components/entries/EntryActions";
 import { useEntryEdit, correctedToast, EditBanner, EntryNote } from "@/components/entries/useEntryEdit";
 import type { EntryForEdit, EntryRight } from "@/lib/entries";
 import { istToday } from "@/lib/daily-work";
+import NumBox from "@/components/forms/NumBox";
+import { addDays, computePurchaseLine, daysBetween, MAX_TERMS_DAYS, purchaseTotals, type DiscountType, type RoundMode, type TaxBasis } from "@/lib/purchase-line";
 import { orderQuery } from "@/lib/order-list";
 import { type BillFilters, type BillList } from "@/lib/purchase-list";
 import { VOUCHER_PAGE_SIZE } from "@/lib/voucher-list";
@@ -45,9 +47,20 @@ type InvLine = {
   free_qty: number;
   unit_of_measure: string;
   unit_price: number;
-  discount_percent: number;
   gst_rate: number;
+  discount_type: DiscountType;
+  discount_basis: TaxBasis;
+  discount_value: number;
+  /** amount typed instead of the rate (null = the rate was typed) */
+  entered_total: number | null;
+  total_basis: TaxBasis;
+  round_mode: RoundMode;
+  round_off: number;
 };
+
+const ROUND_MODES: [RoundMode, string][] = [["NONE", "No"], ["AUTO", "Automatic"], ["MANUAL", "Type it"]];
+const SMALL = "w-full border border-surface-border rounded px-2 py-1.5 text-xs bg-white focus:outline-none focus:ring-1 focus:ring-navy-500/20";
+const roundMode = (auto: unknown, amount: number): RoundMode => (auto ? "AUTO" : amount ? "MANUAL" : "NONE");
 
 const STATUS_BADGE: Record<string, string> = {
   DRAFT:     "badge-warning",
@@ -78,17 +91,39 @@ export default function PurchaseInvoicesClient({
   const [lines, setLines]           = useState<InvLine[]>([]);
   const [isInterstate, setIsInter]  = useState(false);
   const [isRcm, setRcm]             = useState(false);
+  const today = istToday();
+  const [invDate, setInvDate]       = useState(today);
+  const [days, setDays]             = useState(30);
+  const [due, setDue]               = useState(() => addDays(today, 30));
+  const [other, setOther]           = useState(0);
+  const [round, setRound]           = useState<{ mode: RoundMode; amount: number }>({ mode: "AUTO", amount: 0 });
   const edit = useEntryEdit("purchase_invoices");
   const old = edit.entry?.header;
 
-  const resetForm = () => { setLines([]); setRcm(false); setIsInter(false); edit.close(); };
+  const setTerms = (date: string, n: number) => { setInvDate(date); setDays(n); setDue(addDays(date, n)); };
+  // a date picked in the calendar counts the days by itself
+  const dueDays = daysBetween(invDate, due);
+  const dueWrong = dueDays === null ? "Choose the due date." : dueDays < 0 ? "The due date is before the invoice date." : dueDays > MAX_TERMS_DAYS ? `At most ${MAX_TERMS_DAYS} days.` : null;
+  const pickDue = (date: string) => {
+    setDue(date);
+    const n = daysBetween(invDate, date);
+    if (n !== null && n >= 0 && n <= MAX_TERMS_DAYS) setDays(n);
+  };
+
+  const resetForm = () => { setLines([]); setRcm(false); setIsInter(false); setTerms(today, 30); setOther(0); setRound({ mode: "AUTO", amount: 0 }); edit.close(); };
   const closeForm = () => { setIsOpen(false); if (edit.entry) resetForm(); };
   const fillFrom = (e: EntryForEdit) => {
     setIsInter(!!e.header.is_interstate); setRcm(!!e.header.is_reverse_charge);
+    setTerms(e.header.invoice_date, Number(e.header.payment_terms_days ?? 0)); setOther(Number(e.header.other_charges ?? 0));
+    const own = Math.round((Number(e.header.round_off ?? 0) - e.lines.reduce((s, l) => s + Number(l.round_off ?? 0), 0)) * 100) / 100;
+    setRound({ mode: roundMode(e.header.round_off_auto, own), amount: own });
     setLines(e.lines.map((l) => ({
       id: l.id, row_id: l.id, product_id: l.product_id, description: l.description ?? "", hsn_code: l.hsn_code ?? "", batch_number: l.batch_number ?? "",
       manufacture_date: l.manufacture_date ?? "", expiry_date: l.expiry_date ?? "", received_qty: Number(l.received_qty), free_qty: Number(l.free_qty ?? 0),
-      unit_of_measure: l.unit_of_measure, unit_price: Number(l.unit_price), discount_percent: Number(l.discount_percent), gst_rate: Number(l.gst_rate),
+      unit_of_measure: l.unit_of_measure, unit_price: Number(l.unit_price), gst_rate: Number(l.gst_rate),
+      discount_type: l.discount_type ?? "PERCENT", discount_basis: l.discount_basis ?? "BEFORE_TAX", discount_value: Number(l.discount_value ?? l.discount_percent ?? 0),
+      entered_total: l.entered_total == null ? null : Number(l.entered_total), total_basis: l.total_basis ?? "AFTER_TAX",
+      round_mode: roundMode(l.round_off_auto, Number(l.round_off ?? 0)), round_off: Number(l.round_off ?? 0),
     })));
     setIsOpen(true);
   };
@@ -97,11 +132,12 @@ export default function PurchaseInvoicesClient({
     id: crypto.randomUUID(), product_id: "", description: "", hsn_code: "",
     batch_number: "", manufacture_date: "", expiry_date: "",
     received_qty: 1, free_qty: 0, unit_of_measure: "BAG",
-    unit_price: 0, discount_percent: 0, gst_rate: 0,
+    unit_price: 0, gst_rate: 0, discount_type: "PERCENT", discount_basis: "BEFORE_TAX", discount_value: 0,
+    entered_total: null, total_basis: "AFTER_TAX", round_mode: "NONE", round_off: 0,
   }]);
   const removeLine = (id: string) => setLines((prev) => prev.filter((l) => l.id !== id));
-  const updateLine = (id: string, field: keyof InvLine, value: string | number) =>
-    setLines((prev) => prev.map((l) => l.id === id ? { ...l, [field]: value } : l));
+  const patchLine = (id: string, patch: Partial<InvLine>) => setLines((prev) => prev.map((l) => l.id === id ? { ...l, ...patch } : l));
+  const updateLine = (id: string, field: keyof InvLine, value: string | number) => patchLine(id, { [field]: value });
   // picking a product fills HSN, GST rate, unit and last purchase price
   const pickProduct = (id: string, productId: string) => {
     const p = lookups.products.find((x) => x.id === productId);
@@ -114,32 +150,27 @@ export default function PurchaseInvoicesClient({
   const locations = locationOptions(lookups.locations);
   const products = productOptions(lookups.products);
 
-  // Compute live totals
-  const totals = lines.reduce((acc, l) => {
-    const gross = l.received_qty * l.unit_price;
-    const disc = gross * l.discount_percent / 100;
-    const taxable = gross - disc;
-    const gstAmt = taxable * l.gst_rate / 100;
-    const cgst = isInterstate ? 0 : gstAmt / 2;
-    const sgst = isInterstate ? 0 : gstAmt / 2;
-    const igst = isInterstate ? gstAmt : 0;
-    return {
-      taxable: acc.taxable + taxable,
-      cgst: acc.cgst + cgst,
-      sgst: acc.sgst + sgst,
-      igst: acc.igst + igst,
-    };
-  }, { taxable: 0, cgst: 0, sgst: 0, igst: 0 });
+  // the same arithmetic as the server's (lib/purchase-line.ts)
+  const calcs = lines.map((l) => computePurchaseLine({
+    qty: l.received_qty, unitPrice: l.unit_price, gstRate: l.gst_rate, isInterstate, isRcm,
+    discountType: l.discount_type, discountBasis: l.discount_basis, discountValue: l.discount_value,
+    enteredTotal: l.entered_total, totalBasis: l.total_basis, roundMode: l.round_mode, roundOff: l.round_off,
+  }));
+  const totals = purchaseTotals(calcs, { otherCharges: other, isRcm, roundMode: round.mode, roundOff: round.amount });
 
   const handleCreate = (formData: FormData) => {
     if (lines.length === 0) { toast.error("Add at least one product line."); return; }
+    if (dueWrong) { toast.error(dueWrong); return; }
+    if (totals.error) { toast.error(totals.error); return; }
     if (!edit.apply(formData)) return;
-    const linesPayload = lines.map((l) => ({
+    const linesPayload = lines.map((l, i) => ({
       id: l.row_id,
       product_id: l.product_id, description: l.description, hsn_code: l.hsn_code,
       batch_number: l.batch_number, manufacture_date: l.manufacture_date, expiry_date: l.expiry_date,
       received_qty: l.received_qty, free_qty: l.free_qty, unit_of_measure: l.unit_of_measure,
-      unit_price: l.unit_price, discount_percent: l.discount_percent, gst_rate: l.gst_rate,
+      unit_price: calcs[i].unitPrice, gst_rate: l.gst_rate,
+      discount_type: l.discount_type, discount_basis: l.discount_basis, discount_value: l.discount_value,
+      entered_total: l.entered_total, total_basis: l.total_basis, round_mode: l.round_mode, round_off: l.round_off,
     }));
     formData.set("lines", JSON.stringify(linesPayload));
     formData.set("is_interstate", isInterstate ? "true" : "false");
@@ -169,7 +200,6 @@ export default function PurchaseInvoicesClient({
     else toast.error(res.error ?? "Failed to post.");
   };
 
-  const today = istToday();
   const totalOutstanding = supplierPayables.reduce((s, p) => s + p.total_outstanding, 0);
 
   return (
@@ -366,7 +396,7 @@ export default function PurchaseInvoicesClient({
             <div className="grid grid-cols-3 gap-4">
               <div>
                 <label className="form-label">Invoice Date *</label>
-                <input type="date" name="invoice_date" defaultValue={old?.invoice_date ?? today} required
+                <input type="date" name="invoice_date" value={invDate} onChange={(e) => setTerms(e.target.value, days)} required
                   className="w-full border border-surface-border rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-navy-500/20" />
               </div>
               <div>
@@ -393,19 +423,21 @@ export default function PurchaseInvoicesClient({
             </div>
             <div className="grid grid-cols-3 gap-4">
               <div>
-                <label className="form-label">Payment Terms (days)</label>
-                <input type="number" name="payment_terms_days" defaultValue={old?.payment_terms_days ?? 30} min="0"
+                <label className="form-label">Payment due in (days)</label>
+                <input type="number" name="payment_terms_days" value={Number.isNaN(days) ? "" : days} min="0" max={MAX_TERMS_DAYS} required
+                  onChange={(e) => setTerms(invDate, parseInt(e.target.value, 10))}
                   className="w-full border border-surface-border rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-navy-500/20" />
+              </div>
+              <div>
+                <label className="form-label">Due date</label>
+                <input type="date" name="due_date" value={due} min={invDate} onChange={(e) => pickDue(e.target.value)} required
+                  className="w-full border border-surface-border rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-navy-500/20" />
+                {dueWrong ? <p className="text-xs text-danger-600 mt-1">{dueWrong}</p>
+                  : <p className="text-xs text-ink-muted mt-1">{days === 0 ? "Due on the invoice date" : `${days} days after the invoice date`}</p>}
               </div>
               <div>
                 <label className="form-label">Other Charges (freight etc.)</label>
-                <input type="number" name="other_charges" defaultValue={old?.other_charges ?? 0} min="0" step="0.01"
-                  className="w-full border border-surface-border rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-navy-500/20" />
-              </div>
-              <div>
-                <label className="form-label">Round-off</label>
-                <input type="number" name="round_off" defaultValue={old?.round_off ?? 0} step="0.01"
-                  className="w-full border border-surface-border rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-navy-500/20" />
+                <NumBox name="other_charges" value={other} onChange={(v) => setOther(v ?? 0)} className="!rounded-lg !px-3 !py-2 !text-sm" />
               </div>
             </div>
             <div className="flex gap-4">
@@ -433,10 +465,7 @@ export default function PurchaseInvoicesClient({
               ) : (
                 <div className="space-y-2">
                   {lines.map((line, i) => {
-                    const gross = line.received_qty * line.unit_price;
-                    const disc = gross * line.discount_percent / 100;
-                    const taxable = gross - disc;
-                    const gstAmt = taxable * line.gst_rate / 100;
+                    const c = calcs[i];
                     return (
                       <div key={line.id} className="border border-surface-border rounded-lg p-3 space-y-2 bg-surface-subtle/30">
                         <div className="flex items-center justify-between">
@@ -465,15 +494,11 @@ export default function PurchaseInvoicesClient({
                         <div className="grid grid-cols-4 gap-2">
                           <div>
                             <label className="text-xs text-ink-muted">Received Qty *</label>
-                            <input type="number" value={line.received_qty} min={0.001} step={0.001}
-                              onChange={(e) => updateLine(line.id, "received_qty", parseFloat(e.target.value))}
-                              className="w-full border border-surface-border rounded px-2 py-1.5 text-xs focus:outline-none focus:ring-1 focus:ring-navy-500/20" />
+                            <NumBox value={line.received_qty} onChange={(v) => updateLine(line.id, "received_qty", v ?? 0)} aria-label="Received quantity" />
                           </div>
                           <div>
                             <label className="text-xs text-ink-muted">Free Qty</label>
-                            <input type="number" value={line.free_qty} min={0} step={0.001}
-                              onChange={(e) => updateLine(line.id, "free_qty", parseFloat(e.target.value))}
-                              className="w-full border border-surface-border rounded px-2 py-1.5 text-xs focus:outline-none focus:ring-1 focus:ring-navy-500/20" />
+                            <NumBox value={line.free_qty} onChange={(v) => updateLine(line.id, "free_qty", v ?? 0)} aria-label="Free quantity" />
                           </div>
                           <div>
                             <label className="text-xs text-ink-muted">UoM *</label>
@@ -481,11 +506,51 @@ export default function PurchaseInvoicesClient({
                               placeholder="BAG / KG" className="w-full border border-surface-border rounded px-2 py-1.5 text-xs focus:outline-none focus:ring-1 focus:ring-navy-500/20" />
                           </div>
                           <div>
-                            <label className="text-xs text-ink-muted">Unit Price *</label>
-                            <input type="number" value={line.unit_price} min={0} step={0.01}
-                              onChange={(e) => updateLine(line.id, "unit_price", parseFloat(e.target.value))}
-                              className="w-full border border-surface-border rounded px-2 py-1.5 text-xs focus:outline-none focus:ring-1 focus:ring-navy-500/20" />
+                            <label className="text-xs text-ink-muted">Rate before GST *</label>
+                            <NumBox value={c.unitPrice} onChange={(v) => patchLine(line.id, { unit_price: v ?? 0, entered_total: null })} aria-label="Rate" />
                           </div>
+                        </div>
+                        <div className="grid grid-cols-3 gap-2">
+                          <div>
+                            <label className="text-xs text-ink-muted">Discount</label>
+                            <div className="flex gap-1">
+                              <NumBox value={line.discount_value} onChange={(v) => updateLine(line.id, "discount_value", v ?? 0)} aria-label="Discount" />
+                              <select aria-label="Discount in" value={line.discount_type} onChange={(e) => updateLine(line.id, "discount_type", e.target.value)} className={`${SMALL} !w-14 shrink-0`}>
+                                <option value="PERCENT">%</option><option value="AMOUNT">₹</option>
+                              </select>
+                            </div>
+                          </div>
+                          <div>
+                            <label className="text-xs text-ink-muted">Discount taken</label>
+                            <select aria-label="Discount taken" disabled={isRcm} value={isRcm ? "BEFORE_TAX" : line.discount_basis} onChange={(e) => updateLine(line.id, "discount_basis", e.target.value)} className={SMALL}>
+                              <option value="BEFORE_TAX">Before GST</option><option value="AFTER_TAX">After GST</option>
+                            </select>
+                          </div>
+                          <div>
+                            <label className="text-xs text-ink-muted">Round off item</label>
+                            <div className="flex gap-1">
+                              <select aria-label="Round off item" value={line.round_mode} onChange={(e) => updateLine(line.id, "round_mode", e.target.value)} className={SMALL}>
+                                {ROUND_MODES.map(([v, t]) => <option key={v} value={v}>{t}</option>)}
+                              </select>
+                              {line.round_mode !== "NONE" && <NumBox negative disabled={line.round_mode === "AUTO"} value={c.roundOff} onChange={(v) => updateLine(line.id, "round_off", v ?? 0)} aria-label="Item round-off amount" />}
+                            </div>
+                          </div>
+                        </div>
+                        <div className="grid grid-cols-3 gap-2">
+                          <div>
+                            <label className="text-xs text-ink-muted">Total amount</label>
+                            <NumBox value={line.entered_total ?? (isRcm || line.total_basis === "BEFORE_TAX" ? c.taxable : Math.round((c.lineTotal - c.roundOff) * 100) / 100)}
+                              onChange={(v) => updateLine(line.id, "entered_total", v as number)} aria-label="Total amount" />
+                          </div>
+                          <div>
+                            <label className="text-xs text-ink-muted">This total is</label>
+                            <select aria-label="This total is" disabled={isRcm} value={isRcm ? "BEFORE_TAX" : line.total_basis} onChange={(e) => updateLine(line.id, "total_basis", e.target.value)} className={SMALL}>
+                              <option value="AFTER_TAX">With GST</option><option value="BEFORE_TAX">Before GST</option>
+                            </select>
+                          </div>
+                          <p className="text-[11px] leading-tight text-ink-muted self-end pb-1">
+                            {line.entered_total !== null ? "The rate is worked out from this total." : "Type the rate, or type the total after discount and the rate is worked out."}
+                          </p>
                         </div>
                         <div className="grid grid-cols-3 gap-2">
                           <div>
@@ -505,10 +570,13 @@ export default function PurchaseInvoicesClient({
                           </div>
                         </div>
                         <div className="text-right text-xs text-ink-muted">
-                          Taxable: <strong className="text-ink">{formatCurrency(taxable)}</strong>
+                          {c.discount > 0 && <>Discount: {formatCurrency(c.discount)}{" "}|{" "}</>}
+                          Taxable: <strong className="text-ink">{formatCurrency(c.taxable)}</strong>
                           {" "}|{" "}
-                          {isInterstate ? `IGST: ${formatCurrency(gstAmt)}` : `CGST: ${formatCurrency(gstAmt/2)} + SGST: ${formatCurrency(gstAmt/2)}`}
-                          {" "}|{" "}Line Total: <strong className="text-leaf-700">{formatCurrency(taxable + gstAmt)}</strong>
+                          {isInterstate ? `IGST: ${formatCurrency(c.igst)}` : `CGST: ${formatCurrency(c.cgst)} + SGST: ${formatCurrency(c.sgst)}`}
+                          {c.roundOff !== 0 && <>{" "}|{" "}Round off: {formatCurrency(c.roundOff)}</>}
+                          {" "}|{" "}Line Total: <strong className="text-leaf-700">{formatCurrency(c.lineTotal)}</strong>
+                          {c.error && <p className="text-danger-600 mt-1">Item {i + 1}: {c.error}.</p>}
                         </div>
                       </div>
                     );
@@ -524,10 +592,23 @@ export default function PurchaseInvoicesClient({
                           <div className="flex justify-between text-ink-muted"><span>SGST</span><span>{formatCurrency(totals.sgst)}</span></div>
                         </>
                     }
+                    {other > 0 && <div className="flex justify-between text-ink-muted"><span>Other Charges</span><span>{formatCurrency(other)}</span></div>}
+                    {totals.lineRound !== 0 && <div className="flex justify-between text-ink-muted"><span>Round off of items</span><span>{formatCurrency(totals.lineRound)}</span></div>}
+                    <div className="flex justify-between items-center text-ink-muted">
+                      <span>Round off invoice</span>
+                      <span className="flex gap-1 w-52">
+                        <select name="round_mode" aria-label="Round off invoice" value={round.mode} onChange={(e) => setRound((r) => ({ ...r, mode: e.target.value as RoundMode }))} className={SMALL}>
+                          {ROUND_MODES.map(([v, t]) => <option key={v} value={v}>{t}</option>)}
+                        </select>
+                        <NumBox name="round_off" negative disabled={round.mode !== "MANUAL"} value={totals.invoiceRound} onChange={(v) => setRound((r) => ({ ...r, amount: v ?? 0 }))}
+                          className="text-right" aria-label="Invoice round-off amount" />
+                      </span>
+                    </div>
                     <div className="flex justify-between font-semibold text-ink text-base border-t border-surface-border pt-1">
                       <span>{isRcm ? "Net Payable to supplier (GST under RCM excluded)" : "Net Payable"}</span>
-                      <span>{formatCurrency(totals.taxable + (isRcm ? 0 : totals.cgst + totals.sgst + totals.igst))}</span>
+                      <span>{formatCurrency(totals.net)}</span>
                     </div>
+                    {totals.error && <p className="text-xs text-danger-600">{totals.error}</p>}
                   </div>
                 </div>
               )}
