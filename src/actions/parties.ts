@@ -30,6 +30,7 @@ const PartySchema = z.object({
   is_wholesaler_licensed: z.boolean().default(false),
   is_retailer_licensed:   z.boolean().default(false),
   is_institutional:       z.boolean().default(false),
+  is_distributor:         z.boolean().default(false),
 
   // Fertilizer authorization (Phase A). Blank = not yet classified.
   fert_authorization:     z.preprocess(
@@ -104,7 +105,7 @@ const TEXT_FIELDS = [
   "trade_licence_no", "supplier_kind",
 ] as const;
 const FLAG_FIELDS = [
-  "is_customer", "is_supplier", "is_cf_agent", "is_transporter", "is_wholesaler_licensed", "is_retailer_licensed", "is_institutional", "credit_cash_only",
+  "is_customer", "is_supplier", "is_cf_agent", "is_transporter", "is_wholesaler_licensed", "is_retailer_licensed", "is_institutional", "is_distributor", "credit_cash_only",
 ] as const;
 
 type Parsed = { row: Record<string, unknown>; loaApplicable: boolean; loas: LoaInput[]; loaPending: boolean };
@@ -143,6 +144,9 @@ function readPartyForm(fd: FormData): { fieldErrors: Record<string, string[]> } 
       fieldErrors.mfms_id_retail = ["Enter the retail FMS ID too (mfms_id_retail): wholesale and retail have separate IDs"];
     }
   }
+  if (parsed.success && parsed.data.is_distributor && !["WHOLESALER", "WHOLESALE_RETAIL"].includes(parsed.data.fert_authorization ?? "")) {
+    fieldErrors.fert_authorization = ["A distributor is a wholesaler: give WHOLESALER or WHOLESALE_RETAIL"];
+  }
   if (!parsed.success || Object.keys(fieldErrors).length) return { fieldErrors };
 
   const d = parsed.data;
@@ -156,6 +160,7 @@ function readPartyForm(fd: FormData): { fieldErrors: Record<string, string[]> } 
       party_type: d.party_type,
       is_customer: d.is_customer, is_supplier: d.is_supplier, is_cf_agent: d.is_cf_agent, is_transporter: d.is_transporter,
       is_wholesaler_licensed: d.is_wholesaler_licensed, is_retailer_licensed: d.is_retailer_licensed, is_institutional: d.is_institutional,
+      is_distributor: d.is_distributor,
       fert_authorization: d.fert_authorization, supplier_kind: d.is_supplier ? nz(d.supplier_kind) : null,
       gstin: nz(d.gstin), gst_status: d.gst_status, pan: nz(d.pan), state_code: nz(d.state_code), place_of_supply: nz(d.place_of_supply),
       gst_concern_name: nz(d.gst_concern_name), gst_proprietor_name: nz(d.gst_proprietor_name), gst_address: nz(d.gst_address),
@@ -322,7 +327,7 @@ export type PartyLoa = {
 export type PartyRecord = {
   id: string; name: string; display_name: string | null; proprietor_name: string | null; code: string | null; alias: string | null;
   party_type: string; is_customer: boolean; is_supplier: boolean; is_cf_agent: boolean; is_transporter: boolean;
-  is_wholesaler_licensed: boolean; is_retailer_licensed: boolean; fert_authorization: string | null; supplier_kind: string | null;
+  is_wholesaler_licensed: boolean; is_retailer_licensed: boolean; is_distributor: boolean; fert_authorization: string | null; supplier_kind: string | null;
   gstin: string | null; gst_status: string; pan: string | null; state_code: string | null; place_of_supply: string | null;
   gst_concern_name: string | null; gst_proprietor_name: string | null; gst_address: string | null;
   phone: string | null; alt_phone: string | null; email: string | null; website: string | null;
@@ -346,7 +351,7 @@ export async function getParties(includeArchived = false): Promise<PartyRecord[]
 
     let query = supabase
       .from("parties")
-      .select("id,name,display_name,proprietor_name,code,alias,party_type,is_customer,is_supplier,is_cf_agent,is_transporter,is_wholesaler_licensed,is_retailer_licensed,fert_authorization,supplier_kind,gstin,gst_status,pan,state_code,place_of_supply,gst_concern_name,gst_proprietor_name,gst_address,phone,alt_phone,email,website,addr_village,post_office,police_station,sub_division,address,state,district,pincode,credit_limit,credit_days,credit_cash_only,payment_terms_text,mfms_id,mfms_id_retail,fms_dealer_id,fms_retailer_id,loa_applicable,is_active,created_at,place_of_business,phone_contact,alt_phone_contact,gst_name,verification_mode,trade_licence_no,approval_status,approval_note,approved_at," +
+      .select("id,name,display_name,proprietor_name,code,alias,party_type,is_customer,is_supplier,is_cf_agent,is_transporter,is_wholesaler_licensed,is_retailer_licensed,is_distributor,fert_authorization,supplier_kind,gstin,gst_status,pan,state_code,place_of_supply,gst_concern_name,gst_proprietor_name,gst_address,phone,alt_phone,email,website,addr_village,post_office,police_station,sub_division,address,state,district,pincode,credit_limit,credit_days,credit_cash_only,payment_terms_text,mfms_id,mfms_id_retail,fms_dealer_id,fms_retailer_id,loa_applicable,is_active,created_at,place_of_business,phone_contact,alt_phone_contact,gst_name,verification_mode,trade_licence_no,approval_status,approval_note,approved_at," +
         "licences!licences_party_id_fkey(id,licence_type,licence_number,valid_from,valid_to,renewal_date,loa_level,verification_status,status,is_loa,is_active)")
       .eq("tenant_id", ctx.tenantId)
       .order("display_name", { ascending: true });

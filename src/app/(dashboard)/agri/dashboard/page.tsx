@@ -16,7 +16,7 @@ const DIM_LABEL: Record<BreakdownDimension, string> = {
   DISTRICT: "District", BLOCK: "Block", VILLAGE: "Village", PRODUCT: "Product", CROP: "Crop", SEASON: "Season",
 };
 const CATEGORY_LABEL: Record<string, string> = {
-  WHOLESALER: "Wholesaler / dealer", RETAILER: "Retailer", UNCLASSIFIED: "Not classified",
+  DISTRIBUTOR: "Other distributor", WHOLESALER: "Wholesaler / dealer", RETAILER: "Retailer", UNCLASSIFIED: "Not classified",
 };
 
 function Stat({ label, value, sub, href, tone }: { label: string; value: string; sub?: string; href?: string; tone?: "warn" | "bad" }) {

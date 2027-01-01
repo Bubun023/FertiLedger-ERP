@@ -47,7 +47,7 @@ SELECT onboard_tenant(:T, 'Staff');
 SELECT t89_eq('a new company has the staff roles', (SELECT count(*) FROM roles WHERE tenant_id = :T AND name IN ('MANAGER', 'CO_1', 'DO_1', 'CO_2', 'DO_2')), 5);
 SELECT t89_is('two of them are drafts only', (SELECT string_agg(name, ',' ORDER BY name) FROM roles WHERE tenant_id = :T AND drafts_only), 'CO_2,DO_2');
 SELECT t89_is('may see a full Aadhaar', (SELECT string_agg(r.name, ',' ORDER BY r.name) FROM roles r JOIN role_permissions rp ON rp.role_id = r.id JOIN permissions p ON p.id = rp.permission_id
-  WHERE r.tenant_id = :T AND p.module = 'farmer_kyc_sensitive'), 'CO_1,DO_1,SUPER_ADMIN');
+  WHERE r.tenant_id = :T AND p.module = 'farmer_kyc_sensitive'), 'CO_1,DO_1,MANAGER,SUPER_ADMIN');
 SELECT t89_is('may post a manual journal', (SELECT string_agg(r.name, ',' ORDER BY r.name) FROM roles r JOIN role_permissions rp ON rp.role_id = r.id JOIN permissions p ON p.id = rp.permission_id
   WHERE r.tenant_id = :T AND p.module = 'accounting' AND p.action = 'approve'), 'ACCOUNTANT,BRANCH_ADMIN,MANAGER,SUPER_ADMIN');
 SELECT t89_eq('the 2s hold no post, approve or cancel right', (SELECT count(*) FROM roles r JOIN role_permissions rp ON rp.role_id = r.id JOIN permissions p ON p.id = rp.permission_id
@@ -204,7 +204,7 @@ SELECT t89_as(:UM);
 SELECT t89_fails('the Manager approves no party', format('SELECT approve_parties(ARRAY[(SELECT id FROM parties WHERE name = ''New Dealer'' AND tenant_id = %L)], ''address was checked'')', :T), 'Admin');
 SELECT t89_fails('locks no month', format('INSERT INTO period_locks(tenant_id, organisation_id, lock_type, period_from, period_to, is_locked) VALUES (%L, %L, ''FINANCIAL'', ''2020-01-01'', ''2020-01-31'', true)', :T, :O), 'row-level security');
 SELECT t89_fails('gives no roles', format('INSERT INTO user_roles(tenant_id, user_id, role_id, organisation_id) SELECT %L, %L, id, %L FROM roles WHERE name = ''SUPER_ADMIN'' AND tenant_id = %L', :T, :UM, :O, :T), '');
-SELECT t89_eq('and sees no full Aadhaar', has_permission('farmer_kyc_sensitive', 'read')::int, 0);
+SELECT t89_eq('but sees a full Aadhaar (102)', has_permission('farmer_kyc_sensitive', 'read')::int, 1);
 SELECT t89_as(:C1);
 SELECT t89_eq('CO-1 does', has_permission('farmer_kyc_sensitive', 'read')::int, 1);
 SELECT t89_fails('roles are read-only', format('UPDATE roles SET name = ''SUPER_ADMIN'' WHERE tenant_id = %L AND name = ''CO_1''', :T), 'permission denied');

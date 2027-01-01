@@ -16,7 +16,7 @@ const DATA = ["Overview", "Master Data", "Purchases", "C&F Management", "Sales",
 export const ROLES: RoleInfo[] = [
   { name: "SUPER_ADMIN",    label: "Super Admin",    color: "bg-purple-100 text-purple-800",   what: "Everything, including users and their rights" },
   { name: "BRANCH_ADMIN",   label: "Branch Admin",   color: "bg-blue-100 text-blue-800",       what: "Everything except users' rights and full Aadhaar numbers" },
-  { name: "MANAGER",        label: "Manager",        color: "bg-cyan-100 text-cyan-800",       what: "Posts and approves the daily work; party, licence and cash-only approvals, users and month locks stay with an admin",
+  { name: "MANAGER",        label: "Manager",        color: "bg-cyan-100 text-cyan-800",       what: "Posts and approves the daily work, may see full Aadhaar numbers; party, licence and cash-only approvals, users and month locks stay with an admin",
     actsAs: ["ACCOUNTANT", "SALES_MANAGER", "STOCK_MANAGER", "FMS_COMPLIANCE"] },
   { name: "CO_1",           label: "CO-1 (Counter Operator)", color: "bg-lime-100 text-lime-800", what: "Sales, receipts and farmers: posts them, and checks the drafts of CO-2", actsAs: ["SALES_MANAGER"], menu: COUNTER },
   { name: "DO_1",           label: "DO-1 (Data Operator)", color: "bg-yellow-100 text-yellow-800",   what: "Purchases, stock, sales and receipts: posts them, and checks the drafts of DO-2", actsAs: ["SALES_MANAGER", "STOCK_MANAGER"],

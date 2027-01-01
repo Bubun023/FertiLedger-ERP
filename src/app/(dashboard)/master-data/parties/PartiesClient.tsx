@@ -197,7 +197,7 @@ function PartySlideOver({ isOpen, editItem, onClose, canVerify }: {
   const [roles, setRoles] = useState(editItem ? partyRoles(editItem)
     : { is_customer: true, is_supplier: false, is_cf_agent: false, is_transporter: false });
   const auth = editItem?.fert_authorization ?? "";
-  const [kind, setKind] = useState(BUYER_KINDS.some(([k]) => k === auth) ? auth : "SHOP");
+  const [kind, setKind] = useState<string>(editItem?.is_distributor ? "DISTRIBUTOR" : BUYER_KINDS.some(([k]) => k === auth) ? auth : "SHOP");
   const [shop, setShop] = useState({
     is_retailer_licensed: !!editItem && (editItem.is_retailer_licensed || ["RETAILER", "WHOLESALE_RETAIL"].includes(auth)),
     is_wholesaler_licensed: !!editItem && (editItem.is_wholesaler_licensed || ["WHOLESALER", "WHOLESALE_RETAIL"].includes(auth)),
@@ -336,6 +336,9 @@ function PartySlideOver({ isOpen, editItem, onClose, canVerify }: {
                       {BUYER_KINDS.map(([k, label]) => <option key={k} value={k}>{label}</option>)}
                     </select>
                   </Field>
+                  {kind === "DISTRIBUTOR" && (
+                    <p className="text-xs text-ink-muted">Sells to other shops in its own area. Fertilizer can be invoiced only on its valid, checked <strong>wholesale</strong> licence.</p>
+                  )}
                   {kind === "SHOP" && (
                     <div>
                       <p className="form-label">The shop is a</p>
@@ -352,7 +355,7 @@ function PartySlideOver({ isOpen, editItem, onClose, canVerify }: {
             </Section>
 
             <Section title="Name">
-              <Field id="p-name" label={<>{roles.is_customer && kind !== "SHOP" ? "Name" : "Shop / company name"} <span className="text-danger-600">*</span></>} error={fe.name}
+              <Field id="p-name" label={<>{roles.is_customer && kind !== "SHOP" && kind !== "DISTRIBUTOR" ? "Name" : "Shop / company name"} <span className="text-danger-600">*</span></>} error={fe.name}
                      hint={showLicences ? "As written on the licence, if there is one." : undefined}>
                 <input id="p-name" name="name" defaultValue={editItem?.name ?? ""} className="input w-full" required placeholder="e.g. Maa Tara Traders" />
               </Field>
@@ -714,7 +717,8 @@ export default function PartiesClient({ initialData, canVerify, right, archived 
                         {p.is_supplier && <span className="badge badge-navy">Supplier</span>}
                         {p.is_cf_agent && <span className="badge badge-gold">C&F</span>}
                         {p.is_transporter && <span className="badge badge-gray">Transport</span>}
-                        {p.is_wholesaler_licensed && <span className="badge badge-green">Wholesaler</span>}
+                        {p.is_distributor && <span className="badge badge-navy">Distributor</span>}
+                        {p.is_wholesaler_licensed && !p.is_distributor && <span className="badge badge-green">Wholesaler</span>}
                         {p.is_retailer_licensed && <span className="badge badge-green">Retailer</span>}
                       </div>
                     </td>

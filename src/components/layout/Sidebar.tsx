@@ -158,6 +158,7 @@ export const NAV_GROUPS: NavGroup[] = [
       { label: "Account Ledger",    href: "/reports/account-ledger",  icon: BookOpen },
       { label: "Party Statement",   href: "/reports/party-statement", icon: FileText },
       { label: "Licence Check",     href: "/reports/licence-check",   icon: Shield },
+      { label: "Distributor Trade", href: "/reports/distributors",    icon: Truck },
       { label: "Stock Valuation",   href: "/reports/stock-valuation", icon: Boxes },
     ],
   },

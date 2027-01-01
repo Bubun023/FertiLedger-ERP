@@ -168,7 +168,7 @@ export function readLoas(get: (key: string) => string | null | undefined): {
 // ─── The simple form (090) ────────────────────────────────────
 /** What a customer is. A shop also says Retailer, Wholesaler or both. */
 export const BUYER_KINDS = [
-  ["SHOP", "Shop / dealer"], ["FARMER", "Farmer"], ["COOPERATIVE", "Co-operative society"], ["FPO", "Farmer producer company (FPO)"],
+  ["SHOP", "Shop / dealer"], ["DISTRIBUTOR", "Distributor of another area"], ["FARMER", "Farmer"], ["COOPERATIVE", "Co-operative society"], ["FPO", "Farmer producer company (FPO)"],
   ["INSTITUTIONAL", "Institution / company, own use"],
 ] as const;
 
@@ -197,12 +197,15 @@ export function readSimpleParty(get: (key: string) => string | null | undefined)
   const customer = on("is_customer"), supplier = on("is_supplier"), agent = on("is_cf_agent"), transporter = on("is_transporter");
   if (!customer && !supplier && !agent && !transporter) errors.roles = ["Tick what this party is: customer, supplier, C&F agent or transporter"];
 
-  const shop = !customer || kind === "SHOP";
+  // a distributor (102) is a wholesaler, whatever is ticked; it may hold a retail licence too
+  const distributor = customer && kind === "DISTRIBUTOR";
+  const shop = !customer || kind === "SHOP" || distributor;
   const wNo = has(FERT_WHOLESALE), rNo = has(FERT_RETAIL);
-  const w = shop && ((customer && on("is_wholesaler_licensed")) || wNo), r = shop && ((customer && on("is_retailer_licensed")) || rNo);
+  const w = shop && (distributor || (customer && on("is_wholesaler_licensed")) || wNo), r = shop && ((customer && !distributor && on("is_retailer_licensed")) || rNo);
   if (customer && shop && !w && !r) errors.shop = ["Tick Retailer, Wholesaler or both"];
   // for fertilizer the licences on file count; without any, what the shop says it is
-  const level = wNo || rNo ? [wNo, rNo] : [w, r];
+  if (distributor && rNo && !wNo) errors[`${FERT_WHOLESALE.prefix}_number`] = ["A distributor needs a wholesale licence: enter its number here"];
+  const level = distributor ? [true, rNo] : wNo || rNo ? [wNo, rNo] : [w, r];
   const authorization = !shop ? kind! : level[0] && level[1] ? "WHOLESALE_RETAIL" : level[0] ? "WHOLESALER" : level[1] ? "RETAILER" : "";
 
   // each fertilizer licence has its own FMS ID (091)
@@ -222,7 +225,7 @@ export function readSimpleParty(get: (key: string) => string | null | undefined)
       // a transporter is paid like a supplier
       party_type: customer ? (supplier ? "BOTH" : "CUSTOMER") : supplier ? "SUPPLIER" : agent ? "CF_AGENT" : "SUPPLIER",
       is_wholesaler_licensed: String(w), is_retailer_licensed: String(r), is_institutional: String(!shop && kind === "INSTITUTIONAL"),
-      fert_authorization: authorization,
+      fert_authorization: authorization, is_distributor: String(distributor),
       mfms_id: fmsW || fmsR, mfms_id_retail: fmsR,
       loa_applicable: String(licensed || pending), loa_pending: String(pending),
       verification_mode: licensed || pending ? "" : reason,

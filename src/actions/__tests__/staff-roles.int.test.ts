@@ -98,11 +98,13 @@ describe("the seniors", () => {
     actAs("co2");
     expect(await cancelEntry("sales_invoices", ids.inv, "entered by mistake")).toMatchObject({ success: false });
   });
-  it("CO-1 reads a full Aadhaar, the Manager does not", async () => {
-    actAs("manager");
+  it("CO-1 and the Manager read a full Aadhaar, CO-2 does not", async () => {
+    actAs("co2");
     expect((await revealFarmerKyc(ids.farmer, "AADHAAR", "Checking subsidy claim")).success).toBe(false);
-    actAs("co1");
-    expect(await revealFarmerKyc(ids.farmer, "AADHAAR", "Checking subsidy claim")).toMatchObject({ success: true });
+    for (const u of ["co1", "manager"] as const) {
+      actAs(u);
+      expect(await revealFarmerKyc(ids.farmer, "AADHAAR", "Checking subsidy claim")).toMatchObject({ success: true });
+    }
   });
   it("users, months and the Super Admin role stay with the admins", async () => {
     const me = (await admin.from("user_profiles").select("id").eq("full_name", "Demo Manager").single()).data!.id;

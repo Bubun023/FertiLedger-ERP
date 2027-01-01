@@ -46,6 +46,7 @@ export const SCHEMA_PROBES: SchemaProbe[] = [
   { migration: "099", what: "Farmer sales and credit notes, page by page", rpc: "rpt_farmer_sales" },
   { migration: "100", what: "Cancel & reissue and sales returns, page by page", rpc: "rpt_return_requests" },
   { migration: "101", what: "Dates follow the Indian clock", rpc: "use_ist_dates" },   // users may not call it: "permission denied" = it is there
+  { migration: "102", what: "Other distributors; Manager sees full Aadhaar", table: "parties", column: "is_distributor" },
 ];
 
 export type ProbeStatus = "OK" | "MISSING" | "ERROR";

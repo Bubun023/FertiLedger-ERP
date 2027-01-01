@@ -134,6 +134,14 @@ describe("the simple party form (090)", () => {
     expect([p("1", "2", "WHOLESALE_RETAIL"), p("2", "2", "RETAILER"), p("1", null, "WHOLESALER"), p("2", null, "RETAILER")]).toEqual([
       { wholesale: "1", retail: "2" }, { wholesale: "", retail: "2" }, { wholesale: "1", retail: "" }, { wholesale: "", retail: "2" }]);
   });
+  it("a distributor of another area is a wholesaler (102)", () => {
+    const d = { buyer_kind: "DISTRIBUTOR", is_customer: "true" };
+    expect(read(d)).toMatchObject({ errors: {}, values: { is_distributor: "true", fert_authorization: "WHOLESALER", is_wholesaler_licensed: "true", is_retailer_licensed: "false" } });
+    expect(read({ ...d, loa_fertw_number: "F00001", loa_fertr_number: "F00002", mfms_wholesale: "111111", mfms_retail: "222222" }).values).toMatchObject({ is_distributor: "true", fert_authorization: "WHOLESALE_RETAIL" });
+    expect(read({ ...d, loa_fertr_number: "F00002", mfms_retail: "222222" }).errors.loa_fertw_number?.[0]).toMatch(/wholesale licence/);
+    expect(read({ ...shop, is_wholesaler_licensed: "true" }).values.is_distributor).toBe("false");
+    expect(read({ buyer_kind: "DISTRIBUTOR", is_supplier: "true" }).values).toMatchObject({ is_distributor: "false", fert_authorization: "" });
+  });
   it("asks for what is missing", () => {
     expect(read({ buyer_kind: "SHOP" }).errors.roles).toBeDefined();
     expect(read(shop).errors.shop).toBeDefined();
